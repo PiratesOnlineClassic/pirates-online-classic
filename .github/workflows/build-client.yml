@@ -2,7 +2,7 @@
 # (build/nuitka_build.py, see build/README.md). Nuitka can't cross-compile,
 # so each OS builds on its own runner.
 #
-# Runs on a version tag (v1.2.3), which also publishes a GitHub Release,
+# Runs on a version tag (v1.2.3 or beta-v1.2.3), which also publishes a GitHub Release,
 # and by hand from the Actions tab.
 name: Build client
 
@@ -10,6 +10,7 @@ on:
   push:
     tags:
       - 'v*'
+      - 'beta-v*'
   workflow_dispatch:
     inputs:
       onefile:
@@ -87,13 +88,13 @@ jobs:
         id: version
         shell: bash
         run: |
-          # Nuitka wants four numbers: v1.2.3 -> 1.2.3.0, otherwise 0.0.0.<run>
-          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-            version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}.0"
+          # Nuitka wants four numbers: v1.2.3 or beta-v1.2.3 -> 1.2.3.0
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" =~ ^(beta-)?v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            version="${BASH_REMATCH[2]}.${BASH_REMATCH[3]}.${BASH_REMATCH[4]}.0"
             label="$GITHUB_REF_NAME"
           else
             if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-              echo "::error::Release tags must look like v1.2.3"
+              echo "::error::Release tags must look like v1.2.3 or beta-v1.2.3"
               exit 1
             fi
             version="0.0.0.$GITHUB_RUN_NUMBER"
