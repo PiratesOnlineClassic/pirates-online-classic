@@ -3,12 +3,45 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 from tests import REPO_ROOT
 
 
 class ClientStartupTests(unittest.TestCase):
+    def test_compiled_client_finds_game_directory_in_each_release_layout(self):
+        sys.path.insert(0, str(REPO_ROOT / 'build'))
+        self.addCleanup(sys.path.remove, str(REPO_ROOT / 'build'))
+        import client_main
+
+        with tempfile.TemporaryDirectory() as root:
+            for name in ('standalone', 'macos', 'onefile'):
+                release = os.path.join(root, name)
+                if name == 'macos':
+                    executable_dir = os.path.join(release, 'Pirates Online Classic.app', 'Contents', 'MacOS')
+                    game_dir = os.path.join(release, 'Pirates Online Classic.app', 'Contents', 'Resources', 'game')
+                    containing_dir = release
+                else:
+                    executable_dir = game_dir = os.path.join(release, 'game')
+                    containing_dir = game_dir if name == 'onefile' else release
+                os.makedirs(executable_dir, exist_ok=True)
+                os.makedirs(game_dir, exist_ok=True)
+                compiled = types.SimpleNamespace(
+                    containing_dir=containing_dir,
+                    onefile=(name == 'onefile'),
+                    process_exe=os.path.join(root, 'unpacked', 'PiratesOnlineClassic')
+                    if name == 'onefile' else os.path.join(executable_dir, 'PiratesOnlineClassic'))
+                with self.subTest(layout=name), \
+                        mock.patch.dict(client_main.__dict__, {'__compiled__': compiled}), \
+                        mock.patch.object(client_main, 'embedded_files', return_value=object()), \
+                        mock.patch.dict(os.environ, {}, clear=True):
+                    self.assertEqual(client_main.find_game_dir(), os.path.realpath(game_dir))
+                    self.assertEqual(client_main.find_game_dir(root), os.path.realpath(root))
+                    with mock.patch.dict(os.environ, {'POC_GAME_DIR': root}):
+                        self.assertEqual(client_main.find_game_dir(), os.path.realpath(root))
+
     def test_panda_startup_imports_are_not_excluded(self):
         sys.path.insert(0, str(REPO_ROOT / 'build'))
         self.addCleanup(sys.path.remove, str(REPO_ROOT / 'build'))

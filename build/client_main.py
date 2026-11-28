@@ -124,9 +124,15 @@ def executable_signature():
 def _compiled_containing_dir():
     compiled = globals().get('__compiled__')
     if compiled is not None:
-        containing = getattr(compiled, 'containing_dir', None)
-        if containing:
-            return containing
+        # Nuitka's standalone containing_dir is outside the distribution (or
+        # app bundle); onefile instead reports the original executable folder.
+        if getattr(compiled, 'onefile', False):
+            containing = getattr(compiled, 'containing_dir', None)
+            if containing:
+                return containing
+        executable = getattr(compiled, 'process_exe', None)
+        if executable:
+            return os.path.dirname(os.path.abspath(executable))
     return os.path.dirname(os.path.abspath(sys.argv[0]))
 
 
