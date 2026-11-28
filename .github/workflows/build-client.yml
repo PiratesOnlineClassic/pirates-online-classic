@@ -92,6 +92,10 @@ jobs:
             version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}.0"
             label="$GITHUB_REF_NAME"
           else
+            if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+              echo "::error::Release tags must look like v1.2.3"
+              exit 1
+            fi
             version="0.0.0.$GITHUB_RUN_NUMBER"
             label="build-$GITHUB_RUN_NUMBER"
           fi
@@ -135,6 +139,9 @@ jobs:
 
       - name: Check the build
         run: python build/nuitka_build.py --dry-run --version ${{ steps.version.outputs.version }} --resources-dir resources
+
+      - name: Test release manifests
+        run: python -m unittest tests.test_make_update -v
 
       - name: Build
         shell: bash
@@ -188,10 +195,41 @@ jobs:
           echo "archive=dist/nuitka/$archive" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
+      - name: Create launcher update assets
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          case "${{ matrix.os }}" in
+            windows) platform=windows; launch=game/PiratesOnlineClassic.exe ;;
+            macos) platform=mac; launch='Pirates Online Classic.app/Contents/MacOS/PiratesOnlineClassic' ;;
+            linux) platform=linux; launch=game/PiratesOnlineClassic ;;
+          esac
+          server_version=$(awk '$1 == "server-version" { value=$2 } END { print value }' config/general.prc)
+          if [[ -z "$server_version" ]]; then
+            echo "::error::Missing server-version in config/general.prc"
+            exit 1
+          fi
+          python build/make_update.py \
+            --release "dist/nuitka/PiratesOnlineClassic-${{ matrix.os }}" \
+            --output "update/$platform" --platform "$platform" --version "$TAG" \
+            --base-url "https://github.com/$REPOSITORY/releases/download/$TAG" \
+            --launch "$launch" --server-version "$server_version"
+
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.package.outputs.name }}
           path: ${{ steps.package.outputs.archive }}
+          if-no-files-found: error
+          compression-level: 0
+
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type == 'tag'
+        with:
+          name: update-${{ matrix.os }}
+          path: update/${{ matrix.os == 'macos' && 'mac' || matrix.os }}/*
           if-no-files-found: error
           compression-level: 0
 
@@ -208,7 +246,20 @@ jobs:
           path: release
           merge-multiple: true
 
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: release/*
-          generate_release_notes: true
+      - name: Publish completed release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --json isDraft --jq .isDraft > release-status.txt; then
+            if [[ "$(cat release-status.txt)" != "true" ]]; then
+              echo "::error::Release $TAG is already published; use a new version tag"
+              exit 1
+            fi
+          else
+            gh release create "$TAG" --draft --verify-tag --generate-notes
+          fi
+          gh release upload "$TAG" release/* --clobber
+          gh release edit "$TAG" --draft=false --latest

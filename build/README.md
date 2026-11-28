@@ -59,8 +59,10 @@ pip install -r requirements-build.txt
 runners (Windows Server 2022 with Visual Studio's clang-cl, macOS 15 on Apple Silicon, Ubuntu 22.04 for an old
 enough glibc), each with Python 3.12 and `requirements-build.txt`.
 
-- **Pushing a tag like `v1.2.3`** builds version `1.2.3.0` and publishes a
-  GitHub Release with the three archives attached.
+- **Pushing a new tag like `v1.2.3`** builds version `1.2.3.0` and publishes a
+  GitHub Release with the three archives, launcher manifests and compressed packs.
+  The release stays a draft until all assets are uploaded. Existing published
+  tags cannot be replaced; use a new version for each update.
 - **Run workflow** in the Actions tab builds by hand (version
   `0.0.0.<run number>`), optionally as a single executable. The archives
   are attached to the run as artifacts.
@@ -70,6 +72,10 @@ and a `.tar.gz` on Linux (keeps the executable bits). The workflow pins the
 current `master` revision of `PiratesOnlineClassic/poc-resources` for all
 three builds and bundles its phase files; the builds aren't code signed.
 Nuitka's cache is kept between runs, so builds after the first are much faster.
+The launcher fetches the latest release manifest and uses byte ranges to download
+only files whose size or SHA-256 differs. Manifest pack URLs are pinned to the
+release tag. The GitHub repository must remain public for anonymous downloads,
+and tagged releases must use `vMAJOR.MINOR.PATCH`.
 
 ## Commands
 
