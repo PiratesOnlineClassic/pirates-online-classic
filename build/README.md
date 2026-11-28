@@ -75,6 +75,8 @@ and a `.tar.gz` on Linux (keeps the executable bits). The workflow pins the
 current `master` revision of `PiratesOnlineClassic/poc-resources` for all
 three builds and bundles its phase files; the builds aren't code signed.
 Nuitka's cache is kept between runs, so builds after the first are much faster.
+Before packaging, CI runs each compiled client with `--check-startup` to verify
+Panda3D and core game imports with a headless ShowBase, without connecting.
 The launcher fetches the latest release manifest and uses byte ranges to download
 only files whose size or SHA-256 differs. Manifest pack URLs are pinned to the
 release tag. The GitHub repository must remain public for anonymous downloads,
