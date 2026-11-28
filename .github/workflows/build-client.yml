@@ -141,8 +141,8 @@ jobs:
       - name: Check the build
         run: python build/nuitka_build.py --dry-run --version ${{ steps.version.outputs.version }} --resources-dir resources
 
-      - name: Test release manifests
-        run: python -m unittest tests.test_make_update -v
+      - name: Test release manifests and startup
+        run: python -m unittest tests.test_make_update tests.test_build_client_startup -v
 
       - name: Build
         shell: bash
@@ -160,6 +160,19 @@ jobs:
           # keep the output, so a failure can be reported below
           set -o pipefail
           python build/nuitka_build.py "${args[@]}" 2>&1 | tee build-output.log
+
+      - name: Check packaged Panda3D startup imports
+        shell: bash
+        env:
+          POC_TOKEN: startup-check
+        run: |
+          case "${{ matrix.os }}" in
+            windows) client="dist/nuitka/PiratesOnlineClassic-windows/game/PiratesOnlineClassic.exe" ;;
+            macos) client="dist/nuitka/PiratesOnlineClassic-macos/Pirates Online Classic.app/Contents/MacOS/PiratesOnlineClassic" ;;
+            linux) client="dist/nuitka/PiratesOnlineClassic-linux/game/PiratesOnlineClassic" ;;
+          esac
+          export POC_STARTUP_TEST_EXE="$client"
+          python -m unittest tests.test_build_client_startup.ClientStartupTests.test_packaged_client_startup -v
 
       # build logs are only shown to signed in users, annotations are public,
       # so a failed build posts the end of it's output as one

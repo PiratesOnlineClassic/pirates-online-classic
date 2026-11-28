@@ -309,7 +309,7 @@ def show_error(message):
 
 
 def parse_args(argv):
-    """--token, --server and --game-dir; everything else is left alone."""
+    """Parse launcher and build-check options; leave game arguments alone."""
     opts, rest = {}, []
     it = iter(argv)
     for arg in it:
@@ -323,9 +323,34 @@ def parse_args(argv):
         else:
             if arg == '--log':
                 opts['--log'] = True
+            elif arg == '--check-startup':
+                opts['--check-startup'] = True
             else:
                 rest.append(arg)
     return opts, rest
+
+
+def check_startup():
+    import builtins
+    from panda3d.core import loadPrcFile, loadPrcFileData
+
+    for prc in ('config/general.prc', 'config/dev.prc', 'config/performance.prc'):
+        loadPrcFile(prc)
+    loadPrcFileData('', 'window-type none\naudio-library-name null\nwant-discord-rich-presence #f')
+
+    class game:
+        name = 'pirates'
+        process = 'client'
+
+    builtins.game = game()
+    from direct.gui.DirectFrame import DirectFrame  # noqa: F401
+    from direct.showbase.ShowBase import ShowBase
+    ShowBase()
+    from pirates.launcher.PiratesDummyLauncher import PiratesDummyLauncher
+    builtins.launcher = PiratesDummyLauncher()
+    from pirates.piratesbase import PiratesGlobals, PiratesBase  # noqa: F401
+    from pirates.distributed import PiratesClientRepository  # noqa: F401
+    print('Panda3D startup imports OK')
 
 
 def main():
@@ -334,7 +359,7 @@ def main():
 
     console = has_console()
     log_path = None
-    if not console or opts.get('--log'):
+    if (not console and not opts.get('--check-startup')) or opts.get('--log'):
         log_path = redirect_output_to_log()
 
     apply_anti_debug()
@@ -385,6 +410,10 @@ def main():
         load_embedded_panda_prc(files)
         mount_embedded_game_files(game_dir, files)
     add_plugin_path()
+
+    if opts.get('--check-startup'):
+        check_startup()
+        return 0
 
     # the client reports this to the server as it's signature, see
     # OTPClientRepository.uberZoneInterestComplete / TimeManagerAI.setSignature

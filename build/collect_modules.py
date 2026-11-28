@@ -96,7 +96,6 @@ DEV_ONLY_NOFOLLOW = (
     'wx',
     'direct.tkpanels',
     'direct.tkwidgets',
-    'direct.directtools',
     'direct.directdevices',
     'direct.leveleditor',
     'direct.wxwidgets',
