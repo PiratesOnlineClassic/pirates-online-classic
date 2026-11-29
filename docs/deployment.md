@@ -21,6 +21,9 @@ in `config/personal.prc`. Make sure that user can `git fetch` without a prompt
 (a deploy key or a public HTTPS remote). Then, from the checkout:
 
 ```bash
+# as the pirates user, once:
+python3 -m venv ~/venv && ~/venv/bin/pip install -r requirements.txt
+# then:
 sudo deploy/linux/install.sh --user pirates --python /home/pirates/venv/bin/python
 ```
 
@@ -32,7 +35,9 @@ Edit `/etc/default/poc-server` to change the district name, channels, branch or
 PRC files, then `sudo systemctl restart poc-server`.
 If you bind UberDOG's `rpc-hostname` to another interface for the website, set
 `POC_UBERDOG_READY_ADDRESS` to the same address and port. Rerun `install.sh` after
-changing the unit files; it leaves an existing `/etc/default/poc-server` alone.
+changing the unit files. It keeps an existing `/etc/default/poc-server`, except
+that it sets `POC_USER` and `POC_PYTHON` to this run's `--user` and `--python`.
+It refuses to install if that Python can't import the game's requirements.
 
 The user must exist and own the checkout, and every directory above the
 checkout must be readable by it. A checkout under `/root` won't work, because
@@ -44,7 +49,9 @@ useradd --create-home --shell /bin/bash pirates
 mv /root/pirates-online-classic /home/pirates/
 chown -R pirates: /home/pirates/pirates-online-classic
 cd /home/pirates/pirates-online-classic
-sudo deploy/linux/install.sh --user pirates --python "$(command -v python3)"
+runuser -u pirates -- python3 -m venv /home/pirates/venv
+runuser -u pirates -- /home/pirates/venv/bin/pip install -r requirements.txt
+deploy/linux/install.sh --user pirates --python /home/pirates/venv/bin/python
 ```
 
 ### `status=217/USER`
@@ -56,6 +63,13 @@ doesn't exist. Check which one it is with
 it the checkout as above, or rerun `install.sh` with an existing `--user`.
 systemd keeps retrying every five seconds, so the server comes up as soon as the
 user exists.
+
+### `POC_PYTHON '...' not found`
+
+`/etc/default/poc-server` points at a Python that doesn't exist, often a venv
+that was never created. Create it (see above) or rerun `install.sh` with a
+working `--python`. The installer rewrites `POC_PYTHON`, and the next restart
+picks it up.
 
 ## Errors
 

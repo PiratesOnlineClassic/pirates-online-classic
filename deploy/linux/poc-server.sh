@@ -128,6 +128,12 @@ wait_ready() {
     log "$name is ready on $address"
 }
 
+if ! command -v "$POC_PYTHON" >/dev/null; then
+    # Restarting can't fix this, so don't start Astron just to tear it down again.
+    log "POC_PYTHON '$POC_PYTHON' not found; fix it in /etc/default/poc-server or rerun install.sh --python"
+    exit 1
+fi
+
 start astron "$ROOT/astron" ./astrond --loglevel "$POC_ASTRON_LOGLEVEL" config/astrond.yml
 wait_ready astron "$POC_ASTRON_ADDRESS"
 
