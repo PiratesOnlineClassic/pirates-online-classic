@@ -128,9 +128,18 @@ wait_ready() {
     log "$name is ready on $address"
 }
 
+if ! command -v "$POC_PYTHON" >/dev/null && [[ "$POC_PYTHON" == */bin/python ]]; then
+    venv="${POC_PYTHON%/bin/python}"
+    log "creating the virtualenv $venv"
+    if python3 -m venv "$venv" && "$POC_PYTHON" -m pip install --quiet -r "$ROOT/requirements.txt"; then
+        log "installed requirements.txt into $venv"
+    else
+        rm -rf "$venv"
+    fi
+fi
 if ! command -v "$POC_PYTHON" >/dev/null; then
     # Restarting can't fix this, so don't start Astron just to tear it down again.
-    log "POC_PYTHON '$POC_PYTHON' not found; fix it in /etc/default/poc-server or rerun install.sh --python"
+    log "POC_PYTHON '$POC_PYTHON' not found; run: sudo $ROOT/deploy/linux/install.sh --user $(id -un)"
     exit 1
 fi
 
