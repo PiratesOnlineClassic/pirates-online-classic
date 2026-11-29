@@ -30,7 +30,6 @@ ALLOWLIST = {
     'missing-handler': {
         'AvatarFriendsManager.friendConsidering': 'UD to client response; the server match is FriendManagerAI sending its own field, nothing sends it to the UD',
         'DistributedPlayer.setAccess': 'DistributedPlayer is only generated as DistributedPlayerPirate, whose AI handles it',
-        'DistributedNPCTownfolk.swordTutorialPt1': 'quest movie start marker, the lesson is driven by the quest finalize steps',
         'DistributedNPCTownfolk.pistolTutorialPt1': 'quest movie start marker, the lesson is driven by the quest finalize steps',
         'DistributedQuest.setActive': 'only asks for updateTargetLoc, whose client handler adds no radar marker in this client',
         'DistributedSmoothNode.returnResync': 'client to client smoothing clock resync; dropped, each client keeps its own clock',

@@ -67,6 +67,10 @@ done:
 After that the story branches into Chapter 3, and the side quests, crews,
 guilds, treasure maps and parlor games open up.
 
+Will Turner's sword lesson raises your cutlass to level 2 when it starts,
+making Sweep available and granting the skill point you spend on it. Finishing
+or repeating the lesson does not grant another point.
+
 ## Ships
 
 - You get your first ship, a light sloop, from Darby Drydock. Finishing his

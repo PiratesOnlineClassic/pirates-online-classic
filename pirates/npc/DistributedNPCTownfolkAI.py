@@ -185,9 +185,12 @@ class DistributedNPCTownfolkAI(DistributedBattleNPCAI, DistributedShopKeeperAI):
 
         return self.air.doId2do.get(avId)
 
+    def swordTutorialPt1(self, avId):
+        # The lesson asks the player to train Sweep before levelUpCutlass
+        # is sent at the end, so its unlock and point must be granted now.
+        self.levelUpCutlass(avId)
+
     def levelUpCutlass(self, avId):
-        # Will Turner's sword lesson ends (or is skipped) by leveling the
-        # avatar's cutlass up, which earns the skill point for Sweep...
         avatar = self.__getTutorialAvatar('levelUpCutlass', avId)
         if not avatar or avatar.getTutorial() > PiratesGlobals.TUT_GOT_CUTLASS:
             return
