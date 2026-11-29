@@ -1370,13 +1370,16 @@ class LocalPirate(DistributedPlayerPirate, LocalAvatar):
 
     def checkForAutoTrigger(self, objDoId):
         avInv = self.getInventory()
-        if avInv == None:
-            return
-        questList = avInv.getQuestList()
         objRef = self.cr.doId2do.get(objDoId)
         if objRef == None:
             return
-        instanceArea = False
+        npcAutoTrigger = getattr(objRef, 'handleQuestAutoTrigger', None)
+        if avInv == None:
+            return
+        questList = avInv.getQuestList()
+        taskKeys = set()
+        readyTaskKeys = set()
+        needsRetry = False
         for currQuest in questList:
             questDNA = currQuest.getQuestDNA()
             if questDNA:
@@ -1385,12 +1388,14 @@ class LocalPirate(DistributedPlayerPirate, LocalAvatar):
                 self.notify.warning('quest %s: does not contain a dna; is it a rogue quest, given in error?' % currQuest.getQuestId())
                 return
 
-            for currTask in questTasks:
+            for taskIndex, currTask in enumerate(questTasks):
                 autoTriggerInfo = currTask.getAutoTriggerInfo()
                 if len(autoTriggerInfo) > 0 and autoTriggerInfo[0] == QuestDB.AUTO_TRIGGER_OBJ_EXISTS:
                     firstObjId = autoTriggerInfo[1][0]
                     allObjsPresent = True
                     if objRef.getUniqueId() == firstObjId:
+                        taskKey = (currQuest.getQuestId(), taskIndex)
+                        taskKeys.add(taskKey)
                         for objId in autoTriggerInfo[1]:
                             doId = self.cr.uidMgr.uid2doId.get(objId)
                             if self.cr.doId2do.get(doId) == None:
@@ -1398,9 +1403,18 @@ class LocalPirate(DistributedPlayerPirate, LocalAvatar):
                                 break
 
                         if allObjsPresent:
-                            objRef.handleUseKey()
+                            if npcAutoTrigger:
+                                readyTaskKeys.add(taskKey)
+                            else:
+                                objRef.handleUseKey()
                         else:
-                            taskMgr.doMethodLater(3, objRef.autoTriggerCheck, objRef.uniqueName('autoTriggerCheck'), extraArgs=[])
+                            needsRetry = True
+
+        if npcAutoTrigger:
+            return npcAutoTrigger(taskKeys, readyTaskKeys) or needsRetry
+        if needsRetry:
+            taskMgr.remove(objRef.uniqueName('autoTriggerCheck'))
+            taskMgr.doMethodLater(3, objRef.autoTriggerCheck, objRef.uniqueName('autoTriggerCheck'), extraArgs=[])
 
     def swapFloorCollideMask(self, oldMask, newMask):
         cMask = self.cFloorNodePath.node().getFromCollideMask()

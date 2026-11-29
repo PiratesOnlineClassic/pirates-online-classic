@@ -65,6 +65,12 @@ class DistributedNPCTownfolk(DistributedBattleNPC.DistributedBattleNPC, Distribu
         self.classNameText = None
         self.shopId = PiratesGlobals.PORT_ROYAL_DEFAULTS
         self.helpId = 0
+        self._autoTriggerEnabled = False
+        self._autoTriggerInProximity = False
+        self._autoTriggeredTasks = set()
+        self._autoTriggerPendingTask = None
+        self._autoTriggerRequestSent = False
+        self._autoTriggerRetryBlocked = False
 
     def makeMyAnimDict(self, gender, animNames):
         self.makeAnimDict(gender, animNames)
@@ -79,17 +85,18 @@ class DistributedNPCTownfolk(DistributedBattleNPC.DistributedBattleNPC, Distribu
         yieldThread('shop gen')
         self.setName(self.name)
         self.setInteractOptions(proximityText = PLocalizer.InteractNamedTownfolk % self.name)
-        localAvatar.checkForAutoTrigger(self.doId)
+        self._autoTriggerEnabled = True
+        self.autoTriggerCheck()
         yieldThread('auto trigger')
         if not self.canMove:
             self.motionFSM.off()
         
         self.updateNametagQuestIcon()
-        self.accept('localAvatarQuestComplete', self.updateNametagQuestIcon)
-        self.accept('localAvatarQuestUpdate', self.updateNametagQuestIcon)
-        self.accept('localAvatarQuestItemUpdate', self.updateNametagQuestIcon)
-        self.accept('inventoryAddDoId-%s-%s' % (localAvatar.getInventoryId(), InventoryCategory.QUESTS), self.updateNametagQuestIcon)
-        self.accept('inventoryRemoveDoId-%s-%s' % (localAvatar.getInventoryId(), InventoryCategory.QUESTS), self.updateNametagQuestIcon)
+        self.accept('localAvatarQuestComplete', self.questStateChanged)
+        self.accept('localAvatarQuestUpdate', self.questStateChanged)
+        self.accept('localAvatarQuestItemUpdate', self.questStateChanged)
+        self.accept('inventoryAddDoId-%s-%s' % (localAvatar.getInventoryId(), InventoryCategory.QUESTS), self.questStateChanged)
+        self.accept('inventoryRemoveDoId-%s-%s' % (localAvatar.getInventoryId(), InventoryCategory.QUESTS), self.questStateChanged)
         if self.getHelpId():
             if DistributedNPCTownfolk.HelpTextIconTexture is None:
                 gui = loader.loadModel('models/gui/toplevel_gui')
@@ -112,9 +119,77 @@ class DistributedNPCTownfolk(DistributedBattleNPC.DistributedBattleNPC, Distribu
             self.nametagIconGlow.setColor(0.85, 0.85, 0.85, 0.85)
 
     def autoTriggerCheck(self, Task = None):
-        localAvatar.checkForAutoTrigger(self.doId)
+        if self._autoTriggerEnabled and localAvatar.cr.doId2do.get(self.doId) is self:
+            if localAvatar.checkForAutoTrigger(self.doId):
+                self.scheduleQuestAutoTriggerCheck()
+            else:
+                taskMgr.remove(self.uniqueName('autoTriggerCheck'))
         if Task:
             return Task.done
+
+    def scheduleQuestAutoTriggerCheck(self, delay=3):
+        name = self.uniqueName('autoTriggerCheck')
+        if self._autoTriggerEnabled and not taskMgr.hasTaskNamed(name):
+            taskMgr.doMethodLater(delay, self.retryQuestAutoTrigger, name)
+
+    def retryQuestAutoTrigger(self, task):
+        if not self._autoTriggerEnabled or localAvatar.cr.doId2do.get(self.doId) is not self:
+            return task.done
+        self._autoTriggerRetryBlocked = False
+        if localAvatar.checkForAutoTrigger(self.doId):
+            task.delayTime = 3
+            return task.again
+        return task.done
+
+    def handleQuestAutoTrigger(self, taskKeys, readyTaskKeys):
+        self._autoTriggeredTasks.intersection_update(taskKeys)
+        if not self._autoTriggerEnabled or not self._autoTriggerInProximity:
+            return False
+        if self._autoTriggerPendingTask is not None or self.state in ('Waiting', 'Use') or self.interactMode:
+            return False
+        pending = readyTaskKeys - self._autoTriggeredTasks
+        if not pending:
+            return False
+        if self.state is None or self._autoTriggerRetryBlocked or not self.allowInteract or base.cr.activeWorld is None:
+            return True
+        # One in-flight task prevents duplicate requests, without consuming later tasks.
+        self._autoTriggerPendingTask = min(pending)
+        self._autoTriggerRequestSent = False
+        self.handleUseKey()
+        if self._autoTriggerPendingTask is not None and not self._autoTriggerRequestSent:
+            self._autoTriggerPendingTask = None
+            self._autoTriggerRetryBlocked = True
+            return True
+        return self._autoTriggerRetryBlocked
+
+    def acceptInteraction(self):
+        if self._autoTriggerPendingTask is not None:
+            self._autoTriggeredTasks.add(self._autoTriggerPendingTask)
+            self._autoTriggerPendingTask = None
+        DistributedBattleNPC.DistributedBattleNPC.acceptInteraction(self)
+
+    def enterProximity(self):
+        InteractiveBase.InteractiveBase.enterProximity(self)
+        # Requesting interaction here would request Waiting during an FSM transition.
+        self._autoTriggerInProximity = True
+        self.scheduleQuestAutoTriggerCheck(delay=0)
+
+    def exitProximity(self):
+        self._autoTriggerInProximity = False
+        InteractiveBase.InteractiveBase.exitProximity(self)
+
+    def questStateChanged(self, *args):
+        self.updateNametagQuestIcon(*args)
+        self.autoTriggerCheck()
+
+    def clearQuestAutoTrigger(self):
+        self._autoTriggerEnabled = False
+        self._autoTriggerInProximity = False
+        self._autoTriggeredTasks.clear()
+        self._autoTriggerPendingTask = None
+        self._autoTriggerRequestSent = False
+        self._autoTriggerRetryBlocked = False
+        taskMgr.remove(self.uniqueName('autoTriggerCheck'))
     
     def generate(self):
         DistributedBattleNPC.DistributedBattleNPC.generate(self)
@@ -127,6 +202,7 @@ class DistributedNPCTownfolk(DistributedBattleNPC.DistributedBattleNPC, Distribu
         self.animInfo[state] = info
 
     def disable(self):
+        self.clearQuestAutoTrigger()
         self.stopInteract(localAvatar)
         DistributedBattleNPC.DistributedBattleNPC.disable(self)
         DistributedShopKeeper.DistributedShopKeeper.disable(self)
@@ -151,6 +227,7 @@ class DistributedNPCTownfolk(DistributedBattleNPC.DistributedBattleNPC, Distribu
         self.ignore('inventoryRemoveDoId-%s-%s' % (localAvatar.getInventoryId(), InventoryCategory.QUESTS))
 
     def delete(self):
+        self.clearQuestAutoTrigger()
         DistributedBattleNPC.DistributedBattleNPC.delete(self)
         DistributedShopKeeper.DistributedShopKeeper.delete(self)
         self.ignoreAll()
@@ -181,8 +258,14 @@ class DistributedNPCTownfolk(DistributedBattleNPC.DistributedBattleNPC, Distribu
             return
         
         DistributedBattleNPC.DistributedBattleNPC.requestInteraction(self, avId, interactType)
+        if self._autoTriggerPendingTask is not None:
+            self._autoTriggerRequestSent = True
     
     def rejectInteraction(self):
+        if self._autoTriggerPendingTask is not None:
+            self._autoTriggerPendingTask = None
+            self._autoTriggerRetryBlocked = True
+            self.scheduleQuestAutoTriggerCheck()
         self.cancelInteraction(base.localAvatar)
         DistributedBattleNPC.DistributedBattleNPC.rejectInteraction(self)
     
@@ -226,6 +309,7 @@ class DistributedNPCTownfolk(DistributedBattleNPC.DistributedBattleNPC, Distribu
             else:
                 interactType = self.animSet
             self.endInteractMovie(interactType)
+            self.autoTriggerCheck()
 
     def playDialog(self, dialogStr=''):
         if dialogStr:
