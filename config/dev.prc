@@ -1,6 +1,6 @@
 # Dev:
 want-dev #f
-want-dev-access #t
+want-dev-access #f
 
 # Models:
 model-path ../resources

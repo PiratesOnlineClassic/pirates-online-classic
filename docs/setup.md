@@ -124,8 +124,9 @@ collide.
 
 The client asks for a username (`POC_USERNAME`). On a local server there are no
 passwords: the developer account database (`accountdb-type developer`) creates
-the account the first time you log in with a new name. Every developer account
-gets access level 600, so you can use all the [magic words](magic-words.md).
+the account the first time you log in with a new name. New accounts get player
+access, without [magic words](magic-words.md); set `want-dev-access #t` in
+`config/dev.prc` before creating an account to give it level 600.
 
 Pick a district, make a pirate, and the tutorial starts. [Playing](playing.md)
 walks through it.

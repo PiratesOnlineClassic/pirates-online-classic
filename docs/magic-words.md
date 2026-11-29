@@ -15,9 +15,9 @@ pirate.
 ## Who can use them
 
 Every command has an access level, and your account needs at least that level.
-On a local server, `config/dev.prc` sets `want-dev-access #t`, which gives every
-developer account access level 600 when it logs in. That level unlocks
-everything below. Use `~showAccess` to see your level and `~access <level>` to
+By default, new accounts get player access (100) and can't use magic words. On
+a local server, set `want-dev-access #t` in `config/dev.prc` to give new
+developer accounts access level 600, which unlocks everything below. Use `~showAccess` to see your level and `~access <level>` to
 change it.
 
 | Level | Category |
