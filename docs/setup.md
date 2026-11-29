@@ -159,4 +159,5 @@ directories. Keep a copy first if there are pirates you care about.
 
 - [Playing](playing.md): the tutorial, the opening quests, ships.
 - [Configuration](configuration.md): `config/personal.prc`, skipping the tutorial, graphics.
+- [Deployment](deployment.md): running the servers under systemd, with automatic restarts and deploys.
 - [Troubleshooting](troubleshooting.md): what to do when something won't start.

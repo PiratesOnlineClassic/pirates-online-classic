@@ -1,0 +1,19 @@
+[Unit]
+Description=Pirates Online Classic server (Astron, UberDOG, AI)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@ROOT@
+EnvironmentFile=-/etc/default/poc-server
+ExecStart=@ROOT@/deploy/linux/poc-server.sh
+Restart=always
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target

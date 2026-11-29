@@ -1,0 +1,50 @@
+# Running a production server
+
+`deploy/linux/` runs the server under systemd on Linux. It:
+
+- starts Astron, then UberDOG once Astron is accepting connections, then the AI
+  once UberDOG's RPC port is open, always in that order;
+- starts the server at boot;
+- restarts everything, in the same order, if any of the three exits, fails to
+  start within five minutes, or stops answering on its port three health checks
+  in a row (15 seconds apart);
+- checks the remote every minute and, when a new commit has been pushed,
+  fast-forwards the checkout, installs `requirements.txt` if it changed, and
+  restarts the server.
+
+## Installing
+
+Set the server up as in [Setup](setup.md): a checkout owned by a normal user, the
+Python requirements installed, `astron/astrond` built, and your private settings
+in `config/personal.prc`. Make sure that user can `git fetch` without a prompt
+(a deploy key or a public HTTPS remote). Then, from the checkout:
+
+```bash
+sudo deploy/linux/install.sh --user pirates --python /home/pirates/venv/bin/python
+```
+
+`--user` defaults to the user running `sudo`, and `--python` to that user's
+`python3`. The script writes `/etc/default/poc-server` the first time (from
+`deploy/linux/poc-server.env.example`), installs `poc-server.service`,
+`poc-update.service` and `poc-update.timer`, enables them and starts the server.
+Edit `/etc/default/poc-server` to change the district name, channels, branch or
+PRC files, then `sudo systemctl restart poc-server`.
+If you bind UberDOG's `rpc-hostname` to another interface for the website, set
+`POC_UBERDOG_READY_ADDRESS` to the same address and port. Rerun `install.sh` after
+changing the unit files; it leaves an existing `/etc/default/poc-server` alone.
+
+## Day to day
+
+| Task | Command |
+|---|---|
+| Server logs | `journalctl -fu poc-server` |
+| Deploy logs | `journalctl -u poc-update` |
+| Restart | `sudo systemctl restart poc-server` |
+| Stop (until the next boot or deploy) | `sudo systemctl stop poc-server` |
+| Deploy now | `sudo systemctl start poc-update` |
+| Pause deploys | `sudo systemctl stop poc-update.timer` |
+
+A restart disconnects every player. Deploys only fast-forward the configured
+branch: if the checkout has local commits or changes to tracked files, or is on
+another branch, the deploy is skipped and logged, and the running server is left
+alone. Keep server-only settings in ignored files such as `config/personal.prc`.
