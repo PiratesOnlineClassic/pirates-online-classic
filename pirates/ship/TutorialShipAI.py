@@ -1,22 +1,10 @@
 from direct.directnotify import DirectNotifyGlobal
 
 from pirates.ship.DistributedShipAI import DistributedShipAI
-from pirates.ship import ShipGlobals
-from pirates.tutorial import TutorialGlobals
 
 
 class TutorialShipAI(DistributedShipAI):
     notify = DirectNotifyGlobal.directNotify.newCategory('TutorialShipAI')
-
-    # once Beck sets sail an undead ship turns up to the left of the ship
-    # wreck (as seen from the tutorial cannon), the new pirate has to sink it
-    # before the Jolly Roger shows up. it's only level 1, idles where it is and
-    # never fires back...
-    TargetShipClass = ShipGlobals.SKEL_PHANTOM
-    TargetShipLevel = 1
-    TargetShipHp = 1000
-    TargetShipPos = (110, 540, 0)
-    TargetShipH = 80
 
     def __init__(self, air):
         DistributedShipAI.__init__(self, air)
@@ -29,8 +17,6 @@ class TutorialShipAI(DistributedShipAI):
         self.tutorialAuthoredPos = None
         self.tutorialAuthoredHpr = None
         self.tutorialAuthoredState = None
-        self.tutorialTarget = None
-        self.tutorialTargetSunk = False
 
     def setGameState(self, stateName, avId, timeStamp=0):
         # remember the level editor start state, the tutorial ship is
@@ -191,51 +177,8 @@ class TutorialShipAI(DistributedShipAI):
         if wasSailing and getattr(self, 'gameFSM', None):
             self.gameFSM._stopMovement()
 
-    def spawnTutorialTarget(self):
-        if self.tutorialTarget and not self.tutorialTarget.isDeleted():
-            return self.tutorialTarget
-
-        oceanGrid = self.tutorialOceanGrid
-        if not oceanGrid:
-            self.notify.warning('Cannot spawn the tutorial target without an ocean grid!')
-            return None
-
-        ship = self.air.shipManager.spawnTutorialShip(oceanGrid, self.TargetShipClass,
-            self.TargetShipLevel, self.TargetShipHp, self.TargetShipPos, self.TargetShipH,
-            uniqueId=TutorialGlobals.UNDEAD_SHIP_UID)
-        if not ship:
-            self.notify.warning('Cannot spawn the tutorial target ship!')
-            return None
-
-        self.tutorialTarget = ship
-        self.tutorialTargetSunk = False
-        self.acceptOnce(ship.uniqueName('shipSinking'), self.__tutorialTargetSinking)
-        return ship
-
-    def __tutorialTargetSinking(self, ship):
-        if ship is not self.tutorialTarget:
-            return
-
-        self.tutorialTargetSunk = True
-        self.notify.info('Tutorial target %d has been sunk' % ship.doId)
-
-    def isTutorialTargetSunk(self):
-        return self.tutorialTargetSunk
-
-    def removeTutorialTarget(self):
-        target = getattr(self, 'tutorialTarget', None)
-        self.tutorialTarget = None
-        self.tutorialTargetSunk = False
-        if not target:
-            return
-
-        self.ignore(target.uniqueName('shipSinking'))
-        if not target.isDeleted():
-            target.requestDelete()
-
     def resetSailingToAuthoredPose(self):
         self.stopSailing()
-        self.removeTutorialTarget()
         if self.tutorialAuthoredPos is None or self.tutorialAuthoredHpr is None:
             return False
 
@@ -260,7 +203,6 @@ class TutorialShipAI(DistributedShipAI):
 
     def delete(self):
         self.stopSailing()
-        self.removeTutorialTarget()
 
         if self.tutorialStumpy:
             if (self.tutorialBuilder
