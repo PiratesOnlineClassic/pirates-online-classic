@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs Astron, then UberDOG, then the AI, each only once the previous one is
-# accepting connections. If any of them exits or stops answering, everything is
-# stopped and this script fails, so systemd restarts the stack in the same order.
+# accepting connections. If any of them exits, stops answering or logs an error
+# matching POC_ERROR_PATTERN, everything is stopped and this script fails, so
+# systemd restarts the stack in the same order.
 set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -21,12 +22,27 @@ POC_UBERDOG_READY_ADDRESS="${POC_UBERDOG_READY_ADDRESS:-127.0.0.1:6484}"
 POC_START_TIMEOUT="${POC_START_TIMEOUT:-300}"
 POC_HEALTH_INTERVAL="${POC_HEALTH_INTERVAL:-15}"
 POC_HEALTH_FAILURES="${POC_HEALTH_FAILURES:-3}"
+# Extended regex matched against every output line; empty disables log checks.
+# The default catches Python tracebacks (which include notify.error), Panda3D
+# assertion failures and Astron's fatal errors.
+POC_ERROR_PATTERN="${POC_ERROR_PATTERN-Traceback \(most recent call last\)|Assertion failed|FATAL}"
+# Seconds to keep logging after an error, so the whole traceback is recorded.
+POC_ERROR_GRACE="${POC_ERROR_GRACE:-2}"
+export PYTHONUNBUFFERED=1
 # Space-separated PRC files; empty uses ServiceStart's defaults (plus config/personal.prc).
 read -r -a CONFIG <<< "${POC_CONFIG:-}"
 
 NAMES=()
 PIDS=()
 STOPPING=0
+MAIN_PID=$$
+RUN_DIR="${RUNTIME_DIRECTORY:-}"
+if [ -z "$RUN_DIR" ]; then
+    RUN_DIR="$(mktemp -d)"
+    trap 'rm -rf "$RUN_DIR"' EXIT
+fi
+ERROR_FILE="$RUN_DIR/error"
+rm -f "$ERROR_FILE"
 
 log() {
     echo "poc-server: $*"
@@ -62,18 +78,40 @@ fail() {
 }
 
 trap 'stop_all; exit 0' TERM INT
+# Sent by watch_output; it only interrupts the wait so the error is handled now.
+trap ':' USR1
+
+# Copies a server's output to the journal and reports the first error line.
+watch_output() {
+    local name="$1" line reported=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        printf '[%s] %s\n' "$name" "$line"
+        if ((reported == 0)) && [ -n "$POC_ERROR_PATTERN" ] && [[ $line =~ $POC_ERROR_PATTERN ]]; then
+            reported=1
+            printf '%s logged an error: %s\n' "$name" "$line" > "$ERROR_FILE"
+            kill -USR1 "$MAIN_PID" 2>/dev/null
+        fi
+    done
+}
 
 start() {
     local name="$1" dir="$2"
     shift 2
     log "starting $name"
-    (cd "$dir" && exec "$@") &
+    (cd "$dir" && exec "$@") > >(watch_output "$name") 2>&1 &
     NAMES+=("$name")
     PIDS+=("$!")
 }
 
+check_errors() {
+    [ -s "$ERROR_FILE" ] || return 0
+    sleep "$POC_ERROR_GRACE"
+    fail "$(cat "$ERROR_FILE")"
+}
+
 check_running() {
     local i
+    check_errors
     for i in "${!PIDS[@]}"; do
         kill -0 "${PIDS[i]}" 2>/dev/null || fail "${NAMES[i]} exited"
     done
@@ -86,6 +124,7 @@ wait_ready() {
         ((SECONDS < deadline)) || fail "$name did not open $address within ${POC_START_TIMEOUT}s"
         sleep 1
     done
+    check_running
     log "$name is ready on $address"
 }
 
@@ -109,7 +148,9 @@ log "all servers started"
 failures=0
 while ((STOPPING == 0)); do
     sleep "$POC_HEALTH_INTERVAL" &
-    wait $!
+    sleep_pid=$!
+    wait "$sleep_pid"
+    kill "$sleep_pid" 2>/dev/null
     ((STOPPING == 0)) || break
     check_running
     unhealthy=""

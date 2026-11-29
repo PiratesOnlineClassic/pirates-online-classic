@@ -6,8 +6,9 @@
   once UberDOG's RPC port is open, always in that order;
 - starts the server at boot;
 - restarts everything, in the same order, if any of the three exits, fails to
-  start within five minutes, or stops answering on its port three health checks
-  in a row (15 seconds apart);
+  start within five minutes, stops answering on its port three health checks
+  in a row (15 seconds apart), or logs an error while still running (see
+  [Errors](#errors));
 - checks the remote every minute and, when a new commit has been pushed,
   fast-forwards the checkout, installs `requirements.txt` if it changed, and
   restarts the server.
@@ -32,6 +33,28 @@ PRC files, then `sudo systemctl restart poc-server`.
 If you bind UberDOG's `rpc-hostname` to another interface for the website, set
 `POC_UBERDOG_READY_ADDRESS` to the same address and port. Rerun `install.sh` after
 changing the unit files; it leaves an existing `/etc/default/poc-server` alone.
+
+## Errors
+
+Every line Astron, UberDOG and the AI print goes to the journal, prefixed with
+`[astron]`, `[uberdog]` or `[ai]`, and is checked against `POC_ERROR_PATTERN`.
+By default that matches:
+
+- Python tracebacks, from any uncaught exception or `notify.error`, including
+  ones logged by a server that keeps running;
+- Panda3D `Assertion failed` messages;
+- Astron `FATAL` messages.
+
+On the first match, the script records two more seconds of output so the whole
+traceback is logged, then stops the AI, UberDOG and Astron and restarts them in
+order. The journal shows which server logged the error. A server that exits
+with an error restarts the stack immediately, whatever it printed.
+
+To also restart on other messages, such as Astron's `ERROR` lines, set
+`POC_ERROR_PATTERN` in `/etc/default/poc-server` (see the example there). Set it
+empty to restart only on exits and failed health checks. An error that happens
+on every start causes a restart loop; check `journalctl -u poc-server` for the
+first error after each `starting` line.
 
 ## Day to day
 
