@@ -42,8 +42,13 @@ already has the requirements. The script writes `/etc/default/poc-server` the fi
 `poc-update.service` and `poc-update.timer`, enables them and starts the server.
 Edit `/etc/default/poc-server` to change the district name, channels, branch or
 PRC files, then `sudo systemctl restart poc-server`.
-If you bind UberDOG's `rpc-hostname` to another interface for the website, set
-`POC_UBERDOG_READY_ADDRESS` to the same address and port. Rerun `install.sh` after
+The server loads `config/production.prc` after `config/server.prc`, so UberDOG's
+RPC server listens on every interface and accepts the website (`66.179.208.91`)
+for the status page. `install.sh` opens port 6484 to that IP only when ufw is
+active (set `POC_WEBSITE_IP` to change it). If your provider has its own
+firewall, allow TCP 6484 from the website there too. If you bind `rpc-hostname`
+to one interface instead, set `POC_UBERDOG_READY_ADDRESS` to the same address
+and port. Rerun `install.sh` after
 changing the unit files. It keeps an existing `/etc/default/poc-server`, except
 that it sets `POC_USER` and `POC_PYTHON` to this run's user and Python.
 It refuses to install if that Python can't import the game's requirements.

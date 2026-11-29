@@ -86,6 +86,16 @@ else
     sed -i -e "s|^POC_USER=.*|POC_USER=$USER_NAME|" -e "s|^POC_PYTHON=.*|POC_PYTHON=$PYTHON|" /etc/default/poc-server
     echo "updated POC_USER and POC_PYTHON in /etc/default/poc-server"
 fi
+
+# The website polls UberDOG's RPC port for the server status (config/production.prc).
+WEBSITE_IP="${POC_WEBSITE_IP:-66.179.208.91}"
+if command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
+    ufw allow proto tcp from "$WEBSITE_IP" to any port 6484 comment 'poc website status' >/dev/null
+    echo "ufw: allowed $WEBSITE_IP to port 6484"
+else
+    echo "ufw is not active; if a provider firewall is in use, allow TCP 6484 from $WEBSITE_IP only"
+fi
+
 for unit in poc-server.service poc-update.service poc-update.timer; do
     render "$HERE/$unit" > "/etc/systemd/system/$unit"
 done
