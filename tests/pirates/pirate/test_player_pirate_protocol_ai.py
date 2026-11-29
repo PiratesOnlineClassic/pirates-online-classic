@@ -7,6 +7,9 @@ from tests.pirates.pirate.test_player_pirate_ai import makePlayer
 
 from pirates.pirate import TitleGlobals
 from pirates.uberdog.UberDogGlobals import InventoryType
+from pirates.uberdog import InventoryInit
+from pirates.uberdog.DistributedInventoryBase import DistributedInventoryBase
+from pirates.uberdog.PirateInventoryAI import PirateInventoryAI
 
 from pirates.npc.DistributedNPCTownfolkAI import DistributedNPCTownfolkAI
 from pirates.piratesbase import PiratesGlobals
@@ -124,6 +127,55 @@ class TownfolkTutorialTests(unittest.TestCase):
         npc.levelUpCutlass(avatar.doId)
         npc.air.tradeMgr.createTrade.return_value.giveReputation.assert_called_once_with(
             InventoryType.CutlassRep, ReputationGlobals.getTotalReputation(InventoryType.CutlassRep, 2))
+
+    def test_sword_lesson_unlocks_sweep_before_spending_its_point(self):
+        avatar = makePlayer()
+        avatar.tutorial = PiratesGlobals.TUT_GOT_CUTLASS - 1
+        npc = self.makeNpc(avatar)
+        npc.air.questMgr = Mock()
+        npc.air.questMgr.hasQuest.return_value = False
+        inventory = PirateInventoryAI.__new__(PirateInventoryAI)
+        DistributedInventoryBase.__init__(inventory, None)
+        inventory.ownerId = avatar.doId
+        inventory.air = npc.air
+        inventory.stackLimits = dict(InventoryInit.StackLimits)
+        inventory.sendUpdateToAvatarId = Mock()
+        inventory.persistField = Mock()
+        avatar.inventory = inventory
+        trade = npc.air.tradeMgr.createTrade.return_value
+        trade.giveReputation.side_effect = lambda repId, amount: inventory.setReputation(
+            repId, inventory.getReputation(repId) + amount)
+
+        npc.swordTutorialPt1(avatar.doId)
+        self.assertEqual(inventory.getStackQuantity(InventoryType.CutlassSweep), 1)
+        self.assertEqual(inventory.getStackQuantity(InventoryType.UnspentCutlass), 1)
+
+        avatar.spendSkillPoint(InventoryType.CutlassSweep)
+        self.assertEqual(inventory.getStackQuantity(InventoryType.CutlassSweep), 2)
+        self.assertEqual(inventory.getStackQuantity(InventoryType.UnspentCutlass), 0)
+        inventory.sendUpdateToAvatarId.assert_any_call(
+            avatar.doId, 'stack', [InventoryType.CutlassSweep, 2])
+        avatar.sendUpdateToAvatarId.assert_called_once_with(
+            avatar.doId, 'spentSkillPoint', [InventoryType.CutlassSweep])
+
+        npc.swordTutorialPt1(avatar.doId)
+        npc.levelUpCutlass(avatar.doId)
+        trade.giveReputation.assert_called_once()
+        self.assertEqual(inventory.getStackQuantity(InventoryType.CutlassSweep), 2)
+        self.assertEqual(inventory.getStackQuantity(InventoryType.UnspentCutlass), 0)
+
+    def test_sword_lesson_for_another_avatar_is_refused(self):
+        avatar = self.makeAvatar(PiratesGlobals.TUT_GOT_CUTLASS - 1)
+        npc = self.makeNpc(avatar, senderId=avatar.doId + 1)
+        npc.swordTutorialPt1(avatar.doId)
+        npc.air.tradeMgr.createTrade.assert_not_called()
+        npc.air.logPotentialHacker.assert_called_once()
+
+    def test_sword_lesson_does_not_reward_finished_tutorials(self):
+        avatar = self.makeAvatar(PiratesGlobals.TUT_FINISHED)
+        npc = self.makeNpc(avatar)
+        npc.swordTutorialPt1(avatar.doId)
+        npc.air.tradeMgr.createTrade.assert_not_called()
 
     def test_leveled_cutlass_is_left_alone(self):
         avatar = self.makeAvatar(PiratesGlobals.TUT_GOT_CUTLASS - 1,
