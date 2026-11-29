@@ -124,7 +124,7 @@ UberDOG's XML-RPC endpoint is `/PRPC2` on `rpc-hostname` (default `127.0.0.1`)
 and `rpc-port` (default `6484`). Set the website's `game.rpc_url` to that endpoint.
 For separate hosts, bind `rpc-hostname` to an interface reachable through your
 private network or tunnel and add the website's source IP to `rpc-whitelist-ip`.
-Restrict the port with a firewall; do not expose administrative RPC publicly.
+The Linux deploy does this with `config/production.prc`. Restrict the port with a firewall; do not expose administrative RPC publicly.
 Use a VPN/private network or TLS tunnel for RPC, and protect the client-agent
 connection too: the game login carries a bearer token.
 
