@@ -19,7 +19,7 @@ The release it writes, under --output-dir:
         PiratesOnlineClassic[.exe] and the files Nuitka bundled
         config/general.prc, performance.prc, dev.prc (= build/release.prc), release.env
         astron/dclass/otp.dc, pirates.dc
-      resources/            phase_2 .. phase_5 (copied with --resources-dir)
+      resources/            phase_2.mf .. phase_5.mf (packed with --resources-dir)
       PiratesOnlineClassic.bat / .sh   convenience launcher
 
 On macOS it is "Pirates Online Classic.app" with game/ and resources/ under
@@ -34,6 +34,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import zlib
 
@@ -434,8 +435,20 @@ def strip_executable(path, os_name):
 
 def lay_out_resources(resources_dir, args):
     if args.resources_dir:
-        log('copying resources from %s' % args.resources_dir)
-        copy_tree(args.resources_dir, resources_dir, RESOURCE_IGNORE)
+        multify = shutil.which('multify') or shutil.which('multify', path=os.path.dirname(sys.executable))
+        if not multify:
+            raise SystemExit('multify not found; use the Python environment with Panda3D installed')
+        log('packing resources from %s' % args.resources_dir)
+        os.makedirs(resources_dir, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='poc-resources-') as stage:
+            for phase in ('phase_2', 'phase_3', 'phase_4', 'phase_5'):
+                source = os.path.join(args.resources_dir, phase)
+                if not os.path.isdir(source):
+                    raise SystemExit('missing resource phase: %s' % source)
+                copy_tree(source, os.path.join(stage, phase), RESOURCE_IGNORE)
+                subprocess.run([multify, '-c', '-z', '-T', '0', '-X', '', '-f',
+                                os.path.abspath(os.path.join(resources_dir, phase + '.mf')),
+                                '-C', stage, phase], check=True)
     else:
         os.makedirs(resources_dir, exist_ok=True)
         with open(os.path.join(resources_dir, 'README.txt'), 'w') as f:
@@ -523,7 +536,7 @@ def parse_args(argv):
     parser.add_argument('--output-dir', default=os.path.join(REPO_ROOT, 'dist', 'nuitka'),
                         help='where the Nuitka work folder and the release go (default: dist/nuitka)')
     parser.add_argument('--resources-dir', default=None,
-                        help='resources checkout to copy into the release; without it the '
+                        help='resources checkout to pack with multify into the release; without it the '
                              'release ships an empty resources/ folder')
     parser.add_argument('--dry-run', action='store_true',
                         help='print the Nuitka command and the module lists, build nothing')

@@ -91,7 +91,7 @@ python build/nuitka_build.py --dry-run
 # Folder build for this OS (recommended for releases)
 python build/nuitka_build.py --jobs 8
 
-# Folder build with the phase files copied in (all-in-one download)
+# Folder build with the phase files packed into multifiles (all-in-one download)
 python build/nuitka_build.py --resources-dir ../resources
 
 # Single executable (Windows/Linux; macOS always makes an .app)
@@ -131,7 +131,7 @@ Run it after adding a dc class or a dynamic import.
 dist/nuitka/PiratesOnlineClassic-windows/
   game/                          working directory of the client
     PiratesOnlineClassic.exe     + DLLs, python3xx.dll, panda3d/ (plugins)
-  resources/                     phase_2 .. phase_5 (with --resources-dir), else a README
+  resources/                     phase_2.mf .. phase_5.mf (with --resources-dir), else a README
   PiratesOnlineClassic.bat       starts game\PiratesOnlineClassic.exe (.sh on Linux)
   BUILD-INFO.txt                 git revision and the Nuitka command
 ```
@@ -223,12 +223,14 @@ The resources checkout is about 650 MB (3,100 `.bam` models, 1,200 `.jpg`,
 450 `.mp3`, plus `.rgb`, `.glsl`, `.spf`, `.ptf`, `.pkl`, `.txt`) and
 changes on its own schedule.
 
-**Recommendation: ship resources as a separate download**, unpacked into
-`resources/` beside `game/`. A code fix then doesn't mean re-downloading
-650 MB, and an art update doesn't need a rebuild. Use `--resources-dir` to
-make an all-in-one archive for first installs. It copies everything except
-`.git`, `.DS_Store` and editor files. A launcher or patcher that downloads
-both is the long-term answer.
+`--resources-dir` runs Panda3D's `multify` to create `phase_2.mf` through
+`phase_5.mf` in `resources/` beside `game/`, excluding `.git`, `.DS_Store`
+and editor files. The client mounts these archives read-only through Panda3D's
+virtual filesystem before startup imports; no phase directories are extracted.
+Both `phase_N/...` and `../resources/phase_N/...` paths remain available.
+The source resource checkout and server deployment still use loose directories.
+Resource archives remain separate from the executable, so the launcher can
+update an archive without replacing the client.
 
 The `.cg` shaders in resources aren't used (this Panda has no Cg; the game
 loads the `.glsl` ports). Models are `.bam` only, so the Assimp loader is
@@ -388,7 +390,7 @@ modules pick their resource path under `if __debug__`, and the magic words and
 
 On a clean machine or user account without Python or Panda3D installed:
 
-1. The release folder has `resources/phase_2..5` (bundled or unpacked),
+1. The release folder has `resources/phase_2.mf` through `phase_5.mf`,
    and no `config/`, `astron/` or `Config.prc` files anywhere.
 2. The layout step listed `libpandagl`, `libp3openal_audio`, `libp3ffmpeg`,
    `libp3tinydisplay` (and `libpandadx9` and `OpenAL32` on Windows).
