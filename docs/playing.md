@@ -85,10 +85,11 @@ not when nearby areas are loaded. Leaving restores the outdoor lighting.
 - Boarding waits for the deck and ocean interests to finish loading, even if
   the ship changes ocean cells while loading.
 - Player ships are put away when their last crew member leaves or disconnects.
-  Disconnecting before boarding finishes is also handled. An owner's disconnect
-  does not remove a ship that still has crew aboard.
-- Putting a ship away does not remove it from your inventory. Reconnecting
-  restores its inventory view without moving a ship that still has crew aboard.
+  Disconnecting before boarding finishes is also handled.
+- Logging out, switching pirates or disconnecting unloads the owner's ships
+  and ship parts. Any remaining crew are sent home.
+- Putting a ship away does not remove it from your inventory. Logging back in
+  regenerates its inventory view so it can be launched again.
 
 ## Dying
 

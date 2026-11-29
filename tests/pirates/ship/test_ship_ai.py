@@ -503,9 +503,9 @@ class FlagAITests(unittest.TestCase):
 
 class ShipLoaderTests(unittest.TestCase):
 
-    def test_reconnect_refreshes_ship_owner_view_and_preserves_remaining_crew(self):
+    def test_reconnect_refreshes_ship_owner_view_and_unloads_with_owner(self):
         from direct.distributed.PyDatagram import PyDatagram
-        from otp.distributed.MsgTypes import CLIENTAGENT_ADD_POST_REMOVE, STATESERVER_OBJECT_SET_OWNER
+        from otp.distributed.MsgTypes import CLIENTAGENT_ADD_POST_REMOVE, STATESERVER_OBJECT_DELETE_RAM
 
         air = Mock(ourChannel=4000)
         air.getActivated.side_effect = lambda doId, callback: callback(doId, True)
@@ -522,12 +522,39 @@ class ShipLoaderTests(unittest.TestCase):
         air.sendActivate.assert_not_called()
         self.assertEqual(air.setOwner.call_args_list, [call(1000, 0), call(1000, channel)])
         cleanup = PyDatagram()
-        cleanup.addServerHeader(1000, channel, STATESERVER_OBJECT_SET_OWNER)
-        cleanup.addUint64(0)
+        cleanup.addServerHeader(1000, channel, STATESERVER_OBJECT_DELETE_RAM)
+        cleanup.addUint32(1000)
         postRemove = PyDatagram()
         postRemove.addServerHeader(channel, 4000, CLIENTAGENT_ADD_POST_REMOVE)
         postRemove.addBlob(cleanup.getMessage())
         self.assertEqual(air.send.call_args[0][0].getMessage(), postRemove.getMessage())
+        air.shipLoader.trackAvatarObject.assert_called_once_with(42, 1000)
+
+    def test_logout_unloads_tracked_ship_objects(self):
+        from direct.distributed.PyDatagram import PyDatagram
+        from otp.distributed.MsgTypes import STATESERVER_OBJECT_DELETE_RAM
+
+        loader = loader_ud.DistributedShipLoaderUD.__new__(loader_ud.DistributedShipLoaderUD)
+        loader.air = Mock(ourChannel=4000)
+        loader.avatar2objects = {}
+        for doId in (1000, 100, 101):
+            loader.trackAvatarObject(42, doId)
+        loader.trackAvatarObject(43, 2000)
+
+        loader.unloadAvatarObjects(42)
+        expected = []
+        for doId in (100, 101, 1000):
+            datagram = PyDatagram()
+            datagram.addServerHeader(doId, 4000, STATESERVER_OBJECT_DELETE_RAM)
+            datagram.addUint32(doId)
+            expected.append(datagram.getMessage())
+        self.assertEqual([c[0][0].getMessage() for c in loader.air.send.call_args_list], expected)
+
+        # a disconnect already unloaded them through the post removes:
+        loader.forgetAvatarObjects(43)
+        loader.unloadAvatarObjects(43)
+        self.assertEqual(loader.air.send.call_count, 3)
+        self.assertEqual(loader.avatar2objects, {})
 
     def test_ai_queues_ship_activation(self):
         loader = loader_ai.DistributedShipLoaderAI.__new__(loader_ai.DistributedShipLoaderAI)
