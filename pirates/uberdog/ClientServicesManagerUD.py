@@ -1360,6 +1360,7 @@ class UnloadAvatarFSM(OperationFSM):
             STATESERVER_OBJECT_DELETE_RAM)
         datagram.addUint32(self.avId)
         self.csm.air.send(datagram)
+        self.csm.air.shipLoader.unloadAvatarObjects(self.avId)
 
         # Our POSTREMOVEs are gone, so tell the friends and guild managers ourselves:
         self.csm.air.avatarFriendsManager.goingOffline(self.avId)
@@ -1802,6 +1803,7 @@ class ClientServicesManagerUD(DistributedObjectGlobalUD):
         if self.activeAvatars.get(avId) == accountId:
             del self.activeAvatars[avId]
 
+        self.air.shipLoader.forgetAvatarObjects(avId)
         self.air.writeServerEvent('avatarDisconnected', avId=avId, accountId=accountId)
         self.recordLastLogout(avId)
         self.removeUnfinishedAvatar(accountId, avId)

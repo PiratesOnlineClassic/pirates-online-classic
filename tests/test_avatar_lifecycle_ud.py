@@ -173,6 +173,7 @@ def makeManager():
         avatarFriendsManager=Mock(),
         playerFriendsManager=Mock(),
         guildManager=Mock(),
+        shipLoader=Mock(),
         send=Mock(),
         writeServerEvent=Mock(),
         getAccountIdFromSender=Mock(return_value=ACCOUNT_ID),
@@ -299,6 +300,8 @@ class RemoveUnfinishedAvatarTests(unittest.TestCase):
         self.assertEqual(self.mgr.account2fsm, {})
         self.assertFalse(self.mgr.isAvatarActive(AV_UNFINISHED))
         self.mgr.air.avatarFriendsManager.goingOffline.assert_called_once_with(AV_UNFINISHED)
+        # logging out clears the post removes that would unload the avatar's ships:
+        self.mgr.air.shipLoader.unloadAvatarObjects.assert_called_once_with(AV_UNFINISHED)
 
         # The client asks for its avatars straight after logging out:
         self.mgr.requestAvatars()

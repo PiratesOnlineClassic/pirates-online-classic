@@ -31,7 +31,7 @@ class ShipOwnerAstronTests(unittest.TestCase):
                 return parentId, zoneId
         self.fail('Ship no longer exists on the State Server')
 
-    def test_owner_reconnect_refreshes_inventory_without_removing_ship_from_crew(self):
+    def test_owner_reconnect_regenerates_owner_view_of_ship_still_in_ram(self):
         cluster = self.cluster
         shipId = 3001
         channel = cluster.listenerChannel
@@ -53,7 +53,7 @@ class ShipOwnerAstronTests(unittest.TestCase):
         air = SimpleNamespace(ourChannel=harness.AIChannel, dbId=1,
             dclassesByName={'DistributedInventoryUD': object()}, dbInterface=Mock(),
             getActivated=lambda doId, callback: callback(doId, True),
-            sendActivate=Mock(),
+            sendActivate=Mock(), shipLoader=Mock(),
             setOwner=lambda doId, owner: cluster.md.sendTo(
                 doId, harness.STATESERVER_OBJECT_SET_OWNER, struct.pack('<Q', owner)),
             send=lambda datagram: cluster.md.send(bytes(datagram.getMessage())))
@@ -71,10 +71,6 @@ class ShipOwnerAstronTests(unittest.TestCase):
             struct.unpack('<HI', message[:6]) for message in regenerated if len(message) >= 6])
         self.assertEqual(self.getLocation(shipId), (harness.ParentId, harness.ZoneId))
         cluster.listener.close()
-        remainingCrewMessages = cluster.chatter.receive()
-        self.assertNotIn((132, shipId), [
-            struct.unpack('<HI', message[:6]) for message in remainingCrewMessages if len(message) >= 6])
-        self.assertEqual(self.getLocation(shipId), (harness.ParentId, harness.ZoneId))
 
 
 if __name__ == '__main__':

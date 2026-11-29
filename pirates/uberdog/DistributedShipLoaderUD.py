@@ -329,18 +329,22 @@ class ActivateShipFSM(ShipLoaderOperationFSM):
 
     def _restoreObjectOwner(self, doId):
         channel = self.accountId << 32 | self.avatarId
-        # A reconnect uses the same puppet channel. Rebind it to generate a
-        # fresh owner view, even if normal logout left this object in RAM.
+        # A reconnect uses the same puppet channel, which Astron treats as no
+        # owner change. Rebind it so an object still in RAM sends a fresh owner view.
         self.air.setOwner(doId, 0)
         self.air.setOwner(doId, channel)
+
+        # The ship leaves the world with its owner. A disconnect runs this
+        # post remove; logging out clears post removes, so the CSM unloads
+        # the objects tracked here instead (see UnloadAvatarFSM).
+        self.air.shipLoader.trackAvatarObject(self.avatarId, doId)
 
         datagramCleanup = PyDatagram()
         datagramCleanup.addServerHeader(
             doId,
             channel,
-            STATESERVER_OBJECT_SET_OWNER)
-        # Crew departure, not the owner's connection, puts an empty ship away.
-        datagramCleanup.addUint64(0)
+            STATESERVER_OBJECT_DELETE_RAM)
+        datagramCleanup.addUint32(doId)
 
         datagram = PyDatagram()
         datagram.addServerHeader(
@@ -418,12 +422,29 @@ class DistributedShipLoaderUD(DistributedObjectGlobalUD):
         DistributedObjectGlobalUD.__init__(self, air)
 
         self.avatar2fsm = {}
+        self.avatar2objects = {}
 
     def announceGenerate(self):
         DistributedObjectGlobalUD.announceGenerate(self)
 
         self.air.netMessenger.accept('createShip', self, self.createShip)
         self.air.netMessenger.accept('activateShip', self, self.activateShip)
+
+    def trackAvatarObject(self, avatarId, doId):
+        self.avatar2objects.setdefault(avatarId, set()).add(doId)
+
+    def forgetAvatarObjects(self, avatarId):
+        # the avatar disconnected, the Client Agent's post removes unloaded them.
+        self.avatar2objects.pop(avatarId, None)
+
+    def unloadAvatarObjects(self, avatarId):
+        # the avatar logged out, which cleared its post removes. Unload its
+        # ships and shipparts so the next login activates them afresh.
+        for doId in sorted(self.avatar2objects.pop(avatarId, ())):
+            datagram = PyDatagram()
+            datagram.addServerHeader(doId, self.air.ourChannel, STATESERVER_OBJECT_DELETE_RAM)
+            datagram.addUint32(doId)
+            self.air.send(datagram)
 
     def runShipLoaderFSM(self, fsmtype, avatarId, *args, **kwargs):
         fsm = self.avatar2fsm.get(avatarId)
