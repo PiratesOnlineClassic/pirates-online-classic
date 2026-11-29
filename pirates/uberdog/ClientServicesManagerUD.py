@@ -258,8 +258,8 @@ def judgeName(name):
 # --- ACCOUNT DATABASES ---
 # These classes make up the available account databases for Pirates Online Classic.
 # Databases with login tokens use the PyCrypto module for decrypting them.
-# DeveloperAccountDB is a special database that accepts a username, and assigns
-# each user with 600 access automatically upon login.
+# DeveloperAccountDB is a special database that accepts a username. New users get
+# player access unless want-dev-access is enabled.
 
 
 class AccountDB:
@@ -299,14 +299,13 @@ class DeveloperAccountDB(AccountDB):
     def lookup(self, username, callback):
         # Let's check if this user's ID is in your account database bridge:
         if username.encode() not in self.dbm:
-            # Nope. Let's associate them with a brand new Account object! We
-            # will assign them with 600 access just because they are a
-            # developer:
+            # Nope. Let's associate them with a brand new Account object.
+            # Magic word access is opt-in with want-dev-access:
             response = {
                 'success': True,
                 'userId': username,
                 'accountId': 0,
-                'accessLevel': max(600, minAccessLevel) if config.GetBool('want-dev-access', False) else max(0, minAccessLevel)
+                'accessLevel': max(600, minAccessLevel) if config.GetBool('want-dev-access', False) else max(100, minAccessLevel)
             }
 
         else:
@@ -324,9 +323,8 @@ class DeveloperAccountDB(AccountDB):
         callback(response)
 
 
-# This is the same as the DeveloperAccountDB, except it doesn't automatically
-# give the user an access level of 600. Instead, the first user that is created
-# gets 700 access, and every user created afterwards gets 100 access:
+# This is the same as the DeveloperAccountDB, except it never grants developer
+# access automatically. Every new user gets player access:
 
 class LocalAccountDB(AccountDB):
     notify = directNotify.newCategory('LocalAccountDB')
@@ -348,7 +346,7 @@ class LocalAccountDB(AccountDB):
                 'success': True,
                 'userId': username,
                 'accountId': 0,
-                'accessLevel': max((700 if not self.dbm else 100), minAccessLevel)
+                'accessLevel': max(100, minAccessLevel)
             }
             callback(response)
             return response

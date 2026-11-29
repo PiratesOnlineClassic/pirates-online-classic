@@ -72,8 +72,9 @@ each to finish starting:
 > shows up in the shard list.
 
 **5. Log in** with any username; there's no password on a local server. Your
-account is created on first login and given full developer access, so every
-[magic word](docs/magic-words.md) works.
+account is created on first login with player access. To use
+[magic words](docs/magic-words.md), set `want-dev-access #t` in `config/dev.prc`
+before creating the account.
 
 ## Playing
 

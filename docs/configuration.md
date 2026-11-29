@@ -39,7 +39,7 @@ force-tutorial-complete #t
 | Setting | Where | Effect |
 |---|---|---|
 | `accountdb-type` | `server.prc` | `developer` (default): log in with any username, no password, and the account is created on first login. `remote` checks tokens against an account server. |
-| `want-dev-access` | `dev.prc` | `#t` gives developer accounts access level 600, which unlocks every [magic word](magic-words.md). |
+| `want-dev-access` | `dev.prc` | `#f` (default) gives new accounts player access (100), with no [magic words](magic-words.md). `#t` gives new developer accounts access level 600. |
 | `min-access-level` | | Raises every account to at least this access level. |
 | `want-membership` | `general.prc` | `#f` (default) gives everyone Unlimited Access. `#t` turns on the Freebooter (Basic Access) limits. |
 | `default-account-access` | | With membership on, the access new accounts get (for example `FULL`). |
