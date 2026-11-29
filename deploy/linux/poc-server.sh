@@ -143,6 +143,11 @@ if ! command -v "$POC_PYTHON" >/dev/null; then
     exit 1
 fi
 
+if [ ! -d "$ROOT/../resources/phase_2" ]; then
+    log "game resources not found in $(dirname "$ROOT")/resources; run: sudo $ROOT/deploy/linux/install.sh --user $(id -un)"
+    exit 1
+fi
+
 start astron "$ROOT/astron" ./astrond --loglevel "$POC_ASTRON_LOGLEVEL" config/astrond.yml
 wait_ready astron "$POC_ASTRON_ADDRESS"
 

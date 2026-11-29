@@ -32,6 +32,18 @@ runuser -u "$USER_NAME" -- test -r "$ROOT/deploy/linux/poc-server.sh" -a -w "$RO
 }
 [ -x "$ROOT/astron/astrond" ] || { echo "build Astron and copy it to astron/astrond first (see docs/setup.md)" >&2; exit 1; }
 
+# The servers load data such as WeaponGlobals.pkl from ../resources.
+RESOURCES="$(dirname "$ROOT")/resources"
+if [ ! -d "$RESOURCES/phase_2" ]; then
+    command -v git >/dev/null || { echo "install git, or clone the resources into $RESOURCES" >&2; exit 1; }
+    runuser -u "$USER_NAME" -- test -w "$(dirname "$ROOT")" || {
+        echo "user '$USER_NAME' cannot create $RESOURCES; run: chown $USER_NAME: $(dirname "$ROOT")" >&2
+        exit 1
+    }
+    echo "cloning the game resources into $RESOURCES"
+    runuser -u "$USER_NAME" -- git clone --depth 1 "${POC_RESOURCES_URL:-https://github.com/PiratesOnlineClassic/poc-resources.git}" "$RESOURCES"
+fi
+
 if [ -z "$PYTHON" ]; then
     # No --python: run the servers from a virtualenv in the user's home, creating
     # it (and installing python3 and venv with apt if needed) on the first run.
