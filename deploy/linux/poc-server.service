@@ -12,6 +12,7 @@ EnvironmentFile=-/etc/default/poc-server
 ExecStart=@ROOT@/deploy/linux/poc-server.sh
 Restart=always
 RestartSec=5
+RuntimeDirectory=poc-server
 KillMode=mixed
 TimeoutStopSec=90
 
