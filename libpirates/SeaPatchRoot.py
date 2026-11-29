@@ -313,6 +313,56 @@ class SeaPatchRoot:
         t = ClockObject.get_global_clock().get_frame_time()
         return self.m_speed[0] * t + self.m_speed[1]
 
+    def getFrameState(self):
+        """
+        Everything calcHeight/calcNormal/calcUv/calcColor read, resolved once
+        for the current frame, so SeaPatchNode can deform a few thousand
+        vertices per frame without the per-vertex dict lookups, clock calls
+        and vector allocations of the general-purpose methods.
+        """
+        root_time = self.getRootT()
+        z_waves = []
+        uv_waves = []
+        for wave in self.m_waves:
+            if not wave['m_enabled']:
+                continue
+            target = wave['m_target']
+            if target != self.WaveTarget.WTZ and target != self.WaveTarget.WTU and target != self.WaveTarget.WTV:
+                continue
+            speed = wave['m_speed']
+            direction = wave['m_direction_transformed']
+            entry = (wave['m_function'] == self.WaveFunction.WFNoise,
+                     direction[0], direction[1],
+                     speed[0] * root_time + speed[1],
+                     wave['m_length'], wave['m_amplitude'], wave['m_choppy_k'])
+            if target == self.WaveTarget.WTZ:
+                z_waves.append(entry)
+            else:
+                uv_waves.append(entry + (target == self.WaveTarget.WTU,))
+
+        wells = [(well['p'][0], well['p'][1], well['a'], well['b'], well['c'])
+                 for well in self.m_flat_wells.values()]
+        uv_offset = self.getUvOffset()
+        return {
+            'sea_level': self.m_sea_level,
+            'animate_height': self.m_animate_height,
+            'animate_uv': self.m_animate_uv,
+            'radius': self.m_radius,
+            'radius2': self.m_radius2,
+            'threshold': self.m_threshold,
+            'threshold2': self.m_threshold2,
+            'z_waves': z_waves,
+            'uv_waves': uv_waves,
+            'wells': wells,
+            'uv_scale': (self.m_uv_scale[0], self.m_uv_scale[1]),
+            'uv_offset': (uv_offset[0], uv_offset[1]),
+            'amplitude_scale': self.m_amplitude_scale,
+            'low_color': tuple(self.m_low_color),
+            'high_color': tuple(self.m_high_color),
+            'mid_color': tuple(self.m_mid_color),
+            'noise': self.m_noise,
+        }
+
     def addFlatWell(self, name: str, nodePath: NodePath, x: float, y: float, a6: float, a7: float):
         well_data = {}
         center_point = LPoint3f(x, y, 0)
