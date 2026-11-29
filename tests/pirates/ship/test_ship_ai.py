@@ -7,7 +7,7 @@ import sys
 import unittest
 import zlib
 from types import SimpleNamespace
-from unittest.mock import ANY, MagicMock, Mock, patch
+from unittest.mock import ANY, MagicMock, Mock, call, patch
 
 from panda3d.core import (ExecutionEnvironment, NodePath, Point3, Filename, VirtualFileMountRamdisk,
                           VirtualFileSystem, loadPrcFile, loadPrcFileData)
@@ -123,6 +123,51 @@ def makeShip(cls=PlayerShipAI, doId=1000, air=None, **kwargs):
 
 
 class DistributedShipAITests(unittest.TestCase):
+
+    def test_disconnect_before_client_boarding_ack_puts_away_empty_ship(self):
+        air = makeAir(worldGridManager=Mock(), shipManager=Mock())
+        ship = makeShip(air=air, deployState=1, parentId=4000)
+        ship.getParentObj = lambda: None
+        ship.b_setLocation = Mock()
+        avatar = SimpleNamespace(doId=42, getDeleteEvent=lambda: 'delete-42',
+            b_setShipId=Mock(), b_setActiveShipId=Mock(),
+            b_setCrewShipId=Mock(), b_setCurrentIsland=Mock())
+        self.addCleanup(ship.ignoreAll)
+        with patch('pirates.ship.DistributedShipAI.DistributedPlayerPirateAI', SimpleNamespace):
+            ship._playerBoarded(avatar)
+            builtins.messenger.send(avatar.getDeleteEvent())
+            self.assertEqual(ship.crew, [])
+            ship._playerDeparted(avatar)
+
+        self.assertEqual(ship.crew, [])
+        self.assertEqual(ship.deployState, 0)
+        ship.b_setLocation.assert_called_once_with(0, 0)
+        air.shipManager.removePlayerShip.assert_called_once_with(ship)
+        avatar.b_setShipId.assert_has_calls([call(1000), call(0)])
+        self.assertEqual(avatar.b_setShipId.call_count, 2)
+
+    def test_disconnect_keeps_ship_deployed_until_last_crew_member_leaves(self):
+        air = makeAir(worldGridManager=Mock(), shipManager=Mock())
+        ship = makeShip(air=air, deployState=1, parentId=4000, crew=[43])
+        ship.getParentObj = lambda: None
+        ship.b_setLocation = Mock()
+        avatar = SimpleNamespace(doId=42, getDeleteEvent=lambda: 'delete-42',
+            b_setShipId=Mock(), b_setActiveShipId=Mock(),
+            b_setCrewShipId=Mock(), b_setCurrentIsland=Mock())
+        self.addCleanup(ship.ignoreAll)
+        with patch('pirates.ship.DistributedShipAI.DistributedPlayerPirateAI', SimpleNamespace):
+            ship._playerBoarded(avatar)
+            builtins.messenger.send(avatar.getDeleteEvent())
+            self.assertEqual(ship.crew, [43])
+            self.assertEqual(ship.deployState, 1)
+            ship.b_setLocation.assert_not_called()
+            air.shipManager.removePlayerShip.assert_not_called()
+            avatar.doId = 43
+            ship._playerDeparted(avatar)
+
+        self.assertEqual(ship.crew, [])
+        self.assertEqual(ship.deployState, 0)
+        ship.b_setLocation.assert_called_once_with(0, 0)
 
     def test_set_hp_is_clamped_and_sinks_once(self):
         ship = makeShip()
@@ -458,6 +503,32 @@ class FlagAITests(unittest.TestCase):
 
 class ShipLoaderTests(unittest.TestCase):
 
+    def test_reconnect_refreshes_ship_owner_view_and_preserves_remaining_crew(self):
+        from direct.distributed.PyDatagram import PyDatagram
+        from otp.distributed.MsgTypes import CLIENTAGENT_ADD_POST_REMOVE, STATESERVER_OBJECT_SET_OWNER
+
+        air = Mock(ourChannel=4000)
+        air.getActivated.side_effect = lambda doId, callback: callback(doId, True)
+        air.dclassesByName = {'PlayerShipUD': object(), 'DistributedInventoryUD': object()}
+        fsm = loader_ud.ActivateShipFSM.__new__(loader_ud.ActivateShipFSM)
+        fsm.air = air
+        fsm.shipId = 1000
+        fsm.avatarId = 42
+        fsm.accountId = 7
+        fsm.inventoryId = 2000
+        channel = 7 << 32 | 42
+
+        fsm._shipInventoryActivatedCallback(2000)
+        air.sendActivate.assert_not_called()
+        self.assertEqual(air.setOwner.call_args_list, [call(1000, 0), call(1000, channel)])
+        cleanup = PyDatagram()
+        cleanup.addServerHeader(1000, channel, STATESERVER_OBJECT_SET_OWNER)
+        cleanup.addUint64(0)
+        postRemove = PyDatagram()
+        postRemove.addServerHeader(channel, 4000, CLIENTAGENT_ADD_POST_REMOVE)
+        postRemove.addBlob(cleanup.getMessage())
+        self.assertEqual(air.send.call_args[0][0].getMessage(), postRemove.getMessage())
+
     def test_ai_queues_ship_activation(self):
         loader = loader_ai.DistributedShipLoaderAI.__new__(loader_ai.DistributedShipLoaderAI)
         loader.avatar2fsm = {}
@@ -493,6 +564,7 @@ class ShipLoaderTests(unittest.TestCase):
 
     def test_ud_shippart_activation_sends_post_remove(self):
         air = Mock(ourChannel=4000)
+        air.getActivated.side_effect = lambda doId, callback: callback(doId, False)
         fsm = loader_ud.ActivateShipFSM.__new__(loader_ud.ActivateShipFSM)
         fsm.air = air
         fsm.shipId = 1
@@ -503,12 +575,31 @@ class ShipLoaderTests(unittest.TestCase):
 
         fsm._shippartQueryCallback(100, object(), {'setOwnerId': (42,)})
         self.assertEqual(air.send.call_count, 1)
+        self.assertEqual(air.setOwner.call_args_list,
+            [call(100, 0), call(100, 7 << 32 | 42)])
         fsm.cleanup.assert_not_called()
         fsm._shippartQueryCallback(101, object(), {'setOwnerId': (42,)})
         fsm.cleanup.assert_called_once_with(True)
 
         fsm._shippartQueryCallback(102, None, None)
         fsm.cleanup.assert_called_with(False)
+
+    def test_reconnect_does_not_move_active_shipparts_out_of_the_ship(self):
+        air = Mock(ourChannel=4000)
+        air.getActivated.side_effect = lambda doId, callback: callback(doId, True)
+        fsm = loader_ud.ActivateShipFSM.__new__(loader_ud.ActivateShipFSM)
+        fsm.air = air
+        fsm.shipId = 1000
+        fsm.avatarId = 42
+        fsm.accountId = 7
+        fsm.pendingShipparts = [100]
+        fsm.cleanup = Mock()
+
+        fsm._shippartQueryCallback(100, object(), {'setOwnerId': (42,)})
+        air.sendActivate.assert_not_called()
+        self.assertEqual(air.setOwner.call_args_list,
+            [call(100, 0), call(100, 7 << 32 | 42)])
+        fsm.cleanup.assert_called_once_with(True)
 
 
 def trackGameState(ship):
@@ -967,7 +1058,9 @@ class SteeredShipGridZoneTests(unittest.TestCase):
         ship.setPos(oceanGrid.cellWidth * 2, 0, 0)
         ship.addCrewMember = Mock()
         avatar = Mock(spec=['doId', 'b_setShipId', 'b_setActiveShipId',
-            'b_setCrewShipId', 'b_setCurrentIsland'], doId=42)
+            'b_setCrewShipId', 'b_setCurrentIsland', 'getDeleteEvent'], doId=42)
+        avatar.getDeleteEvent.return_value = 'delete-42'
+        self.addCleanup(ship.ignoreAll)
 
         with patch('pirates.ship.DistributedShipAI.isinstance',
                    lambda obj, cls: True if obj is avatar else builtins.isinstance(obj, cls),

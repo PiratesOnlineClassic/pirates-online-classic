@@ -585,6 +585,7 @@ class ShipLoaderOwnerTests(unittest.TestCase):
 
     def test_created_and_activated_ships_belong_to_their_owner(self):
         air = MagicMock(ourChannel=1)
+        air.getActivated.side_effect = lambda doId, callback: callback(doId, False)
         air.shipLoader.avatar2fsm = {}
         fsm = loader_ud.CreateShipFSM(air, 42)
         fsm.enterStart(ShipGlobals.INTERCEPTORL1, 'Sea Dog')

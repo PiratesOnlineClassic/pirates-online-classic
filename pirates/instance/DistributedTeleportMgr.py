@@ -210,8 +210,13 @@ class DistributedTeleportMgr(DistributedObject.DistributedObject):
                 return
 
             teleportToObj.setZoneLevel(3)
-            self.acceptOnce(teleportToObj.getParentObj().uniqueName('visibility'), self._localTeleportToIdDone)
-            teleportToObj.registerMainBuiltFunction(localAvatar.placeOnShip, [teleportToObj])
+
+            def placeOnShip():
+                localAvatar.placeOnShip(teleportToObj)
+                # Changing ocean cells can replace the grid's visibility event.
+                self.cr.setAllInterestsCompleteCallback(self._localTeleportToIdDone)
+
+            teleportToObj.registerMainBuiltFunction(placeOnShip)
             teleportToObj.registerBuildCompleteFunction(teleportToObj.enableOnDeckInteractions)
             base.setLocationCode('Ship')
         else:
