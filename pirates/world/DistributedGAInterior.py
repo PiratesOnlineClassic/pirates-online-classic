@@ -6,6 +6,7 @@ from direct.showbase.PythonUtil import report
 from panda3d.core import *
 from pirates.piratesbase import PiratesGlobals
 from pirates.piratesbase import PLocalizer
+from pirates.piratesbase import TODGlobals
 from pirates.piratesgui import PiratesGuiGlobals, RadarGui
 from pirates.world import DistributedIsland
 from pirates.world import DistributedGameArea
@@ -40,14 +41,14 @@ class DistributedGAInterior(DistributedGameArea.DistributedGameArea, Distributed
         self.enableFloors()
         self.loadConnectors()
         self.initBlockers(self.staticGridRoot)
-        self.startCustomEffects()
         self.resumeSFX()
         self.closeSfx = base.loader.loadSfx('audio/sfx_door_shanty_slam.mp3')
         if base.options.terrain_detail_level == 0:
             self.handleLowTerrainDetail()
 
     def disable(self):
-        self.stopCustomEffects()
+        if localAvatar.interior is self:
+            self.handleExitGameArea(None)
         self.pauseSFX()
         self.unloadConnectors()
         if self.fadeInTrack:
@@ -124,6 +125,11 @@ class DistributedGAInterior(DistributedGameArea.DistributedGameArea, Distributed
 
     @report(types=['frameCount'], dConfigParam='want-jail-report')
     def handleEnterGameArea(self, collEntry):
+        if localAvatar.interior is not self:
+            if localAvatar.interior:
+                localAvatar.interior.handleExitGameArea(None)
+            # Loaded neighboring areas must not change the active area's lighting.
+            self.startCustomEffects()
         localAvatar.interior = self
         self.addObjectToGrid(localAvatar)
         localAvatar.guiMgr.radarGui.loadMap(self.geom)
@@ -151,11 +157,14 @@ class DistributedGAInterior(DistributedGameArea.DistributedGameArea, Distributed
     @report(types=['frameCount'], dConfigParam='want-jail-report')
     def handleExitGameArea(self, collEntry):
         self.notify.debug('%s handleExitGameArea' % self.doId)
-        if collEntry:
+        if collEntry or localAvatar.interior is not self:
             self.notify.debug('%s handleExitGameArea - doing nothing' % self.doId)
             return
         
         self.notify.debug('%s handleExitGameArea - doing something' % self.doId)
+        self.stopCustomEffects()
+        if self.cr.timeOfDayManager:
+            self.cr.timeOfDayManager.setEnvironment(TODGlobals.ENV_DEFAULT)
         self.removeObjectFromGrid(localAvatar)
         self.stopProcessVisibility()
         localAvatar.interior = None
