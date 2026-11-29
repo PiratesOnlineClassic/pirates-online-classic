@@ -568,6 +568,8 @@ class LoginAccountFSM(OperationFSM):
 
         self.accountId = accountId
         self.csm.air.writeServerEvent('accountCreated', accountId=accountId)
+        if getattr(self.csm.air, 'gameStats', None):
+            self.csm.air.gameStats.recordCreated('accounts')
         self.demand('StoreAccountID')
 
     def enterStoreAccountID(self):
@@ -803,6 +805,8 @@ class CreateAvatarFSM(OperationFSM):
 
         # Otherwise, we're done!
         self.csm.air.writeServerEvent('avatarCreated', avId=self.avId, target=self.target, dna=self.dna.hex(), avatarSlot=self.index)
+        if getattr(self.csm.air, 'gameStats', None):
+            self.csm.air.gameStats.recordCreated('pirates')
         self.csm.sendUpdateToAccountId(self.target, 'createAvatarResp', [self.avId])
         self.demand('Off')
 

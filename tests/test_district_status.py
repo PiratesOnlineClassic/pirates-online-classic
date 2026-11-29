@@ -9,7 +9,7 @@ from pirates.distributed import DistrictTrackerUD as ud
 class DistrictStatusTests(unittest.TestCase):
 
     def setUp(self):
-        self.air = SimpleNamespace(netMessenger=Mock(), ourChannel=401000000,
+        self.air = SimpleNamespace(netMessenger=Mock(), ourChannel=401000000, doId2do={},
                                    populationTracker=Mock(), distributedDistrict=Mock(), newsManager=Mock())
         self.air.populationTracker.getShardId.return_value = 401000000
         self.air.populationTracker.getPopulation.return_value = 3
@@ -26,6 +26,7 @@ class DistrictStatusTests(unittest.TestCase):
             self.assertEqual(tracker.sendHeartbeat(SimpleNamespace(again='again')), 'again')
             status = self.air.netMessenger.send.call_args[0][1][1]
             self.assertEqual(status['population'], 7)
+            self.assertEqual(status['stats']['areas'], {})
             tracker.delete()
             tasks.remove.assert_called_once_with(tracker.statusTask)
             self.air.netMessenger.ignoreAll.assert_called_once_with(tracker)
