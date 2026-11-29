@@ -17,7 +17,10 @@
 
 Set the server up as in [Setup](setup.md): a checkout owned by a normal user,
 `astron/astrond` built, and your private settings in `config/personal.prc`.
-You don't need to install Python or the requirements yourself. Make sure that user can `git fetch` without a prompt
+You don't need to install Python, the requirements or the resources yourself:
+if `../resources` (next to the checkout, as in Setup) doesn't exist,
+`install.sh` clones [poc-resources](https://github.com/PiratesOnlineClassic/poc-resources)
+there as that user. The servers need it for data such as `WeaponGlobals.pkl`. Make sure that user can `git fetch` without a prompt
 (a deploy key or a public HTTPS remote). Then, from the checkout:
 
 ```bash
@@ -74,6 +77,11 @@ user exists.
 that was never created. Rerun `install.sh` without `--python` to create the venv,
 or pass a working `--python`. The installer rewrites `POC_PYTHON`, and the next restart
 picks it up.
+
+### `WeaponGlobals.pkl file not found`
+
+The resources aren't next to the checkout. Rerun `install.sh` to clone them, or
+clone them yourself into the directory that contains the checkout.
 
 ## Errors
 
