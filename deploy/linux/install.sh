@@ -19,7 +19,21 @@ done
 
 [ "$(id -u)" -eq 0 ] || { echo "install.sh must run as root" >&2; exit 1; }
 [ -n "$USER_NAME" ] && [ "$USER_NAME" != root ] || { echo "pass --user for the account that owns the checkout" >&2; exit 1; }
+getent passwd "$USER_NAME" >/dev/null || {
+    echo "user '$USER_NAME' does not exist; create it and give it the checkout first, e.g.:" >&2
+    echo "  useradd --create-home --shell /bin/bash $USER_NAME && chown -R $USER_NAME: $ROOT" >&2
+    exit 1
+}
+runuser -u "$USER_NAME" -- test -r "$ROOT/deploy/linux/poc-server.sh" -a -w "$ROOT/.git" || {
+    echo "user '$USER_NAME' cannot read and update $ROOT; run: chown -R $USER_NAME: $ROOT" >&2
+    echo "(a checkout under /root is not reachable by other users; move it, e.g. to /home/$USER_NAME)" >&2
+    exit 1
+}
 PYTHON="${PYTHON:-$(runuser -u "$USER_NAME" -- bash -lc 'command -v python3')}"
+[ -n "$PYTHON" ] && runuser -u "$USER_NAME" -- test -x "$PYTHON" || {
+    echo "python '$PYTHON' is not executable by '$USER_NAME'; pass --python" >&2
+    exit 1
+}
 [ -x "$ROOT/astron/astrond" ] || { echo "build Astron and copy it to astron/astrond first (see docs/setup.md)" >&2; exit 1; }
 
 render() {

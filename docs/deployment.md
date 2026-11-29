@@ -34,6 +34,29 @@ If you bind UberDOG's `rpc-hostname` to another interface for the website, set
 `POC_UBERDOG_READY_ADDRESS` to the same address and port. Rerun `install.sh` after
 changing the unit files; it leaves an existing `/etc/default/poc-server` alone.
 
+The user must exist and own the checkout, and every directory above the
+checkout must be readable by it. A checkout under `/root` won't work, because
+other users can't enter `/root`. `install.sh` checks all of this before
+installing anything. If you're logged in as root, set up a user first:
+
+```bash
+useradd --create-home --shell /bin/bash pirates
+mv /root/pirates-online-classic /home/pirates/
+chown -R pirates: /home/pirates/pirates-online-classic
+cd /home/pirates/pirates-online-classic
+sudo deploy/linux/install.sh --user pirates --python "$(command -v python3)"
+```
+
+### `status=217/USER`
+
+If `journalctl -u poc-server` shows `Failed to determine user credentials: No
+such process` and `status=217/USER`, the user in the unit's `User=` line
+doesn't exist. Check which one it is with
+`systemctl cat poc-server | grep User=`. Then either create that user and give
+it the checkout as above, or rerun `install.sh` with an existing `--user`.
+systemd keeps retrying every five seconds, so the server comes up as soon as the
+user exists.
+
 ## Errors
 
 Every line Astron, UberDOG and the AI print goes to the journal, prefixed with
