@@ -11,6 +11,52 @@ from tests import REPO_ROOT
 
 
 class ClientStartupTests(unittest.TestCase):
+    def test_resource_multifiles_preserve_paths_without_loose_phase_directories(self):
+        script = r'''
+import os
+import sys
+import tempfile
+from types import SimpleNamespace
+sys.path.insert(0, sys.argv[1])
+import client_main
+import nuitka_build
+from panda3d.core import Filename, VirtualFileSystem
+
+with tempfile.TemporaryDirectory() as root:
+    source = os.path.join(root, 'source')
+    resources = os.path.join(root, 'release', 'resources')
+    game = os.path.join(root, 'release', 'game')
+    os.makedirs(game)
+    for phase in ('phase_2', 'phase_3', 'phase_4', 'phase_5'):
+        folder = os.path.join(source, phase, 'etc')
+        os.makedirs(folder)
+        with open(os.path.join(folder, 'sample.dat'), 'wb') as handle:
+            handle.write(b'resource contents\x00\xff')
+        with open(os.path.join(folder, '.DS_Store'), 'wb') as handle:
+            handle.write(b'not shipped')
+    nuitka_build.lay_out_resources(resources, SimpleNamespace(resources_dir=source))
+    assert sorted(os.listdir(resources)) == ['phase_2.mf', 'phase_3.mf', 'phase_4.mf', 'phase_5.mf']
+    client_main.mount_resource_archives(game)
+    vfs = VirtualFileSystem.getGlobalPtr()
+    for phase in ('phase_2', 'phase_3', 'phase_4', 'phase_5'):
+        for base in (game, resources):
+            path = Filename.fromOsSpecific(os.path.join(base, phase, 'etc', 'sample.dat'))
+            assert vfs.readFile(path, True) == b'resource contents\x00\xff'
+            assert not vfs.exists(Filename.fromOsSpecific(os.path.join(base, phase, 'etc', '.DS_Store')))
+    vfs.unmountAll()
+    with open(os.path.join(resources, 'phase_2.mf'), 'wb') as handle:
+        handle.write(b'invalid multifile')
+    try:
+        client_main.mount_resource_archives(game)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError('Invalid resource archive was accepted')
+'''
+        result = subprocess.run([sys.executable, '-c', script, str(REPO_ROOT / 'build')],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_username_and_token_remain_separate(self):
         sys.path.insert(0, str(REPO_ROOT / 'build'))
         self.addCleanup(sys.path.remove, str(REPO_ROOT / 'build'))

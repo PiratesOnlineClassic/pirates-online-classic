@@ -25,7 +25,7 @@ It also runs unfrozen from a checkout for testing:
 Release layout it expects (nuitka_build.py makes it):
 
     <release>/game/       working directory: the executable
-    <release>/resources/  phase_2 .. phase_5
+    <release>/resources/  phase_2.mf .. phase_5.mf (mounted without extraction)
 
 On macOS the same two folders live in the app bundle under
 Contents/Resources/ and the executable is in Contents/MacOS/.
@@ -176,6 +176,21 @@ def user_data_dir():
         return os.path.expanduser('~/Library/Logs/' + APP_NAME)
     base = os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state')
     return os.path.join(base, APP_NAME)
+
+
+def mount_resource_archives(game_dir):
+    from panda3d.core import Filename, VirtualFileSystem
+
+    resources = os.path.abspath(os.path.join(game_dir, '..', 'resources'))
+    vfs = VirtualFileSystem.getGlobalPtr()
+    for phase in ('phase_2', 'phase_3', 'phase_4', 'phase_5'):
+        archive = os.path.join(resources, phase + '.mf')
+        if not os.path.isfile(archive):
+            continue
+        for mount_point in (game_dir, resources):
+            if not vfs.mount(Filename.fromOsSpecific(archive),
+                             Filename.fromOsSpecific(mount_point), VirtualFileSystem.MFReadOnly):
+                raise RuntimeError('Could not mount resource archive: %s' % archive)
 
 
 def redirect_output_to_log():
@@ -409,7 +424,8 @@ def main():
     if not opts.get('--check-startup') and not configure_credentials(opts, console):
         return 1
 
-    if not os.path.isdir(os.path.join(game_dir, '..', 'resources', 'phase_3')):
+    if not os.path.isdir(os.path.join(game_dir, '..', 'resources', 'phase_3')) and \
+            not os.path.isfile(os.path.join(game_dir, '..', 'resources', 'phase_3.mf')):
         print('Warning: no resources at %s' % os.path.join(game_dir, '..', 'resources'))
 
     print('Pirates Online Classic: game folder %s, server %s%s' % (
@@ -424,6 +440,7 @@ def main():
     if files:
         load_embedded_panda_prc(files)
         mount_embedded_game_files(game_dir, files)
+    mount_resource_archives(game_dir)
     add_plugin_path()
 
     if opts.get('--check-startup'):
