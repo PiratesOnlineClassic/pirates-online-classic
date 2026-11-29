@@ -29,6 +29,10 @@ POC_ERROR_PATTERN="${POC_ERROR_PATTERN-Traceback \(most recent call last\)|Asser
 # Seconds to keep logging after an error, so the whole traceback is recorded.
 POC_ERROR_GRACE="${POC_ERROR_GRACE:-2}"
 export PYTHONUNBUFFERED=1
+PERSONAL_CONFIG="$(dirname "$ROOT")/personal.prc"
+if [ -f "$PERSONAL_CONFIG" ]; then
+    export POC_PERSONAL_CONFIG="$PERSONAL_CONFIG"
+fi
 # Space-separated PRC files; empty uses ServiceStart's defaults plus
 # config/production.prc (ServiceStart also loads config/personal.prc).
 read -r -a CONFIG <<< "${POC_CONFIG:-config/general.prc config/dev.prc config/server.prc config/production.prc}"

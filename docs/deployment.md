@@ -23,7 +23,7 @@ user's home:
 | `~/bin/astrond` | Astron. Copied from `astron/astrond` if that exists, otherwise built by `install.sh`. |
 | `~/resources` | The game resources. |
 | `~/venv` | The servers' Python. |
-| `~/personal.prc` | Private settings such as `account-server-secret`, loaded after the checkout's config. Use it instead of `config/personal.prc`, which is lost with the checkout. |
+| `~/personal.prc` | Private settings such as `account-server-secret`, loaded after the checkout's config. Use it instead of `config/personal.prc`, which is lost with the checkout. Set `account-server-secret` to the same value as the website's `game.account_server_secret`; never commit or share the value. |
 
 ## Installing
 
