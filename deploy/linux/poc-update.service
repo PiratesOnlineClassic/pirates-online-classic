@@ -1,0 +1,9 @@
+[Unit]
+Description=Deploy new Pirates Online Classic commits
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/default/poc-server
+ExecStart=@ROOT@/deploy/linux/poc-update.sh
