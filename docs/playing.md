@@ -71,6 +71,9 @@ Will Turner's sword lesson raises your cutlass to level 2 when it starts,
 making Sweep available and granting the skill point you spend on it. Finishing
 or repeating the lesson does not grant another point.
 
+Forest, swamp, cave and interior lighting is applied when you enter that area,
+not when nearby areas are loaded. Leaving restores the outdoor lighting.
+
 ## Ships
 
 - You get your first ship, a light sloop, from Darby Drydock. Finishing his
