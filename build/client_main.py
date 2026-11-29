@@ -15,12 +15,12 @@ starts the game exactly like ``python -m pirates.piratesbase.PiratesStart``:
    Nuitka bundled.
 3. Fills in the environment the game reads (GAME_* URLs, POC_GAMESERVER)
    from config/release.env, without overriding anything already set.
-4. Takes the play token from --token, POC_TOKEN, or a prompt when run from a
-   terminal.
+4. Takes the username from --username, POC_USERNAME, or a terminal prompt,
+   and the separate authentication token from --token or POC_TOKEN.
 5. Sends output to a log file when there is no console to show it.
 
 It also runs unfrozen from a checkout for testing:
-``python build/client_main.py --token dev``.
+``python build/client_main.py --username dev``.
 
 Release layout it expects (nuitka_build.py makes it):
 
@@ -319,7 +319,7 @@ def parse_args(argv):
     opts, rest = {}, []
     it = iter(argv)
     for arg in it:
-        for name in ('--token', '--server', '--game-dir'):
+        for name in ('--username', '--token', '--server', '--game-dir'):
             if arg == name:
                 opts[name] = next(it, '')
                 break
@@ -334,6 +334,25 @@ def parse_args(argv):
             else:
                 rest.append(arg)
     return opts, rest
+
+
+def configure_credentials(opts, console):
+    if opts.get('--username'):
+        os.environ['POC_USERNAME'] = opts['--username']
+    if opts.get('--token'):
+        os.environ['POC_TOKEN'] = opts['--token']
+    if not os.environ.get('POC_USERNAME') and console and sys.stdin is not None and sys.stdin.isatty():
+        username = input('Username: ').strip()
+        if username:
+            os.environ['POC_USERNAME'] = username
+    if not os.environ.get('POC_USERNAME'):
+        show_error('No username. Start the game from the launcher, or set POC_USERNAME '
+                   '(--username for a local development server).')
+        return False
+    if is_release() and not os.environ.get('POC_TOKEN'):
+        show_error('No authentication token. Start the game from the launcher.')
+        return False
+    return True
 
 
 def check_startup():
@@ -387,18 +406,8 @@ def main():
         load_env_file(os.path.join(game_dir, 'config', 'release.env'))
     if opts.get('--server'):
         os.environ['POC_GAMESERVER'] = opts['--server']
-    if opts.get('--token'):
-        os.environ['POC_TOKEN'] = opts['--token']
-
-    if not os.environ.get('POC_TOKEN'):
-        if console and sys.stdin is not None and sys.stdin.isatty():
-            token = input('Username / play token: ').strip()
-            if token:
-                os.environ['POC_TOKEN'] = token
-        if not os.environ.get('POC_TOKEN'):
-            show_error('No play token.  Start the game from the launcher, or run it '
-                       'with --token <token> (or set POC_TOKEN).')
-            return 1
+    if not opts.get('--check-startup') and not configure_credentials(opts, console):
+        return 1
 
     if not os.path.isdir(os.path.join(game_dir, '..', 'resources', 'phase_3')):
         print('Warning: no resources at %s' % os.path.join(game_dir, '..', 'resources'))

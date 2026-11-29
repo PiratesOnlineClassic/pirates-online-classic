@@ -29,12 +29,12 @@ class PiratesUberRepository(PiratesInternalRepository):
         rootObj = DistributedDirectoryAI(self)
         rootObj.generateWithRequiredAndId(self.getGameDoId(), 0, 0)
 
+        self.createGlobals()
         if config.GetBool('want-rpc-server', True):
             self.rpc = PiratesRPCServiceUD(self)
             self.rpc.daemon = True
             self.rpc.start()
 
-        self.createGlobals()
         self.serverSetupFinished()
 
     def serverSetupFinished(self):

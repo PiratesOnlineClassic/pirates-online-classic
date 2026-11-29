@@ -201,11 +201,15 @@ variable only if it isn't already set, so a launcher can override any of
 them. It sets `POC_GAMESERVER` (the production server from
 `config/environ/default.env`, **check it before a release**),
 `GAME_ENVIRONMENT=LIVE` and the `GAME_*` URLs on piratesclassic.online.
-The play token comes from
-`--token`, then `POC_TOKEN`, then a prompt when run from a terminal. With
-none of those it shows an error and exits.
+The username comes from `--username`, `POC_USERNAME`, or a terminal prompt.
+The separate website authentication token comes from `--token` or `POC_TOKEN`;
+prefer the environment so it does not appear in process arguments. Release
+clients require both. Unfrozen local developer clients need only a username.
 
-Command line: `PiratesOnlineClassic --token TOKEN --server HOST [--game-dir DIR] [--log]`.
+Command line: `PiratesOnlineClassic --username NAME --token TOKEN --server HOST [--game-dir DIR] [--log]`.
+Deploy the matching launcher, game client, website verification endpoint and
+remote UberDOG together; older clients using a token as the username are not
+compatible with this split.
 
 Output: with no console (double-clicked), stdout/stderr, including
 Panda3D's own messages, go to a log file:
@@ -388,7 +392,7 @@ On a clean machine or user account without Python or Panda3D installed:
    and no `config/`, `astron/` or `Config.prc` files anywhere.
 2. The layout step listed `libpandagl`, `libp3openal_audio`, `libp3ffmpeg`,
    `libp3tinydisplay` (and `libpandadx9` and `OpenAL32` on Windows).
-3. From a terminal: `game/PiratesOnlineClassic --token test --server 127.0.0.1`
+3. For local development: `python build/client_main.py --username test --server 127.0.0.1`
    against a local server. It prints the game folder and server, and
    `PLocalizer: Running in language: english`.
 4. A window opens with the title "Pirates Online Classic" and the loading

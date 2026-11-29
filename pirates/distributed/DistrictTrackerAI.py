@@ -1,4 +1,5 @@
 from direct.directnotify.DirectNotifyGlobal import directNotify
+from direct.task.TaskManagerGlobal import taskMgr
 
 class DistrictTrackerAI:
     notify = directNotify.newCategory('DistrictTrackerAI')
@@ -17,6 +18,16 @@ class DistrictTrackerAI:
 
         # Just in case UberDOG was started first. Send our info
         self.sendDistrictStatusQuery()
+        self.statusTask = taskMgr.doMethodLater(15, self.sendHeartbeat,
+                                               'district-status-%s' % self.air.ourChannel)
+
+    def sendHeartbeat(self, task):
+        self.sendDistrictStatusQuery()
+        return task.again
+
+    def delete(self):
+        taskMgr.remove(self.statusTask)
+        self.air.netMessenger.ignoreAll(self)
 
     def sendDistrictStatusQuery(self):
         # Send district status update containing our information

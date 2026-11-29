@@ -291,7 +291,7 @@ class PiratesQuickLauncher(LauncherBase):
         return self.getValue('POC_GAMESERVER', '')
 
     def getPlayToken(self):
-        return os.environ.get('POC_TOKEN', None)
+        return os.environ.get('POC_USERNAME', None)
 
     def getLogFileName(self):
         return 'pirates'
