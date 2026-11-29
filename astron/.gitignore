@@ -2,3 +2,4 @@
 *.lib
 astrond
 astrond.exe
+config/astrond.runtime.yml

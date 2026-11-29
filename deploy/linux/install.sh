@@ -30,7 +30,28 @@ runuser -u "$USER_NAME" -- test -r "$ROOT/deploy/linux/poc-server.sh" -a -w "$RO
     echo "(a checkout under /root is not reachable by other users; move it, e.g. to /home/$USER_NAME)" >&2
     exit 1
 }
-[ -x "$ROOT/astron/astrond" ] || { echo "build Astron and copy it to astron/astrond first (see docs/setup.md)" >&2; exit 1; }
+BASE="$(dirname "$ROOT")"
+ASTROND="$BASE/bin/astrond"
+if [ ! -x "$ASTROND" ] && [ -x "$ROOT/astron/astrond" ]; then
+    install -o "$USER_NAME" -g "$(id -gn "$USER_NAME")" -m 755 -D "$ROOT/astron/astrond" "$ASTROND"
+    echo "copied astron/astrond to $ASTROND"
+fi
+if [ ! -x "$ASTROND" ]; then
+    command -v apt-get >/dev/null || { echo "build Astron (docs/setup.md) and copy astrond to $ASTROND" >&2; exit 1; }
+    echo "building Astron into $ASTROND (this takes a few minutes)"
+    DEBIAN_FRONTEND=noninteractive apt-get update -q
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q git cmake g++ make libyaml-cpp-dev \
+        libboost-filesystem-dev libboost-thread-dev libboost-regex-dev libssl-dev libuv1-dev
+    SRC="$BASE/Astron"
+    [ -d "$SRC/.git" ] || runuser -u "$USER_NAME" -- git clone --depth 1 \
+        "${POC_ASTRON_URL:-https://github.com/PiratesOnlineClassic/Astron.git}" "$SRC"
+    runuser -u "$USER_NAME" -- cmake -S "$SRC" -B "$SRC/build-release" -DCMAKE_BUILD_TYPE=Release \
+        -DYAMLCPP_USE_STATIC_LIBS=OFF
+    runuser -u "$USER_NAME" -- cmake --build "$SRC/build-release" --target astrond -j "$(nproc)"
+    install -o "$USER_NAME" -g "$(id -gn "$USER_NAME")" -m 755 -D "$SRC/build-release/astrond" "$ASTROND"
+fi
+# Accounts, avatars and the other databases; kept outside the checkout.
+install -d -o "$USER_NAME" -g "$(id -gn "$USER_NAME")" "$BASE/data"
 
 # The servers load data such as WeaponGlobals.pkl from ../resources.
 RESOURCES="$(dirname "$ROOT")/resources"
@@ -99,6 +120,7 @@ fi
 for unit in poc-server.service poc-update.service poc-update.timer; do
     render "$HERE/$unit" > "/etc/systemd/system/$unit"
 done
+install -m 755 "$HERE/poc-update.sh" /usr/local/sbin/poc-update
 chmod +x "$HERE/poc-server.sh" "$HERE/poc-update.sh"
 
 systemctl daemon-reload

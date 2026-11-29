@@ -32,6 +32,10 @@ export PYTHONUNBUFFERED=1
 # Space-separated PRC files; empty uses ServiceStart's defaults plus
 # config/production.prc (ServiceStart also loads config/personal.prc).
 read -r -a CONFIG <<< "${POC_CONFIG:-config/general.prc config/dev.prc config/server.prc config/production.prc}"
+# Game data and the Astron binary live outside the checkout, so a lost or fresh
+# clone keeps every account and avatar.
+POC_DATA_DIR="${POC_DATA_DIR:-$(dirname "$ROOT")/data}"
+POC_ASTROND="${POC_ASTROND:-$(dirname "$ROOT")/bin/astrond}"
 
 NAMES=()
 PIDS=()
@@ -134,8 +138,6 @@ if ! command -v "$POC_PYTHON" >/dev/null && [[ "$POC_PYTHON" == */bin/python ]];
     log "creating the virtualenv $venv"
     if python3 -m venv "$venv" && "$POC_PYTHON" -m pip install --quiet -r "$ROOT/requirements.txt"; then
         log "installed requirements.txt into $venv"
-    else
-        rm -rf "$venv"
     fi
 fi
 if ! command -v "$POC_PYTHON" >/dev/null; then
@@ -149,7 +151,42 @@ if [ ! -d "$ROOT/../resources/phase_2" ]; then
     exit 1
 fi
 
-start astron "$ROOT/astron" ./astrond --loglevel "$POC_ASTRON_LOGLEVEL" config/astrond.yml
+OLD_DATA="$ROOT/astron/databases"
+if [ ! -e "$POC_DATA_DIR/.migrated" ]; then
+    mkdir -p "$POC_DATA_DIR" || { log "cannot create $POC_DATA_DIR"; exit 1; }
+    # Copy (never move) the data older deploys kept inside the checkout.
+    for item in astrondb account-bridge accessories-bridge code-redemption-bridge guilds player-friends; do
+        [ -e "$OLD_DATA/$item" ] || continue
+        log "copying $OLD_DATA/$item to $POC_DATA_DIR"
+        cp -an "$OLD_DATA/$item" "$POC_DATA_DIR/" || { log "copying $item failed"; exit 1; }
+    done
+    mkdir -p "$POC_DATA_DIR/astrondb"
+    touch "$POC_DATA_DIR/.migrated"
+fi
+if [ ! -x "$POC_ASTROND" ] && [ -x "$ROOT/astron/astrond" ]; then
+    mkdir -p "$(dirname "$POC_ASTROND")" && cp -p "$ROOT/astron/astrond" "$POC_ASTROND"
+    log "copied astron/astrond to $POC_ASTROND"
+fi
+if [ ! -x "$POC_ASTROND" ]; then
+    log "astrond not found at $POC_ASTROND; run: sudo $ROOT/deploy/linux/install.sh --user $(id -un)"
+    exit 1
+fi
+
+# Astron resolves paths relative to its config file, so the copy sits beside it.
+sed -e "s|directory: ../databases/astrondb|directory: $POC_DATA_DIR/astrondb|" \
+    "$ROOT/astron/config/astrond.yml" > "$ROOT/astron/config/astrond.runtime.yml"
+cat > "$RUN_DIR/data.prc" <<EOF
+account-bridge-filename $POC_DATA_DIR/account-bridge
+accessories-bridge-filename $POC_DATA_DIR/accessories-bridge
+code-redemption-bridge-filename $POC_DATA_DIR/code-redemption-bridge
+guild-db-filename $POC_DATA_DIR/guilds
+player-friends-filename $POC_DATA_DIR/player-friends
+EOF
+CONFIG+=("$RUN_DIR/data.prc")
+# Private settings (such as account-server-secret) outside the checkout.
+[ -f "$(dirname "$ROOT")/personal.prc" ] && CONFIG+=("$(dirname "$ROOT")/personal.prc")
+
+start astron "$ROOT/astron" "$POC_ASTROND" --loglevel "$POC_ASTRON_LOGLEVEL" config/astrond.runtime.yml
 wait_ready astron "$POC_ASTRON_ADDRESS"
 
 start uberdog "$ROOT" "$POC_PYTHON" -m pirates.uberdog.ServiceStart \
