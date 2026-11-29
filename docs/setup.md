@@ -108,7 +108,7 @@ python3 -m pirates.ai.ServiceStart --base-channel 401000000 --max-channels 99999
 ```
 
 ```bash
-POC_TOKEN=yourname POC_GAMESERVER=127.0.0.1 GAME_ENVIRONMENT=DEV python3 -m pirates.piratesbase.PiratesStart
+POC_USERNAME=yourname POC_GAMESERVER=127.0.0.1 GAME_ENVIRONMENT=DEV python3 -m pirates.piratesbase.PiratesStart
 ```
 
 The AI is ready once it logs that its district is up and the world has finished
@@ -122,7 +122,7 @@ collide.
 
 ## 5. Log in
 
-The client asks for a username (`POC_TOKEN`). On a local server there are no
+The client asks for a username (`POC_USERNAME`). On a local server there are no
 passwords: the developer account database (`accountdb-type developer`) creates
 the account the first time you log in with a new name. Every developer account
 gets access level 600, so you can use all the [magic words](magic-words.md).

@@ -12,7 +12,7 @@ POC_GAMESERVER=${POC_GAMESERVER:-"127.0.0.1"}
 # Export the environment variables:
 export pocUsername=$pocUsername
 export pocPassword="password"
-export POC_TOKEN=$pocUsername
+export POC_USERNAME=$pocUsername
 export POC_GAMESERVER=$POC_GAMESERVER
 
 export GAME_INGAME_UPGRADE="https://www.piratesclassic.online/"

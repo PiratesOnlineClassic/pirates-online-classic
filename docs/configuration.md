@@ -44,6 +44,25 @@ force-tutorial-complete #t
 | `want-membership` | `general.prc` | `#f` (default) gives everyone Unlimited Access. `#t` turns on the Freebooter (Basic Access) limits. |
 | `default-account-access` | | With membership on, the access new accounts get (for example `FULL`). |
 
+For website authentication, set these in the server's private configuration:
+
+```
+accountdb-type remote
+account-server-endpoint https://<website>/api/csm/
+account-server-secret <same value as the website's game.account_server_secret>
+```
+
+The client sends its username as the existing login identifier and the separate
+`POC_TOKEN` in the existing authentication field. UberDOG posts both to
+`auth/verify`, signing the timestamp and JSON body with the shared secret.
+The website checks that it issued the token, that it is unexpired and belongs to
+that username, and that the account is still allowed to play. Tokens last 30
+minutes and may be reused within that window; password/account changes revoke
+them through the website's account token handling. No website outage falls back
+to developer authentication. HTTP is allowed only for loopback development;
+production requires HTTPS and a trusted certificate. `account-server-timeout`
+defaults to five seconds.
+
 ## World and NPCs
 
 | Setting | Default | Effect |
@@ -93,9 +112,25 @@ It costs a little memory and some performance. Remove it once the fix lands.
 
 | Variable | Meaning |
 |---|---|
-| `POC_TOKEN` | Your username (play token). |
+| `POC_USERNAME` | Your account username, used as the game login identifier. |
+| `POC_TOKEN` | The separate website-issued authentication token; required on remote servers. |
 | `POC_GAMESERVER` | Address of the client agent, `127.0.0.1` for a local server. Port 6667 is the default. |
 | `GAME_ENVIRONMENT` | `DEV` on local and development servers; adds the in-game feedback (?) button. |
 | `GAME_SHOW_ADDS` | `NO` hides the membership upsell popups. |
+
+## Website server status
+
+UberDOG's XML-RPC endpoint is `/PRPC2` on `rpc-hostname` (default `127.0.0.1`)
+and `rpc-port` (default `6484`). Set the website's `game.rpc_url` to that endpoint.
+For separate hosts, bind `rpc-hostname` to an interface reachable through your
+private network or tunnel and add the website's source IP to `rpc-whitelist-ip`.
+Restrict the port with a firewall; do not expose administrative RPC publicly.
+Use a VPN/private network or TLS tunnel for RPC, and protect the client-agent
+connection too: the game login carries a bearer token.
+
+Each AI sends a district heartbeat every 15 seconds. UberDOG drops district
+snapshots after 60 seconds without an update. The website polls every 30 seconds
+and reports online only when UberDOG responds and at least one live district is
+present. An expired website cache is unavailable, not an online result.
 
 The launch scripts in `darwin/` and `win32/` set these for you.

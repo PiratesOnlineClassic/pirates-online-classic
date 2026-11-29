@@ -15,7 +15,7 @@ class PiratesDummyLauncher(DummyLauncherBase, PiratesQuickLauncher):
         self.startFakeDownload()
 
     def getPlayToken(self):
-        return os.environ.get('POC_TOKEN', None)
+        return os.environ.get('POC_USERNAME', None)
 
     def isTestServer(self):
         return self.getValue('IS_TEST_SERVER', 0)

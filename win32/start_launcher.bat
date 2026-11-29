@@ -103,16 +103,17 @@ goto :READCONFIG
     goto :PLAYTOKEN
 
 :PLAYTOKEN
-    rem PlayToken input
-    set POC_TOKEN=dev
+    set POC_USERNAME=dev
+    set POC_TOKEN=
     if %POC_GAMESERVER%==%LOCALHOST_SERVER% (
-        echo Set Username [Default: %POC_TOKEN%]
-        set /P POC_TOKEN=Username:
+        echo Set Username [Default: %POC_USERNAME%]
+        set /P POC_USERNAME=Username:
     ) else if %POC_GAMESERVER%==%DEVELOPMENT_SERVER% (
-        echo Set Username [Default: %POC_TOKEN%]
-        set /P POC_TOKEN=Username:
+        echo Set Username [Default: %POC_USERNAME%]
+        set /P POC_USERNAME=Username:
     ) else (
-        echo Set Account Token [Default: %POC_TOKEN%]
+        set /P POC_USERNAME=Username:
+        echo Set Account Token
         set /P POC_TOKEN=Token:
     )    
 
@@ -139,7 +140,7 @@ goto :READCONFIG
 :LAUNCH
     echo =============================================
     echo Starting Pirates Online Classic...
-    echo Token: %POC_TOKEN%
+    echo Username: %POC_USERNAME%
     echo Gameserver: %POC_GAMESERVER%
     echo Environment: %GAME_ENVIRONMENT%
     echo Trial Ended: %TRIAL_ENDED%

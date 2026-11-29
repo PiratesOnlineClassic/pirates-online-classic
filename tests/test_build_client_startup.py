@@ -11,6 +11,35 @@ from tests import REPO_ROOT
 
 
 class ClientStartupTests(unittest.TestCase):
+    def test_username_and_token_remain_separate(self):
+        sys.path.insert(0, str(REPO_ROOT / 'build'))
+        self.addCleanup(sys.path.remove, str(REPO_ROOT / 'build'))
+        import client_main
+
+        opts, rest = client_main.parse_args(['--username', 'captain', '--token=website-token', 'game-arg'])
+        self.assertEqual(rest, ['game-arg'])
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertTrue(client_main.configure_credentials(opts, False))
+            self.assertEqual(os.environ['POC_USERNAME'], 'captain')
+            self.assertEqual(os.environ['POC_TOKEN'], 'website-token')
+
+    def test_token_cannot_be_used_as_a_username_and_release_requires_both(self):
+        sys.path.insert(0, str(REPO_ROOT / 'build'))
+        self.addCleanup(sys.path.remove, str(REPO_ROOT / 'build'))
+        import client_main
+
+        with mock.patch.dict(os.environ, {'POC_TOKEN': 'website-token'}, clear=True), \
+                mock.patch.object(client_main, 'show_error') as error:
+            self.assertFalse(client_main.configure_credentials({}, False))
+            error.assert_called_once()
+        with mock.patch.dict(os.environ, {'POC_USERNAME': 'captain'}, clear=True), \
+                mock.patch.object(client_main, 'is_release', return_value=True), \
+                mock.patch.object(client_main, 'show_error') as error:
+            self.assertFalse(client_main.configure_credentials({}, False))
+            error.assert_called_once()
+        with mock.patch.dict(os.environ, {'POC_USERNAME': 'dev'}, clear=True):
+            self.assertTrue(client_main.configure_credentials({}, False))
+
     def test_compiled_client_finds_game_directory_in_each_release_layout(self):
         sys.path.insert(0, str(REPO_ROOT / 'build'))
         self.addCleanup(sys.path.remove, str(REPO_ROOT / 'build'))
@@ -51,7 +80,7 @@ class ClientStartupTests(unittest.TestCase):
         self.assertNotIn('--nofollow-import-to=direct.directtools', flags)
 
     def run_startup_check(self, command):
-        env = dict(os.environ, POC_TOKEN='startup-check')
+        env = dict(os.environ, POC_USERNAME='startup-check')
         if command[0] == sys.executable:
             env['PYTHONPATH'] = str(REPO_ROOT)
         result = subprocess.run(

@@ -1,7 +1,8 @@
 import semidbm
-import base64
+import concurrent.futures
 import hashlib
 import hmac
+from http.client import HTTPException
 import json
 import random
 import time
@@ -14,6 +15,7 @@ from direct.directnotify.DirectNotifyGlobal import directNotify
 from direct.distributed.DistributedObjectGlobalUD import DistributedObjectGlobalUD
 from direct.distributed.PyDatagram import *
 from direct.fsm.FSM import FSM
+from direct.task.TaskManagerGlobal import taskMgr
 
 from otp.distributed import OtpDoGlobals
 from otp.distributed.MsgTypes import *
@@ -26,16 +28,12 @@ from pirates.piratesbase import MembershipGlobals
 from pirates.makeapirate.PCPickANamePattern import PCPickANamePattern
 from pirates.uberdog.DistributedAvatarManagerUD import makePatternName
 
-# Import from PyCrypto only if we are using a database that requires it. This
-# allows local hosted and developer builds of the game to run without it:
 accountDBType = base.config.GetString('accountdb-type', 'developer')
-if accountDBType == 'remote':
-    from Crypto.Cipher import AES
 
 # Sometimes we'll want to force a specific access level, such as on the
 # developer server:
 minAccessLevel = base.config.GetInt('min-access-level', 100)
-accountServerEndpoint = base.config.GetString('account-server-endpoint', '')  # TODO
+accountServerEndpoint = base.config.GetString('account-server-endpoint', '')
 accountServerSecret = base.config.GetString('account-server-secret', '6163636f756e7473')
 
 # Every account has the same number of pirate slots, a Freebooter may only
@@ -370,6 +368,19 @@ class LocalAccountDB(AccountDB):
 class RemoteAccountDB(AccountDB):
     notify = directNotify.newCategory('RemoteAccountDB')
 
+    def __init__(self, csm):
+        AccountDB.__init__(self, csm)
+        self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix='account-server')
+        self.pending = {}
+
+    def close(self):
+        for future, name in self.pending.items():
+            taskMgr.remove(name)
+            future.cancel()
+        self.pending.clear()
+        self.executor.shutdown(wait=False, cancel_futures=True)
+        self.dbm.close()
+
     def addNameRequest(self, avId, name):
         return executeHttpRequest('names/append', ID=str(avId), Name=name)
 
@@ -379,111 +390,80 @@ class RemoteAccountDB(AccountDB):
     def removeNameRequest(self, avId):
         return executeHttpRequest('names/remove', ID=str(avId))
 
-    def lookup(self, token, callback):
-        # First, base64 decode the token:
-        try:
-            token = base64.b64decode(token)
-        except (TypeError, ValueError):
-            self.notify.warning('Could not decode the provided token!')
-            response = {
-                'success': False,
-                'reason': "Can't decode this token."
-            }
-            callback(response)
-            return response
+    def authenticate(self, username, token, callback):
+        if not username or not token:
+            self.notify.warning('Rejected a remote login with missing credentials.')
+            callback({'success': False, 'reason': 'Start the game from the launcher to sign in.'})
+            return
+        if len(self.pending) >= 32:
+            self.notify.warning('Account server authentication queue is full.')
+            callback({'success': False, 'reason': 'Signing in is busy, please try again.'})
+            return
 
-        # Ensure this token is a valid size:
-        if (not token) or ((len(token) % 16) != 0):
-            self.notify.warning('Invalid token length!')
-            response = {
-                'success': False,
-                'reason': 'Invalid token length.'
-            }
-            callback(response)
-            return response
+        endpoint = base.config.GetString('account-server-endpoint', '')
+        secret = base.config.GetString('account-server-secret', '')
+        timeout = base.config.GetInt('account-server-timeout', 5)
+        future = self.executor.submit(verifyWebsiteCredentials, endpoint, secret, username, token, timeout)
+        name = 'account-auth-%s' % id(future)
+        self.pending[future] = name
 
-        # Next, decrypt the token using AES-128 in CBC mode:
-        accountServerSecret = base.config.GetString(
-            'account-server-secret', '6163636f756e7473').encode('utf-8')
+        def completed(task):
+            if not future.done():
+                return task.cont
+            del self.pending[future]
+            result = future.result()
+            if result.get('success'):
+                userId = str(result['userId']).encode()
+                result['accountId'] = int(self.dbm[userId]) if userId in self.dbm else 0
+                result['accessLevel'] = max(result['accessLevel'], minAccessLevel)
+                result['paidLevel'] = parseAccess(result.get('access', OTPGlobals.AccessUnknown))
+            callback(result)
+            return task.done
 
-        # Ensure that our secret is the correct size:
-        if len(accountServerSecret) > AES.block_size:
-            self.notify.warning('account-server-secret is too big!')
-            accountServerSecret = accountServerSecret[:AES.block_size]
-        elif len(accountServerSecret) < AES.block_size:
-            self.notify.warning('account-server-secret is too small!')
-            accountServerSecret += b'\x80'
-            while len(accountServerSecret) < AES.block_size:
-                accountServerSecret += b'\x00'
+        taskMgr.add(completed, name)
 
-        # Take the initialization vector off the front of the token:
-        iv = token[:AES.block_size]
 
-        # Truncate the token to get our cipher text:
-        cipherText = token[AES.block_size:]
+class NoAuthenticationRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, message, headers, newurl):
+        raise urllib.error.HTTPError(request.full_url, code, 'Authentication redirects are not allowed', headers, fp)
 
-        # Decrypt!
-        cipher = AES.new(accountServerSecret, mode=AES.MODE_CBC, IV=iv)
-        try:
-            token = json.loads(cipher.decrypt(cipherText).replace(b'\x00', b'').decode('utf-8'))
-            if ('timestamp' not in token) or (not isinstance(token['timestamp'], int)):
-                raise ValueError
-            if ('userid' not in token) or (not isinstance(token['userid'], int)):
-                raise ValueError
-            if ('accesslevel' not in token) or (not isinstance(token['accesslevel'], int)):
-                raise ValueError
-        except ValueError as e:
-            print(e)
-            self.notify.warning('Invalid token.')
-            response = {
-                'success': False,
-                'reason': 'Invalid token.'
-            }
-            callback(response)
-            return response
 
-        # Next, check if this token has expired:
-        expiration = base.config.GetInt('account-token-expiration', 1800)
-        tokenDelta = int(time.time()) - token['timestamp']
-        if tokenDelta > expiration:
-            response = {
-                'success': False,
-                'reason': 'This token has expired.'
-            }
-            callback(response)
-            return response
+def verifyWebsiteCredentials(endpoint, secret, username, token, timeout):
+    url = urllib.parse.urljoin(endpoint.rstrip('/') + '/', 'auth/verify')
+    parsed = urllib.parse.urlsplit(url)
+    if not endpoint or not secret or timeout <= 0 or \
+            (parsed.scheme != 'https' and
+             not (parsed.scheme == 'http' and parsed.hostname in ('localhost', '127.0.0.1', '::1'))):
+        RemoteAccountDB.notify.warning('Remote authentication needs a valid HTTPS account endpoint and secret.')
+        return {'success': False, 'reason': 'Game authentication is not configured.'}
 
-        # The account server may tell us the account's membership as well
-        # (FULL/VELVET or 2/1), it is stored on the account object:
-        paidLevel = parseAccess(token.get('access', OTPGlobals.AccessUnknown))
-
-        # This token is valid. That's all we need to know. Next, let's check if
-        # this user's ID is in your account database bridge:
-        if str(token['userid']).encode() not in self.dbm:
-
-            # Nope. Let's associate them with a brand new Account object!
-            response = {
-                'success': True,
-                'userId': token['userid'],
-                'accountId': 0,
-                'accessLevel': max(int(token['accesslevel']), minAccessLevel),
-                'paidLevel': paidLevel
-            }
-            callback(response)
-            return response
-
-        else:
-
-            # Yep. Let's return their account ID and access level!
-            response = {
-                'success': True,
-                'userId': token['userid'],
-                'accountId': int(self.dbm[str(token['userid'])]),
-                'accessLevel': max(int(token['accesslevel']), minAccessLevel),
-                'paidLevel': paidLevel
-            }
-            callback(response)
-            return response
+    body = json.dumps({'username': username, 'token': token}).encode('utf-8')
+    timestamp = str(int(time.time()))
+    signature = hmac.new(secret.encode('utf-8'), timestamp.encode('utf-8') + b'\n' + body,
+                         hashlib.sha256).hexdigest()
+    request = urllib.request.Request(url, body, {
+        'Content-Type': 'application/json', 'User-Agent': 'POC-CSM',
+        'X-CSM-Timestamp': timestamp, 'X-CSM-Signature': signature})
+    try:
+        with urllib.request.build_opener(NoAuthenticationRedirects()).open(request, timeout=timeout) as response:
+            payload = response.read(16385)
+        if len(payload) > 16384:
+            raise ValueError('Authentication response is too large')
+        result = json.loads(payload.decode('utf-8'))
+        if not isinstance(result, dict) or result.get('success') is not True or \
+                result.get('username') != username or type(result.get('userId')) is not int or \
+                result['userId'] <= 0 or type(result.get('accessLevel')) is not int or result['accessLevel'] < 0:
+            raise ValueError('Invalid authentication response')
+    except urllib.error.HTTPError as error:
+        RemoteAccountDB.notify.warning('Website authentication refused the request (HTTP %s).' % error.code)
+        error.close()
+        reason = 'Invalid or expired game credentials. Please sign in again.' if error.code == 401 else \
+            'Could not verify game authentication. Please try again.'
+        return {'success': False, 'reason': reason}
+    except (OSError, ValueError, UnicodeError, HTTPException) as error:
+        RemoteAccountDB.notify.warning('Website authentication failed (%s).' % type(error).__name__)
+        return {'success': False, 'reason': 'Could not verify game authentication. Please try again.'}
+    return result
 
 
 def sanitizeAvatarList(avList):
@@ -519,16 +499,22 @@ class LoginAccountFSM(OperationFSM):
     notify = directNotify.newCategory('LoginAccountFSM')
     TARGET_CONNECTION = True
 
-    def enterStart(self, token):
+    def enterStart(self, token, authToken=''):
         self.token = token
+        self.authToken = authToken
         self.demand('QueryAccountDB')
 
     def enterQueryAccountDB(self):
-        self.csm.accountDB.lookup(self.token, self.__handleLookup)
+        if isinstance(self.csm.accountDB, RemoteAccountDB):
+            self.csm.accountDB.authenticate(self.token, self.authToken, self.__handleLookup)
+        else:
+            self.csm.accountDB.lookup(self.token, self.__handleLookup)
 
     def __handleLookup(self, result):
+        if self.csm.connection2fsm.get(self.target) is not self:
+            return
         if not result.get('success'):
-            self.csm.air.writeServerEvent('tokenRejected', target=self.target, token=self.token)
+            self.csm.air.writeServerEvent('tokenRejected', target=self.target)
             self.demand('Kill', result.get('reason', 'The account server rejected your token.'))
             return
 
@@ -1852,22 +1838,25 @@ class ClientServicesManagerUD(DistributedObjectGlobalUD):
 
         DeleteAvatarObjectsFSM(self, avId).request('Start', fields)
 
+    def delete(self):
+        if isinstance(getattr(self, 'accountDB', None), RemoteAccountDB):
+            self.accountDB.close()
+        DistributedObjectGlobalUD.delete(self)
+
     def login(self, cookie, address, authKey):
-        self.notify.debug('Received login cookie %r from %d' % (cookie, self.air.getMsgSender()))
+        self.notify.debug('Received login from %d' % self.air.getMsgSender())
 
         sender = self.air.getMsgSender()
 
         banned_addresses = []
 
-        # Time to check this login to see if its authentic
-        digest_maker = hmac.new(self.key.encode('utf-8'), digestmod=hashlib.md5)
-        digest_maker.update(cookie.encode('utf-8') if isinstance(cookie, str) else cookie)
-        serverKey = digest_maker.hexdigest()
-
-        # This login is not authentic...
-        if not hmac.compare_digest(serverKey, authKey):
-            self.killConnection(sender, ' ')
-            return
+        remote = isinstance(self.accountDB, RemoteAccountDB)
+        if not remote:
+            digest_maker = hmac.new(self.key.encode('utf-8'), digestmod=hashlib.md5)
+            digest_maker.update(cookie.encode('utf-8') if isinstance(cookie, str) else cookie)
+            if not hmac.compare_digest(digest_maker.hexdigest(), authKey):
+                self.killConnection(sender, ' ')
+                return
 
         if sender >> 32:
             self.killConnection(sender, 'Client is already logged in.', 100)
@@ -1883,7 +1872,7 @@ class ClientServicesManagerUD(DistributedObjectGlobalUD):
             return
 
         self.connection2fsm[sender] = LoginAccountFSM(self, sender)
-        self.connection2fsm[sender].request('Start', cookie)
+        self.connection2fsm[sender].request('Start', cookie, authKey if remote else '')
 
     def requestAvatars(self):
         self.notify.debug('Received avatar list request from %d' % (self.air.getMsgSender()))

@@ -1,4 +1,5 @@
 import hmac
+import os
 
 from direct.directnotify.DirectNotifyGlobal import directNotify
 from direct.distributed.DistributedObjectGlobal import DistributedObjectGlobal
@@ -38,7 +39,7 @@ class ClientServicesManager(DistributedObjectGlobal):
 
         address = ''#get('https://api.ipify.org/').text
 
-        self.sendUpdate('login', [token, address, clientKey])
+        self.sendUpdate('login', [token, address, os.environ.get('POC_TOKEN') or clientKey])
 
     def acceptLogin(self, access, maxAvatars, maxSlots):
         # the account's membership and pirate slots, the DISL token used to

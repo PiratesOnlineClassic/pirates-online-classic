@@ -110,6 +110,23 @@ class SetAvatarsTests(unittest.TestCase):
 
 class AccountAccessTests(unittest.TestCase):
 
+    def test_login_sends_username_and_separate_website_token(self):
+        mgr = makeCSM()
+        mgr.cr.playToken = 'captain'
+        with patch.dict(os.environ, {'POC_TOKEN': 'website-token'}, clear=True):
+            mgr.performLogin('loginDone')
+        mgr.sendUpdate.assert_called_once_with('login', ['captain', '', 'website-token'])
+
+    def test_developer_login_keeps_username_and_legacy_digest(self):
+        mgr = makeCSM()
+        mgr.cr.playToken = 'developer'
+        with patch.dict(os.environ, {}, clear=True):
+            mgr.performLogin('loginDone')
+        args = mgr.sendUpdate.call_args[0][1]
+        self.assertEqual(args[:2], ['developer', ''])
+        self.assertEqual(args[2], csmModule.hmac.new(
+            b'cd09ed406383f3d3ebb62b9ce23d41dd', b'developer', digestmod='md5').hexdigest())
+
     def test_login_gives_the_client_its_access_and_slots(self):
         mgr = makeCSM(maxAvatars=0, maxSlots=0)
         mgr.doneEvent = 'loginDone'
