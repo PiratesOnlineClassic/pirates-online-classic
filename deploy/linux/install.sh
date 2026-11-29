@@ -2,6 +2,7 @@
 # Installs the systemd units that run the server at boot, restart it after a
 # crash, and deploy new commits. Run with sudo from the checkout:
 #   sudo deploy/linux/install.sh [--user USER] [--python PATH]
+# Without --python it creates ~USER/venv and installs requirements.txt into it.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -29,18 +30,37 @@ runuser -u "$USER_NAME" -- test -r "$ROOT/deploy/linux/poc-server.sh" -a -w "$RO
     echo "(a checkout under /root is not reachable by other users; move it, e.g. to /home/$USER_NAME)" >&2
     exit 1
 }
-PYTHON="${PYTHON:-$(runuser -u "$USER_NAME" -- bash -lc 'command -v python3')}"
-[ -n "$PYTHON" ] && runuser -u "$USER_NAME" -- test -x "$PYTHON" || {
-    echo "python '$PYTHON' is not executable by '$USER_NAME'; pass --python" >&2
+[ -x "$ROOT/astron/astrond" ] || { echo "build Astron and copy it to astron/astrond first (see docs/setup.md)" >&2; exit 1; }
+
+if [ -z "$PYTHON" ]; then
+    # No --python: run the servers from a virtualenv in the user's home, creating
+    # it (and installing python3 and venv with apt if needed) on the first run.
+    if ! command -v python3 >/dev/null || ! python3 -c 'import ensurepip, venv' 2>/dev/null; then
+        command -v apt-get >/dev/null || { echo "install python3 with venv support, or pass --python" >&2; exit 1; }
+        echo "installing python3 and python3-venv"
+        DEBIAN_FRONTEND=noninteractive apt-get update -q
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3 python3-venv python3-pip
+    fi
+    VENV="$(getent passwd "$USER_NAME" | cut -d: -f6)/venv"
+    if [ ! -x "$VENV/bin/python" ]; then
+        echo "creating $VENV"
+        runuser -u "$USER_NAME" -- python3 -m venv "$VENV"
+    fi
+    PYTHON="$VENV/bin/python"
+    echo "installing requirements into $VENV"
+    runuser -u "$USER_NAME" -- "$PYTHON" -m pip install --quiet --upgrade pip
+    runuser -u "$USER_NAME" -- "$PYTHON" -m pip install --quiet -r "$ROOT/requirements.txt"
+fi
+runuser -u "$USER_NAME" -- test -x "$PYTHON" || {
+    echo "python '$PYTHON' is not executable by '$USER_NAME'" >&2
     exit 1
 }
 runuser -u "$USER_NAME" -- "$PYTHON" -c 'import panda3d, requests, semidbm' 2>/dev/null || {
     echo "'$PYTHON' is missing the game's requirements; as $USER_NAME, run:" >&2
     echo "  $PYTHON -m pip install -r $ROOT/requirements.txt" >&2
-    echo "or create a virtualenv and pass its python with --python (see docs/deployment.md)" >&2
+    echo "or rerun install.sh without --python to use a virtualenv set up for you" >&2
     exit 1
 }
-[ -x "$ROOT/astron/astrond" ] || { echo "build Astron and copy it to astron/astrond first (see docs/setup.md)" >&2; exit 1; }
 
 render() {
     sed -e "s|@ROOT@|$ROOT|g" -e "s|@USER@|$USER_NAME|g" -e "s|@PYTHON@|$PYTHON|g" "$1"

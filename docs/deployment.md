@@ -15,20 +15,26 @@
 
 ## Installing
 
-Set the server up as in [Setup](setup.md): a checkout owned by a normal user, the
-Python requirements installed, `astron/astrond` built, and your private settings
-in `config/personal.prc`. Make sure that user can `git fetch` without a prompt
+Set the server up as in [Setup](setup.md): a checkout owned by a normal user,
+`astron/astrond` built, and your private settings in `config/personal.prc`.
+You don't need to install Python or the requirements yourself. Make sure that user can `git fetch` without a prompt
 (a deploy key or a public HTTPS remote). Then, from the checkout:
 
 ```bash
-# as the pirates user, once:
-python3 -m venv ~/venv && ~/venv/bin/pip install -r requirements.txt
-# then:
-sudo deploy/linux/install.sh --user pirates --python /home/pirates/venv/bin/python
+sudo deploy/linux/install.sh --user pirates
 ```
 
-`--user` defaults to the user running `sudo`, and `--python` to that user's
-`python3`. The script writes `/etc/default/poc-server` the first time (from
+`--user` defaults to the user running `sudo`. Without `--python`, the script
+uses a virtualenv at `~USER/venv`, which the servers run from:
+
+- it installs `python3`, `python3-venv` and `python3-pip` with apt if they're
+  missing;
+- it creates the venv the first time;
+- it installs `requirements.txt` into the venv on every run.
+
+New commits that change `requirements.txt` are installed into the same venv
+when they're deployed. Pass `--python PATH` to use another interpreter that
+already has the requirements. The script writes `/etc/default/poc-server` the first time (from
 `deploy/linux/poc-server.env.example`), installs `poc-server.service`,
 `poc-update.service` and `poc-update.timer`, enables them and starts the server.
 Edit `/etc/default/poc-server` to change the district name, channels, branch or
@@ -36,7 +42,7 @@ PRC files, then `sudo systemctl restart poc-server`.
 If you bind UberDOG's `rpc-hostname` to another interface for the website, set
 `POC_UBERDOG_READY_ADDRESS` to the same address and port. Rerun `install.sh` after
 changing the unit files. It keeps an existing `/etc/default/poc-server`, except
-that it sets `POC_USER` and `POC_PYTHON` to this run's `--user` and `--python`.
+that it sets `POC_USER` and `POC_PYTHON` to this run's user and Python.
 It refuses to install if that Python can't import the game's requirements.
 
 The user must exist and own the checkout, and every directory above the
@@ -49,9 +55,7 @@ useradd --create-home --shell /bin/bash pirates
 mv /root/pirates-online-classic /home/pirates/
 chown -R pirates: /home/pirates/pirates-online-classic
 cd /home/pirates/pirates-online-classic
-runuser -u pirates -- python3 -m venv /home/pirates/venv
-runuser -u pirates -- /home/pirates/venv/bin/pip install -r requirements.txt
-deploy/linux/install.sh --user pirates --python /home/pirates/venv/bin/python
+deploy/linux/install.sh --user pirates
 ```
 
 ### `status=217/USER`
@@ -67,8 +71,8 @@ user exists.
 ### `POC_PYTHON '...' not found`
 
 `/etc/default/poc-server` points at a Python that doesn't exist, often a venv
-that was never created. Create it (see above) or rerun `install.sh` with a
-working `--python`. The installer rewrites `POC_PYTHON`, and the next restart
+that was never created. Rerun `install.sh` without `--python` to create the venv,
+or pass a working `--python`. The installer rewrites `POC_PYTHON`, and the next restart
 picks it up.
 
 ## Errors
