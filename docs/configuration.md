@@ -82,7 +82,7 @@ defaults to five seconds.
 |---|---|---|
 | `win-size` | `800 600` | Window size. |
 | `fullscreen` | `#f` | Fullscreen. |
-| `want-seapatch` | `#t` | Animated ocean. It costs the most frame time in Port Royal, so turn it off if you're short on FPS. |
+| `want-seapatch` | `#t` | Animated ocean. Its waves are recomputed in Python every frame (about 2.5x cheaper since the sea's vertex update works on the raw vertex array), and it is still one of the biggest per-frame costs in Port Royal and at sea, so turn it off if you're short on FPS. |
 | `want-low-end-water` | `#f` | A cheaper ocean. |
 | `want-shaders` / `want-grass` / `want-particles` | `#t` | Shader effects, grass and particle effects. |
 | `want-avatar-shadows` | `#t` | Shadows under pirates. |

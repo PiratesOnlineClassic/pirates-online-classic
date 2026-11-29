@@ -1,3 +1,4 @@
+import math
 import threading
 from typing import List
 from panda3d.core import PandaNode, NodePath, GeomNode, Geom, GeomVertexData, GeomVertexWriter, GeomVertexRewriter, LPoint3f, LVecBase3f, LVecBase2f, LPoint2f, LVecBase4f, InternalName, GeomVertexArrayFormat, GeomVertexFormat, TransformState, ClockObject, Thread
@@ -150,6 +151,19 @@ class SeaPatchNode(PandaNode):
         anchor_rel_trans = self.m_root.getAnchor().get_transform(np, current_thread)
         anchor_rel_mat = anchor_rel_trans.get_mat()
 
+        if not self.m_want_reflect:
+            # The sea has no reflection texcoords (see saveVertexData), so
+            # the generic GeomVertexWriter path is only needed for that.
+            state = self.m_root.getFrameState()
+            for geom in self.m_flat_geoms:
+                if not self._doFlatFast(geom, anchor_mat, center_mat, state):
+                    self.doFlat(geom, anchor_mat, center_mat, anchor_rel_mat, current_thread)
+
+            for geom in self.m_geoms:
+                if not self._doWaveFast(geom, anchor_mat, center_mat, state):
+                    self.doWave(geom, anchor_mat, center_mat, anchor_rel_mat, current_thread)
+            return
+
         for geom in self.m_flat_geoms:
             self.doFlat(geom, anchor_mat, center_mat, anchor_rel_mat, current_thread)
 
@@ -269,3 +283,274 @@ class SeaPatchNode(PandaNode):
             if self.m_want_uv:
                 uv_coords = self.m_root.calcUv(anchor_transformed[0], anchor_transformed[1], distance_squared)
                 uv.set_data2f(uv_coords)
+    # Fast path: the same math as doFlat/doWave and SeaPatchRoot's
+    # calcHeight/calcNormal/calcUv/calcColor, done on the raw float32 vertex
+    # array with the frame's wave parameters resolved once (getFrameState),
+    # instead of a GeomVertexWriter call, a few vector allocations and
+    # several dict lookups per vertex. It returns False when the vertex
+    # layout isn't the one saveVertexData sets up, and the caller then falls
+    # back to the generic path.
+
+    def _doFlatFast(self, geom: GeomVertexData, anchor_mat, center_mat, state):
+        layout = _getLayout(geom)
+        if layout is None:
+            return False
+
+        stride, vo, no, co, uo = layout
+        num_rows = geom.get_num_rows()
+        if not num_rows:
+            return True
+
+        view = memoryview(geom.modify_array(0)).cast('B').cast('f')
+        try:
+            a00, a01, a02, a03 = anchor_mat.get_row(0)
+            a10, a11, a12, a13 = anchor_mat.get_row(1)
+            a20, a21, a22, a23 = anchor_mat.get_row(2)
+            a30, a31, a32, a33 = anchor_mat.get_row(3)
+            c00, c01, c02, c03 = center_mat.get_row(0)
+            c10, c11, c12, c13 = center_mat.get_row(1)
+            c20, c21, c22, c23 = center_mat.get_row(2)
+            c30, c31, c32, c33 = center_mat.get_row(3)
+            want_z = self.m_want_z
+            want_normal = self.m_want_normal
+            want_color = self.m_want_color
+            want_uv = self.m_want_uv
+            flat_z = self.m_z_offset + state['sea_level']
+            mid_r, mid_g, mid_b, mid_a = state['mid_color']
+            calc_uv = _makeUvFunction(state)
+            for i in range(0, num_rows * stride, stride):
+                v = i + vo
+                x = view[v]
+                y = view[v + 1]
+                z = view[v + 2]
+                ax = x * a00 + y * a10 + z * a20 + a30
+                ay = x * a01 + y * a11 + z * a21 + a31
+                if want_z:
+                    z = view[v + 2] = flat_z
+                    # The original rounds through the float32 vertex.
+                    z = view[v + 2]
+
+                if want_normal:
+                    n = i + no
+                    view[n] = 0.0
+                    view[n + 1] = 0.0
+                    view[n + 2] = 1.0
+
+                if want_color:
+                    c = i + co
+                    view[c] = mid_r
+                    view[c + 1] = mid_g
+                    view[c + 2] = mid_b
+                    view[c + 3] = mid_a
+
+                if want_uv:
+                    cx = x * c00 + y * c10 + z * c20 + c30
+                    cy = x * c01 + y * c11 + z * c21 + c31
+                    cz = x * c02 + y * c12 + z * c22 + c32
+                    u, w = calc_uv(ax, ay, cx * cx + cy * cy + cz * cz)
+                    t = i + uo
+                    view[t] = u
+                    view[t + 1] = w
+        finally:
+            view.release()
+        return True
+
+    def _doWaveFast(self, geom: GeomVertexData, anchor_mat, center_mat, state):
+        layout = _getLayout(geom)
+        if layout is None:
+            return False
+
+        stride, vo, no, co, uo = layout
+        num_rows = geom.get_num_rows()
+        if not num_rows:
+            return True
+
+        view = memoryview(geom.modify_array(0)).cast('B').cast('f')
+        try:
+            a00, a01, a02, a03 = anchor_mat.get_row(0)
+            a10, a11, a12, a13 = anchor_mat.get_row(1)
+            a20, a21, a22, a23 = anchor_mat.get_row(2)
+            a30, a31, a32, a33 = anchor_mat.get_row(3)
+            c00, c01, c02, c03 = center_mat.get_row(0)
+            c10, c11, c12, c13 = center_mat.get_row(1)
+            c20, c21, c22, c23 = center_mat.get_row(2)
+            c30, c31, c32, c33 = center_mat.get_row(3)
+            want_z = self.m_want_z
+            want_normal = self.m_want_normal
+            want_color = self.m_want_color
+            want_uv = self.m_want_uv
+            z_offset = self.m_z_offset
+            calc_height = _makeHeightFunction(state)
+            calc_uv = _makeUvFunction(state)
+            sea_level = state['sea_level']
+            amplitude_scale = state['amplitude_scale']
+            low_r, low_g, low_b, low_a = state['low_color']
+            high_r, high_g, high_b, high_a = state['high_color']
+            diff_r = high_r - low_r
+            diff_g = high_g - low_g
+            diff_b = high_b - low_b
+            diff_a = high_a - low_a
+            sqrt = math.sqrt
+            for i in range(0, num_rows * stride, stride):
+                v = i + vo
+                x = view[v]
+                y = view[v + 1]
+                z = view[v + 2]
+                ax = x * a00 + y * a10 + z * a20 + a30
+                ay = x * a01 + y * a11 + z * a21 + a31
+                cx = x * c00 + y * c10 + z * c20 + c30
+                cy = x * c01 + y * c11 + z * c21 + c31
+                cz = x * c02 + y * c12 + z * c22 + c32
+                dist2 = cx * cx + cy * cy + cz * cz
+                height = calc_height(ax, ay, dist2)
+                if want_z:
+                    view[v + 2] = z_offset + height
+
+                if want_normal:
+                    # SeaPatchRoot.calcNormal: the cross product of the
+                    # vectors to two nearby points on the surface.
+                    dz1 = calc_height(ax - 0.3, ay + 0.2, dist2) - height
+                    dz2 = calc_height(ax - 0.3, ay - 0.1, dist2) - height
+                    nx = 0.2 * dz2 + 0.1 * dz1
+                    ny = 0.3 * (dz2 - dz1)
+                    length = sqrt(nx * nx + ny * ny + 0.0081)
+                    n = i + no
+                    view[n] = nx / length
+                    view[n + 1] = ny / length
+                    view[n + 2] = 0.09 / length
+
+                if want_color:
+                    level = (height - sea_level) * amplitude_scale + 0.5
+                    if level <= 0.0:
+                        level = 0.0
+                    elif level >= 1.0:
+                        level = 1.0
+                    level = 1.0 - level
+                    c = i + co
+                    view[c] = low_r + diff_r * level
+                    view[c + 1] = low_g + diff_g * level
+                    view[c + 2] = low_b + diff_b * level
+                    view[c + 3] = low_a + diff_a * level
+
+                if want_uv:
+                    u, w = calc_uv(ax, ay, dist2)
+                    t = i + uo
+                    view[t] = u
+                    view[t + 1] = w
+        finally:
+            view.release()
+        return True
+
+
+_layoutCache = {}
+
+
+def _getLayout(data: GeomVertexData):
+    """(stride, vertex, normal, color, texcoord) offsets in floats into the
+    single float32 array saveVertexData gives the sea's vertex data, or None
+    for any other layout."""
+    fmt = data.get_format()
+    try:
+        return _layoutCache[fmt]
+    except KeyError:
+        pass
+
+    layout = None
+    if fmt.get_num_arrays() == 1:
+        array = fmt.get_array(0)
+        offsets = []
+        for name, components in ((InternalName.get_vertex(), 3),
+                                 (InternalName.get_normal(), 3),
+                                 (InternalName.get_color(), 4),
+                                 (InternalName.get_texcoord(), 2)):
+            column = array.get_column(name)
+            if (column is None or column.get_numeric_type() != Geom.NT_float32
+                    or column.get_num_components() != components
+                    or column.get_start() % 4):
+                break
+            offsets.append(column.get_start() // 4)
+        else:
+            if array.get_stride() % 4 == 0:
+                layout = (array.get_stride() // 4,) + tuple(offsets)
+
+    _layoutCache[fmt] = layout
+    return layout
+
+
+def _makeHeightFunction(state):
+    """SeaPatchRoot.calcHeight for the current frame."""
+    sea_level = state['sea_level']
+    animate = state['animate_height']
+    radius = state['radius']
+    radius2 = state['radius2']
+    threshold = state['threshold']
+    threshold2 = state['threshold2']
+    waves = state['z_waves']
+    wells = state['wells']
+    noise = state['noise'].noise
+    sin = math.sin
+    sqrt = math.sqrt
+
+    def calcHeight(x, y, dist2):
+        if not animate or not radius2 > dist2:
+            return sea_level
+
+        well_scale = 1.0
+        for px, py, a, b, c in wells:
+            dy = y - py
+            dx = x - px
+            distance2 = dy * dy + dx * dx
+            if b < distance2:
+                continue
+            if a > distance2:
+                return sea_level
+            ratio = (distance2 - a) / c
+            if ratio < well_scale:
+                well_scale = ratio
+
+        if not well_scale:
+            return sea_level
+
+        offset = 0.0
+        for is_noise, dx, dy, phase, length, amplitude, choppy in waves:
+            if is_noise:
+                value = noise(x / length, y / length, phase)
+            else:
+                value = sin(dx * x + dy * y + phase) * 0.5 + 0.5
+            if choppy > 1:
+                value = pow(value, choppy)
+            offset += (value - 0.5) * amplitude
+
+        if threshold2 < dist2:
+            offset -= (sqrt(dist2 + 0.001) - threshold) * offset / (radius - threshold)
+        return sea_level + offset * well_scale
+
+    return calcHeight
+
+
+def _makeUvFunction(state):
+    """SeaPatchRoot.calcUv for the current frame."""
+    scale_u, scale_v = state['uv_scale']
+    offset_u, offset_v = state['uv_offset']
+    animate = state['animate_uv']
+    radius2 = state['radius2']
+    waves = state['uv_waves']
+    noise = state['noise'].noise
+    sin = math.sin
+
+    def calcUv(x, y, dist2):
+        u = x / scale_u + offset_u
+        v = y / scale_v + offset_v
+        if animate and radius2 > dist2:
+            for is_noise, dx, dy, phase, length, amplitude, choppy, is_u in waves:
+                if is_noise:
+                    value = noise(x / length, y / length, phase)
+                else:
+                    value = sin(dx * x + dy * y + phase) * 0.5 + 0.5
+                if is_u:
+                    u += amplitude * value
+                else:
+                    v += amplitude * value
+        return u, v
+
+    return calcUv
