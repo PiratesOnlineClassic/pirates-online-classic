@@ -26,6 +26,10 @@ for prc in args.config:
 if os.path.exists('config/personal.prc'):
     loadPrcFile('config/personal.prc')
 
+personal_config = os.environ.get('POC_PERSONAL_CONFIG')
+if personal_config and os.path.isfile(personal_config):
+    loadPrcFile(personal_config)
+
 localconfig = ''
 if args.base_channel: localconfig += 'air-base-channel %s\n' % args.base_channel
 if args.max_channels: localconfig += 'air-channel-allocation %s\n' % args.max_channels
