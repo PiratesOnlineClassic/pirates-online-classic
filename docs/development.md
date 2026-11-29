@@ -51,6 +51,14 @@ needs no running servers: tests build the objects they need with mocks and pack
 fields against the real dc files, so a field that doesn't match the dc fails
 there.
 
+### World lights
+
+`Light - Dynamic` world objects are created during the area's dynamic load, not
+batched as static props. Their `Visual.Model` is an editor icon, not game
+geometry. Runtime lights retain their authored parent transform, intensity,
+attenuation and spotlight settings. `draw-light-icons` is an explicit debug
+option; normal play does not draw the bulb or direction arrow.
+
 ## Commits
 
 Prefix the message with the area it touches, then say in lowercase what's true

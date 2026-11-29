@@ -19,6 +19,7 @@ from pirates.economy.EconomyGlobals import ItemId
 INSTANCE_REF_TYPE_AREA = 0
 INSTANCE_REF_TYPE_OBJECT = 1
 AUTO_TRIGGER_OBJ_EXISTS = 0
+# Object existence supplies readiness; townfolk also require their interaction proximity.
 QuestDict = {
     'Chapter1.rung1': QuestDNA(finalizeInfo = ({
         'type': 'cutscene',

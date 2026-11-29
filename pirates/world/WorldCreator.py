@@ -121,10 +121,11 @@ class WorldCreator(WorldCreatorBase.WorldCreatorBase, DirectObject.DirectObject)
             if objParent == None:
                 self.notify.warning('Parent %s not found for %s' % (parentUid, objKey))
 
-        # Determine if this is static geometry
+        # Determine if this is static geometry. Dynamic lights are PROP_OBJ entries whose
+        # Visual is the editor bulb; they must only be created as lights in the dynamic pass.
         is_static = False
         objectCat = self.findObjectCategory(objType)
-        if not dynamic and objectCat in ('PROP_OBJ', 'BUILDING_OBJ'):
+        if not dynamic and objectCat in ('PROP_OBJ', 'BUILDING_OBJ') and objType != 'Light - Dynamic':
             is_static = True
 
         if dynamic:
@@ -132,11 +133,14 @@ class WorldCreator(WorldCreatorBase.WorldCreatorBase, DirectObject.DirectObject)
                 newObj = self.createJackSparrowStandin(object, objKey, objParent)
             elif objectCat == 'PROP_OBJ' or objectCat == 'BUILDING_OBJ':
                 if objType == 'Light - Dynamic':
-                    light = self.createDynamicLight(object, objParent)
-                    if light:
-                        base.cr.uidMgr.uid2obj[objKey] = light
-                        objParent.addLight(light)
-                    OTPRender.renderReflection(False, light, 'p_light', None)
+                    if objParent:
+                        light = self.createDynamicLight(object, objParent)
+                        if light:
+                            base.cr.uidMgr.uid2obj[objKey] = light
+                            objParent.addLight(light)
+                            OTPRender.renderReflection(False, light, 'p_light', None)
+                    else:
+                        self.notify.warning('Cannot create dynamic light %s without game area %s' % (objKey, parentUid))
                 elif objParent:
                     if 'Color' in object:
                         if 'Visual' not in object:
