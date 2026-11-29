@@ -82,6 +82,13 @@ not when nearby areas are loaded. Leaving restores the outdoor lighting.
 - Shipwrights also repair your ships and buy them back.
 - To sail, walk up to a dinghy at the docks and launch a ship. It spawns at sea
   next to the island. Take the wheel to sail, or man a cannon to fight.
+- Boarding waits for the deck and ocean interests to finish loading, even if
+  the ship changes ocean cells while loading.
+- Player ships are put away when their last crew member leaves or disconnects.
+  Disconnecting before boarding finishes is also handled. An owner's disconnect
+  does not remove a ship that still has crew aboard.
+- Putting a ship away does not remove it from your inventory. Reconnecting
+  restores its inventory view without moving a ship that still has crew aboard.
 
 ## Dying
 

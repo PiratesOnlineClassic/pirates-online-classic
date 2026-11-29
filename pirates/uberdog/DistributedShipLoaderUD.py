@@ -304,26 +304,43 @@ class ActivateShipFSM(ShipLoaderOperationFSM):
             self._shipInventoryActivatedCallback)
 
     def _shipInventoryActivatedCallback(self, inventoryId):
+        self.air.getActivated(self.shipId,
+            lambda doId, activated: self._shipActivationCheckedCallback(inventoryId, activated))
+
+    def _shipActivationCheckedCallback(self, inventoryId, activated):
         # the ship's crew permissions are not stored in the database, the client
         # expects crew and friends to be allowed aboard by default. Ships created
         # before the owner was stored have no owner, the ship is always activated
         # for it's owner so set it here (the client checks ship.ownerId)...
-        self.air.sendActivate(self.shipId, 0, 0,
-            self.air.dclassesByName['PlayerShipUD'],
-            {'setInventoryId': (inventoryId,),
-             'setOwnerId': (self.avatarId,),
-             'setAllowCrewState': (1,),
-             'setAllowFriendState': (1,)})
+        if not activated:
+            self.air.sendActivate(self.shipId, 0, 0,
+                self.air.dclassesByName['PlayerShipUD'],
+                {'setInventoryId': (inventoryId,),
+                 'setOwnerId': (self.avatarId,),
+                 'setAllowCrewState': (1,),
+                 'setAllowFriendState': (1,)})
 
+        self._restoreObjectOwner(self.shipId)
+
+        self.air.dbInterface.queryObject(self.air.dbId,
+            self.inventoryId,
+            self._shipInventoryQueryCallback,
+            dclass=self.air.dclassesByName['DistributedInventoryUD'])
+
+    def _restoreObjectOwner(self, doId):
         channel = self.accountId << 32 | self.avatarId
-        self.air.setOwner(self.shipId, channel)
+        # A reconnect uses the same puppet channel. Rebind it to generate a
+        # fresh owner view, even if normal logout left this object in RAM.
+        self.air.setOwner(doId, 0)
+        self.air.setOwner(doId, channel)
 
         datagramCleanup = PyDatagram()
         datagramCleanup.addServerHeader(
-            self.shipId,
+            doId,
             channel,
-            STATESERVER_OBJECT_DELETE_RAM)
-        datagramCleanup.addUint32(self.shipId)
+            STATESERVER_OBJECT_SET_OWNER)
+        # Crew departure, not the owner's connection, puts an empty ship away.
+        datagramCleanup.addUint64(0)
 
         datagram = PyDatagram()
         datagram.addServerHeader(
@@ -334,11 +351,6 @@ class ActivateShipFSM(ShipLoaderOperationFSM):
         # raw bytes from getMessage(); latin-1/addString corrupts high bytes.
         datagram.addBlob(datagramCleanup.getMessage())
         self.air.send(datagram)
-
-        self.air.dbInterface.queryObject(self.air.dbId,
-            self.inventoryId,
-            self._shipInventoryQueryCallback,
-            dclass=self.air.dclassesByName['DistributedInventoryUD'])
 
     def _shipInventoryQueryCallback(self, dclass, fields):
         if not dclass and not fields:
@@ -377,29 +389,16 @@ class ActivateShipFSM(ShipLoaderOperationFSM):
             self.cleanup(False)
             return
 
-        self.air.sendActivate(shippartDoId, 0, 0,
-            dclass,
-            {'setOwnerId': (self.avatarId,), 'setShipId': (self.shipId,)})
+        self.air.getActivated(shippartDoId,
+            lambda doId, activated: self._shippartActivationCheckedCallback(shippartDoId, dclass, activated))
 
-        channel = self.accountId << 32 | self.avatarId
-        self.air.setOwner(shippartDoId, channel)
+    def _shippartActivationCheckedCallback(self, shippartDoId, dclass, activated):
+        if not activated:
+            self.air.sendActivate(shippartDoId, 0, 0,
+                dclass,
+                {'setOwnerId': (self.avatarId,), 'setShipId': (self.shipId,)})
 
-        datagramCleanup = PyDatagram()
-        datagramCleanup.addServerHeader(
-            shippartDoId,
-            channel,
-            STATESERVER_OBJECT_DELETE_RAM)
-        datagramCleanup.addUint32(shippartDoId)
-
-        datagram = PyDatagram()
-        datagram.addServerHeader(
-            channel,
-            self.air.ourChannel,
-            CLIENTAGENT_ADD_POST_REMOVE)
-        # CLIENTAGENT_ADD_POST_REMOVE takes a blob nested datagram. Keep the
-        # raw bytes from getMessage(); latin-1/addString corrupts high bytes.
-        datagram.addBlob(datagramCleanup.getMessage())
-        self.air.send(datagram)
+        self._restoreObjectOwner(shippartDoId)
 
         if shippartDoId not in self.pendingShipparts:
             return

@@ -349,8 +349,8 @@ class PlayerShipAI(DistributedShipAI):
         self.repairSpots = []
 
     def delete(self):
-        # the ship is removed from the world when it's owner logs out, the rest
-        # of the crew would be left stranded at sea so send them home...
+        # If the ship itself is removed while occupied, send the crew home
+        # rather than leaving them stranded at sea.
         if self.crew and self.getCurrentGameState() not in ('Sunk', 'PutAway'):
             owner = self.air.doId2do.get(self.ownerId)
             self.sendCrewToReturnLocation(excludeIds=(self.ownerId,))

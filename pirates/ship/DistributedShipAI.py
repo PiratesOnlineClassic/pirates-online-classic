@@ -461,6 +461,7 @@ class DistributedShipAI(PosHprBroadcasterAI, DistributedMovingObjectAI, Distribu
     def _playerBoarded(self, avatar):
         assert(isinstance(avatar, DistributedPlayerPirateAI))
         self.addCrewMember(avatar)
+        self.acceptOnce(avatar.getDeleteEvent(), self._playerDeparted, extraArgs=[avatar])
         avatar.b_setShipId(self.doId)
         avatar.b_setActiveShipId(self.doId)
         avatar.b_setCrewShipId(self.doId)
@@ -479,6 +480,8 @@ class DistributedShipAI(PosHprBroadcasterAI, DistributedMovingObjectAI, Distribu
 
     def _playerDeparted(self, avatar):
         assert(isinstance(avatar, DistributedPlayerPirateAI))
+        if avatar.doId not in self.crew:
+            return
         self.ignore(avatar.getDeleteEvent())
 
         # the helmsman left the ship without letting go of the wheel first:
@@ -494,7 +497,8 @@ class DistributedShipAI(PosHprBroadcasterAI, DistributedMovingObjectAI, Distribu
         # properly handle disabling the ship when no players remain on it:
         if len(self.crew) == 0 and self.PutAwayWhenEmpty:
             self.b_setGameState('PutAway', 0)
-            self.b_setLocation(self.parentId, 0)
+            self.b_setDeploy(0)
+            self.b_setLocation(0, 0)
 
     def handleChildArrive(self, childObj, zoneId):
         if isinstance(childObj, DistributedPlayerPirateAI):
