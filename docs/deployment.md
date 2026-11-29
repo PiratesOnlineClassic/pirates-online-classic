@@ -11,12 +11,36 @@
   [Errors](#errors));
 - checks the remote every minute and, when a new commit has been pushed,
   fast-forwards the checkout, installs `requirements.txt` if it changed, and
-  restarts the server.
+  restarts the server. If the checkout is missing or isn't a git checkout, it's
+  moved aside (to `pirates-online-classic.broken-<time>`) and cloned again.
+
+Everything that has to survive a fresh clone lives next to the checkout, in the
+user's home:
+
+| Path | What |
+|---|---|
+| `~/data` | Astron's database and the UberDOG's account, guild and friends databases. Older deploys kept these in `astron/databases`; they're copied here the first time the server starts. **Back this up.** |
+| `~/bin/astrond` | Astron. Copied from `astron/astrond` if that exists, otherwise built by `install.sh`. |
+| `~/resources` | The game resources. |
+| `~/venv` | The servers' Python. |
+| `~/personal.prc` | Private settings such as `account-server-secret`, loaded after the checkout's config. Use it instead of `config/personal.prc`, which is lost with the checkout. |
 
 ## Installing
 
-Set the server up as in [Setup](setup.md): a checkout owned by a normal user,
-`astron/astrond` built, and your private settings in `config/personal.prc`.
+On a new server, or to repair one whose checkout was lost, run this as root:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/PiratesOnlineClassic/pirates-online-classic/master/deploy/linux/bootstrap.sh | bash
+```
+
+It creates the `pirates` user (set `POC_USER` to change it), clones the game
+into its home if it isn't there, and runs `install.sh`, which sets up the rest.
+It's safe to run again.
+
+To install from an existing checkout instead, set the server up as in
+[Setup](setup.md): a checkout owned by a normal user and your private settings
+in `config/personal.prc`. Without `~/bin/astrond` or `astron/astrond`,
+`install.sh` installs the build tools with apt and builds Astron into `~/bin`.
 You don't need to install Python, the requirements or the resources yourself:
 if `../resources` (next to the checkout, as in Setup) doesn't exist,
 `install.sh` clones [poc-resources](https://github.com/PiratesOnlineClassic/poc-resources)

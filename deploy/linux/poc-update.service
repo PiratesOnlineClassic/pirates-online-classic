@@ -6,4 +6,6 @@ After=network-online.target
 [Service]
 Type=oneshot
 EnvironmentFile=-/etc/default/poc-server
-ExecStart=@ROOT@/deploy/linux/poc-update.sh
+Environment=POC_ROOT=@ROOT@
+# A copy outside the checkout, so it can clone the checkout again if it's gone.
+ExecStart=/usr/local/sbin/poc-update
