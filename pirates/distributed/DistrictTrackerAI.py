@@ -1,6 +1,8 @@
 from direct.directnotify.DirectNotifyGlobal import directNotify
 from direct.task.TaskManagerGlobal import taskMgr
 
+from pirates.distributed.DistrictStatsAI import collectDistrictStats
+
 class DistrictTrackerAI:
     notify = directNotify.newCategory('DistrictTrackerAI')
 
@@ -37,7 +39,8 @@ class DistrictTrackerAI:
             'districtName': self.district.getName(),
             'population': self.populationTracker.getPopulation(),
             'populationLimits': self.populationTracker.getPopLimits(),
-            'holidays': list(self.newsManager.holidayList.keys())
+            'holidays': list(self.newsManager.holidayList.keys()),
+            'stats': collectDistrictStats(self.air)
         }
 
         self.notify.info('Sending District update status to UberDOG')

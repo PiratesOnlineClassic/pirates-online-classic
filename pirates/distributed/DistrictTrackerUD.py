@@ -26,6 +26,11 @@ class DistrictTrackerUD:
             self.shards.setdefault(channel, {}).update(status)
             self.updated[channel] = time.monotonic()
 
+        gameStats = getattr(self.air, 'gameStats', None)
+        if gameStats is not None:
+            gameStats.recordPopulation(sum(int(shard.get('population', 0) or 0)
+                                           for shard in self.getShards().values()))
+
     def handleDistrictGone(self, channel, shardId):
         self.notify.info('District %d (channel %d) has gone down.' % (shardId, channel))
         with self.lock:

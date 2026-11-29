@@ -133,4 +133,16 @@ snapshots after 60 seconds without an update. The website polls every 30 seconds
 and reports online only when UberDOG responds and at least one live district is
 present. An expired website cache is unavailable, not an online result.
 
+Each heartbeat also carries anonymous district statistics
+(`pirates/distributed/DistrictStatsAI.py`): pirates per island or area (`At Sea`
+covers ships and open water), pirates in combat, live enemies and those
+fighting, deployed player ships docked and at sea, and NPC ships and flagships.
+`gameStats.getStats` (`pirates/uberdog/GameStatsUD.py`) adds them up across the
+live districts with UberDOG's own numbers: uptime, `server-version` and git
+revision, peak population since start, active holiday events, guild and account
+totals (re-read every `game-stats-refresh-interval` seconds, default 60), and
+accounts and pirates created today (UTC) and since start. Those creation counts
+live in memory and restart from zero with UberDOG. No avatar, account or
+address ever leaves the server through it.
+
 The launch scripts in `darwin/` and `win32/` set these for you.

@@ -6,6 +6,7 @@ from otp.distributed.OtpDoGlobals import *
 
 from pirates.distributed.PiratesInternalRepository import PiratesInternalRepository
 from pirates.distributed.DistrictTrackerUD import DistrictTrackerUD
+from pirates.uberdog.GameStatsUD import GameStatsUD
 from pirates.ai.NewsManagerUD import NewsManagerUD
 from pirates.discord.DiscordNotificationsUD import DiscordNotificationsUD
 from pirates.web.PiratesRPCServiceUD import PiratesRPCServiceUD
@@ -21,6 +22,7 @@ class PiratesUberRepository(PiratesInternalRepository):
         PiratesInternalRepository.__init__(self, baseChannel, serverId, dcSuffix='UD')
         self.rpc = None
         self.districtTracker = None
+        self.gameStats = None
         self.http = None
 
     def handleConnected(self):
@@ -48,6 +50,7 @@ class PiratesUberRepository(PiratesInternalRepository):
 
         self.rest = PiratesHTTPRestUD(self)
         self.discordNotifications = DiscordNotificationsUD(self)
+        self.gameStats = GameStatsUD(self)
         self.districtTracker = DistrictTrackerUD(self)
         self.newsManager = NewsManagerUD(self)
 
