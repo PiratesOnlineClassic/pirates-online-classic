@@ -34,6 +34,12 @@ PYTHON="${PYTHON:-$(runuser -u "$USER_NAME" -- bash -lc 'command -v python3')}"
     echo "python '$PYTHON' is not executable by '$USER_NAME'; pass --python" >&2
     exit 1
 }
+runuser -u "$USER_NAME" -- "$PYTHON" -c 'import panda3d, requests, semidbm' 2>/dev/null || {
+    echo "'$PYTHON' is missing the game's requirements; as $USER_NAME, run:" >&2
+    echo "  $PYTHON -m pip install -r $ROOT/requirements.txt" >&2
+    echo "or create a virtualenv and pass its python with --python (see docs/deployment.md)" >&2
+    exit 1
+}
 [ -x "$ROOT/astron/astrond" ] || { echo "build Astron and copy it to astron/astrond first (see docs/setup.md)" >&2; exit 1; }
 
 render() {
@@ -43,6 +49,10 @@ render() {
 if [ ! -e /etc/default/poc-server ]; then
     render "$HERE/poc-server.env.example" > /etc/default/poc-server
     echo "wrote /etc/default/poc-server"
+else
+    # Keep the other settings, but always use this run's user and python.
+    sed -i -e "s|^POC_USER=.*|POC_USER=$USER_NAME|" -e "s|^POC_PYTHON=.*|POC_PYTHON=$PYTHON|" /etc/default/poc-server
+    echo "updated POC_USER and POC_PYTHON in /etc/default/poc-server"
 fi
 for unit in poc-server.service poc-update.service poc-update.timer; do
     render "$HERE/$unit" > "/etc/systemd/system/$unit"
