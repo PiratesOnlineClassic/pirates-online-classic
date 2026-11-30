@@ -16,19 +16,143 @@ from pirates.battle import WeaponGlobals
 from pirates.reputation import ReputationGlobals
 
 class WeaponPage(InventoryPage.InventoryPage):
+    AmmoRanges = (
+        (InventoryType.PistolRep, InventoryType.begin_WeaponPistolAmmo, InventoryType.end_WeaponPistolAmmo),
+        (InventoryType.MusketRep, InventoryType.begin_WeaponMusketAmmo, InventoryType.end_WeaponMusketAmmo),
+        (InventoryType.DaggerRep, InventoryType.begin_WeaponDaggerAmmo, InventoryType.end_WeaponDaggerAmmo),
+        (InventoryType.GrenadeRep, InventoryType.begin_WeaponGrenadeAmmo, InventoryType.end_WeaponGrenadeAmmo),
+        (InventoryType.CannonRep, InventoryType.begin_WeaponCannonAmmo, InventoryType.end_WeaponCannonAmmo))
     
     def __init__(self):
         InventoryPage.InventoryPage.__init__(self)
         self.initialiseoptions(WeaponPage)
         self.weaponPanels = {}
         self.tonicButtons = {}
+        self.ammoOpen = False
+        self.ammoInventoryId = None
+        self.ammoEvents = []
+        self.ammoRows = []
+        self.ammoButton = DirectButton(
+            parent=self, relief=DGG.GROOVE, frameColor=(0.26, 0.24, 0.21, 0.9),
+            frameSize=(-0.16, 0.16, -0.035, 0.035),
+            text=PLocalizer.AmmoInventoryTitle, text_fg=PiratesGuiGlobals.TextFG1,
+            text_scale=0.03, pos=(0.88, 0, 1.31), command=self.openAmmo)
+        self.ammoPanel = DirectFrame(
+            parent=self, relief=DGG.GROOVE, frameColor=(0.16, 0.15, 0.13, 1),
+            frameSize=(0, 1.08, 0, 1.38), sortOrder=10)
+        self.ammoTitle = DirectLabel(
+            parent=self.ammoPanel, relief=None, text=PLocalizer.AmmoInventoryTitle,
+            text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.05, pos=(0.54, 0, 1.29))
+        self.ammoNote = DirectLabel(
+            parent=self.ammoPanel, relief=None, text=PLocalizer.AmmoInventoryNote,
+            text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.023, pos=(0.54, 0, 1.22))
+        self.ammoBackButton = DirectButton(
+            parent=self.ammoPanel, relief=DGG.GROOVE, frameColor=(0.26, 0.24, 0.21, 0.9),
+            frameSize=(-0.12, 0.12, -0.035, 0.035),
+            text=PLocalizer.AmmoInventoryBack, text_fg=PiratesGuiGlobals.TextFG1,
+            text_scale=0.03, pos=(0.54, 0, 0.06), command=self.closeAmmo)
+        self.ammoList = DirectScrolledFrame(
+            parent=self.ammoPanel, relief=None, state=DGG.NORMAL,
+            manageScrollBars=1, autoHideScrollBars=1,
+            frameSize=(0, 0.96, -0.98, 0), canvasSize=(0, 0.91, -0.98, 0),
+            pos=(0.06, 0, 1.15))
+        self.accept('press-wheel_up-%s' % self.ammoList.guiId, self.scrollAmmo, [-0.1])
+        self.accept('press-wheel_down-%s' % self.ammoList.guiId, self.scrollAmmo, [0.1])
+        self.ammoPanel.hide()
 
     def show(self):
         InventoryPage.InventoryPage.show(self)
 
     def hide(self):
+        self.closeAmmo()
         self.equipStatus = 0
         InventoryPage.InventoryPage.hide(self)
+
+    @staticmethod
+    def getAmmoSkills():
+        return [(skillId, WeaponGlobals.getSkillAmmoInventoryId(skillId))
+                for skillId in WeaponGlobals.getAllAmmoSkills()
+                if EconomyGlobals.getItemCategory(WeaponGlobals.getSkillAmmoInventoryId(skillId)) == ItemType.AMMO
+                and not WeaponGlobals.isInfiniteAmmo(skillId)]
+
+    @staticmethod
+    def getAmmoStocks(inventory):
+        stocks = {}
+        for skillId, ammoId in WeaponPage.getAmmoSkills():
+            quantity = inventory.getStackQuantity(ammoId)
+            if quantity or inventory.getStackQuantity(skillId) > 1:
+                repId = WeaponGlobals.getSkillReputationCategoryId(skillId)
+                stocks[ammoId] = (repId, ammoId, quantity, inventory.getStackLimit(ammoId))
+        for repId, begin, end in WeaponPage.AmmoRanges:
+            for ammoId in range(begin, end):
+                quantity = inventory.getStackQuantity(ammoId)
+                if quantity:
+                    stocks[ammoId] = (repId, ammoId, quantity, inventory.getStackLimit(ammoId))
+        return sorted(stocks.values(), key=lambda row: (
+            PLocalizer.InventoryTypeNames[row[0]], PLocalizer.InventoryTypeNames[row[1]]))
+
+    def openAmmo(self):
+        self.ammoOpen = True
+        self.ammoPanel.show()
+        self.refreshAmmo()
+        inventory = localAvatar.getInventory()
+        if inventory and not inventory.isReady():
+            self.refreshList()
+
+    def closeAmmo(self):
+        self.ammoOpen = False
+        self.ammoPanel.hide()
+        for event in self.ammoEvents:
+            self.ignore(event)
+        self.ammoEvents = []
+        self.ammoInventoryId = None
+
+    def scrollAmmo(self, amount):
+        if not self.ammoList.verticalScroll.isHidden():
+            scroll = self.ammoList.verticalScroll
+            scroll['value'] = max(0, min(1, scroll['value'] + amount))
+
+    def refreshAmmo(self, *args):
+        if not self.ammoOpen:
+            return
+        inventory = localAvatar.getInventory()
+        inventoryId = inventory.getDoId() if inventory else None
+        if inventoryId != self.ammoInventoryId:
+            for event in self.ammoEvents:
+                self.ignore(event)
+            self.ammoEvents = []
+            self.ammoInventoryId = inventoryId
+            if inventoryId is not None:
+                stackIds = set()
+                for skillId, ammoId in self.getAmmoSkills():
+                    stackIds.update((skillId, ammoId))
+                for repId, begin, end in self.AmmoRanges:
+                    stackIds.update(range(begin, end))
+                self.ammoEvents = ['inventoryChanged-%s' % inventoryId]
+                for stackId in stackIds:
+                    self.ammoEvents.append('inventoryQuantity-%s-%s' % (inventoryId, stackId))
+                    self.ammoEvents.append('inventoryLimit-%s-%s' % (inventoryId, stackId))
+                for event in self.ammoEvents:
+                    self.accept(event, self.refreshAmmo)
+
+        for row in self.ammoRows:
+            row.destroy()
+        self.ammoRows = []
+        if not inventory or not inventory.isReady():
+            labels = [PLocalizer.AmmoInventoryLoading]
+        else:
+            labels = [PLocalizer.AmmoInventoryRow % (
+                PLocalizer.InventoryTypeNames[repId], PLocalizer.InventoryTypeNames[ammoId], quantity, limit)
+                for repId, ammoId, quantity, limit in self.getAmmoStocks(inventory)]
+            if not labels:
+                labels = [PLocalizer.AmmoInventoryEmpty]
+        for index, label in enumerate(labels):
+            row = DirectLabel(
+                parent=self.ammoList.getCanvas(), relief=None, text=label,
+                text_align=TextNode.ALeft, text_fg=PiratesGuiGlobals.TextFG1,
+                text_scale=0.032, pos=(0.02, 0, -0.045 - 0.065 * index))
+            self.ammoRows.append(row)
+        self.ammoList['canvasSize'] = (0, 0.91, -max(0.98, len(labels) * 0.065), 0)
 
     def tonicCallback(self, skillId):
         localAvatar.guiMgr.combatTray.trySkill(InventoryType.UseItem, skillId, 0)
@@ -70,6 +194,7 @@ class WeaponPage(InventoryPage.InventoryPage):
             button.reparentTo(self)
             button.setPos(0.18 * i + 0.18, 0, 0.13)
             self.tonicButtons[tonicId] = button
+        self.refreshAmmo()
 
     def refreshList(self, newWeaponId = None):
         for panel in list(self.weaponPanels.values()):
@@ -85,8 +210,12 @@ class WeaponPage(InventoryPage.InventoryPage):
             else:
                 self.ignore('inventoryReady-%s' % inventory.getDoId())
                 self.acceptOnce('inventoryReady-%s' % inventory.getDoId(), self.rePanel)
+                self.refreshAmmo()
+        else:
+            self.refreshAmmo()
 
     def destroy(self):
+        self.closeAmmo()
         InventoryPage.InventoryPage.destroy(self)
     
     def updateTonics(self):
