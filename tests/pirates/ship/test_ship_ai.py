@@ -507,6 +507,73 @@ class FlagAITests(unittest.TestCase):
 
 class ShipLoaderTests(unittest.TestCase):
 
+    def makeLoader(self):
+        air = Mock(dbId=1, ourChannel=4000)
+        air.dclassesByName = {
+            'DistributedPlayerPirateUD': object(), 'PlayerShipUD': object(),
+            'DistributedInventoryUD': object(),
+        }
+        loader = loader_ud.DistributedShipLoaderUD.__new__(loader_ud.DistributedShipLoaderUD)
+        loader.air = air
+        loader.avatar2fsm = {}
+        loader.avatar2objects = {}
+        air.shipLoader = loader
+        return loader
+
+    def test_avatar_exit_cancels_pending_ship_activation(self):
+        for exitMethod in ('unloadAvatarObjects', 'forgetAvatarObjects'):
+            with self.subTest(exitMethod=exitMethod):
+                loader = self.makeLoader()
+                air = loader.air
+                callback = Mock()
+                loader.runShipLoaderFSM(loader_ud.ActivateShipFSM, 42, 1000, callback=callback)
+                queryCallback = air.dbInterface.queryObject.call_args[0][2]
+
+                getattr(loader, exitMethod)(42)
+                queryCallback(air.dclassesByName['DistributedPlayerPirateUD'], {'setDISLid': (7,)})
+
+                self.assertEqual(loader.avatar2fsm, {})
+                callback.assert_called_once_with(False)
+                self.assertEqual(air.dbInterface.queryObject.call_count, 1)
+                air.sendActivate.assert_not_called()
+                air.setOwner.assert_not_called()
+                self.assertEqual(loader.avatar2objects, {})
+
+    def test_late_activation_checks_cannot_restore_ships_or_parts_after_exit(self):
+        for shippart in (False, True):
+            with self.subTest(shippart=shippart):
+                loader = self.makeLoader()
+                air = loader.air
+                callback = Mock()
+                loader.runShipLoaderFSM(loader_ud.ActivateShipFSM, 42, 1000, callback=callback)
+                fsm = loader.avatar2fsm[42]
+                fsm.accountId = 7
+                fsm.inventoryId = 2000
+                fsm.pendingShipparts = [100]
+                if shippart:
+                    loader.trackAvatarObject(42, 1000)
+                    fsm._shippartQueryCallback(100, object(), {'setShipId': (1000,)})
+                else:
+                    fsm._shipInventoryActivatedCallback(2000)
+                checkCallback = air.getActivated.call_args[0][1]
+
+                loader.unloadAvatarObjects(42)
+                checkCallback(100 if shippart else 1000, False)
+
+                callback.assert_called_once_with(False)
+                air.sendActivate.assert_not_called()
+                air.setOwner.assert_not_called()
+                self.assertEqual(loader.avatar2objects, {})
+                self.assertEqual(loader.avatar2fsm, {})
+
+    def test_late_activation_request_for_offline_avatar_is_rejected(self):
+        loader = self.makeLoader()
+        loader.air.csm.isAvatarActive.return_value = False
+        loader.activateShip(42, 1000)
+        loader.air.netMessenger.send.assert_called_once_with('activateShipResponse', [42, 1000, False])
+        loader.air.dbInterface.queryObject.assert_not_called()
+        self.assertEqual(loader.avatar2fsm, {})
+
     def test_reconnect_refreshes_ship_owner_view_and_unloads_with_owner(self):
         from direct.distributed.PyDatagram import PyDatagram
         from otp.distributed.MsgTypes import CLIENTAGENT_ADD_POST_REMOVE, STATESERVER_OBJECT_DELETE_RAM
@@ -540,6 +607,7 @@ class ShipLoaderTests(unittest.TestCase):
 
         loader = loader_ud.DistributedShipLoaderUD.__new__(loader_ud.DistributedShipLoaderUD)
         loader.air = Mock(ourChannel=4000)
+        loader.avatar2fsm = {}
         loader.avatar2objects = {}
         for doId in (1000, 100, 101):
             loader.trackAvatarObject(42, doId)

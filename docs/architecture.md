@@ -86,7 +86,10 @@ The UberDOG runs the services listed under `uberdogs:` in
 | `PiratesSettingsMgr` | 4704 | Server-wide settings. |
 
 The ship loader (`DistributedShipLoaderUD`) creates player ships and their parts
-in the database.
+in the database. On avatar exit, their live ship objects are unloaded without
+deleting the owned ships from the database. Pending ship activations are
+cancelled on logout or disconnect, and late replies cannot recreate those
+objects after cleanup. Activation requests for offline avatars are rejected.
 
 For lookout invitations, districts resolve remote crews through their owning
 band manager; the matchmaker UberDOG resolves online friends and guildmates and
