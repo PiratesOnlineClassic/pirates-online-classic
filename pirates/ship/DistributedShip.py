@@ -2905,6 +2905,12 @@ class DistributedShip(DistributedMovingObject, DistributedCharterableObject, Zon
             if hasattr(self.cnode, 'setCurrL'):
                 self.cnode.setCurrL(zoneId)
 
+        # only the owner may relocate an object, the server boots anyone else, a ship
+        # we steer without owning it (the Black Pearl) is moved between cells by the AI...
+        if self.doId not in self.cr.doId2ownerView:
+            self.setLocation(parentId, zoneId)
+            return
+
         DistributedMovingObject.b_setLocation(self, parentId, zoneId)
 
     def setLocation(self, parentId, zoneId):
