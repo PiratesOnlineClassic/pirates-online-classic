@@ -69,6 +69,7 @@ class GameFSMShipAI(FSM.FSM):
     BroadsideRange = ShipGlobals.BROADSIDE_MAX_AUTOAIM_DIST
     BroadsideHeadingRange = PiratesGlobals.AI_CANNON_HEADING_RANGE
     BroadsideReloadTime = 10.0
+    MaxBroadsideTargetSpeed = 300.0
 
     # ships kept to a sea lane stop this close to their target:
     HoldRange = 600.0
@@ -99,6 +100,7 @@ class GameFSMShipAI(FSM.FSM):
         self.threatList = {}
         self.homePos = None
         self.lastBroadsideTime = [0.0, 0.0]
+        self._broadsideTargetSample = None
 
         self._shipLevel = None
         self._sinkingTask = None
@@ -150,6 +152,7 @@ class GameFSMShipAI(FSM.FSM):
     def _stopAllTasks(self):
         self._stopThinking()
         self._stopMovement()
+        self._broadsideTargetSample = None
 
     def _startThinking(self, method):
         self._stopThinking()
@@ -666,6 +669,20 @@ class GameFSMShipAI(FSM.FSM):
         if not self.ship.broadside:
             return False
 
+        now = globalClock.getFrameTime()
+        pos = self._getGridPos(target)
+        velocity = Vec3(0)
+        sample = self._broadsideTargetSample
+        if sample and sample[0] is target:
+            elapsed = now - sample[1]
+            if 0 < elapsed <= self.ThinkPeriod * 3:
+                velocity = (pos - sample[2]) / elapsed
+                if velocity.length() > self.MaxBroadsideTargetSpeed:
+                    velocity = Vec3(0)
+
+        if not sample or sample[0] is not target or now > sample[1]:
+            self._broadsideTargetSample = (target, now, pos)
+
         if self._getDistanceToTarget(target) > self.BroadsideRange:
             return False
 
@@ -673,11 +690,10 @@ class GameFSMShipAI(FSM.FSM):
         if side < 0:
             return False
 
-        now = globalClock.getFrameTime()
         if now - self.lastBroadsideTime[side] < self.BroadsideReloadTime:
             return False
 
-        if not self.ship.broadside.fireAtTarget(target, side):
+        if not self.ship.broadside.fireAtTarget(target, side, velocity):
             return False
 
         self.lastBroadsideTime[side] = now

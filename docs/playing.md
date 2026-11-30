@@ -113,6 +113,10 @@ trying again.
 - Shipwrights also repair your ships and buy them back.
 - To sail, walk up to a dinghy at the docks and launch a ship. It spawns at sea
   next to the island. Take the wheel to sail, or man a cannon to fight.
+- NPC broadsides lead moving ships and sometimes aim wide. The server follows
+  each shot against the target's hull collision model; changing course can
+  make a shot miss. Ship rocking and other obstacles are not simulated by
+  these server-side collision checks.
 - Boarding waits for the deck and ocean interests to finish loading, even if
   the ship changes ocean cells while loading.
 - Player ships are put away when their last crew member leaves or disconnects.

@@ -297,7 +297,7 @@ class DistributedShipBroadside(DistributedWeapon, DistributedShippart):
             for index in range(len(self.leftBroadside)):
                 if self.leftBroadside[index]:
                     if not self.leftBroadside[index].isEnabled():
-                        return
+                        continue
 
                     targetPos = 0
                     if index < len(hitPosList) and hitPosList[index] != (100, 100, 100):
@@ -317,7 +317,7 @@ class DistributedShipBroadside(DistributedWeapon, DistributedShippart):
             for index in range(len(self.rightBroadside)):
                 if self.rightBroadside[index]:
                     if not self.rightBroadside[index].isEnabled():
-                        return
+                        continue
 
                     targetPos = 0
                     if index < len(hitPosList) and hitPosList[index] != (100, 100, 100):
