@@ -32,6 +32,7 @@ class WeaponPage(InventoryPage.InventoryPage):
         self.ammoInventoryId = None
         self.ammoEvents = []
         self.ammoRows = []
+        self.inventoryReadyEvent = None
         self.ammoButton = DirectButton(
             parent=self, relief=DGG.GROOVE, frameColor=(0.26, 0.24, 0.21, 0.9),
             frameSize=(-0.16, 0.16, -0.035, 0.035),
@@ -112,7 +113,7 @@ class WeaponPage(InventoryPage.InventoryPage):
             scroll = self.ammoList.verticalScroll
             scroll['value'] = max(0, min(1, scroll['value'] + amount))
 
-    def refreshAmmo(self, *args):
+    def refreshAmmo(self, *args, readyInventory=None):
         if not self.ammoOpen:
             return
         inventory = localAvatar.getInventory()
@@ -138,7 +139,7 @@ class WeaponPage(InventoryPage.InventoryPage):
         for row in self.ammoRows:
             row.destroy()
         self.ammoRows = []
-        if not inventory or not inventory.isReady():
+        if not inventory or (not inventory.isReady() and inventory is not readyInventory):
             labels = [PLocalizer.AmmoInventoryLoading]
         else:
             labels = [PLocalizer.AmmoInventoryRow % (
@@ -194,27 +195,42 @@ class WeaponPage(InventoryPage.InventoryPage):
             button.reparentTo(self)
             button.setPos(0.18 * i + 0.18, 0, 0.13)
             self.tonicButtons[tonicId] = button
-        self.refreshAmmo()
+        self.refreshAmmo(readyInventory=inventory)
 
     def refreshList(self, newWeaponId = None):
+        if self.inventoryReadyEvent:
+            self.ignore(self.inventoryReadyEvent)
+            self.inventoryReadyEvent = None
         for panel in list(self.weaponPanels.values()):
             panel.destroy()
+        self.weaponPanels.clear()
         
         for panel in list(self.tonicButtons.values()):
             panel.destroy()
+        self.tonicButtons.clear()
         
         inventory = localAvatar.getInventory()
         if inventory:
             if inventory.isReady():
                 self.rePanel(inventory)
             else:
-                self.ignore('inventoryReady-%s' % inventory.getDoId())
-                self.acceptOnce('inventoryReady-%s' % inventory.getDoId(), self.rePanel)
+                self.inventoryReadyEvent = 'inventoryReady-%s' % inventory.getDoId()
+                self.acceptOnce(self.inventoryReadyEvent, self.inventoryReady)
                 self.refreshAmmo()
         else:
             self.refreshAmmo()
 
+    def inventoryReady(self, inventory):
+        self.inventoryReadyEvent = None
+        if localAvatar.getInventory() is not inventory:
+            self.refreshList()
+            return
+        self.rePanel(inventory)
+
     def destroy(self):
+        if self.inventoryReadyEvent:
+            self.ignore(self.inventoryReadyEvent)
+            self.inventoryReadyEvent = None
         self.closeAmmo()
         InventoryPage.InventoryPage.destroy(self)
     

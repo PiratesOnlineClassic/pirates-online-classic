@@ -101,6 +101,68 @@ def test_ammo_panel_tracks_inventory_replacement(monkeypatch):
     page.destroy()
 
 
+def test_ammo_panel_finishes_loading_on_inventory_ready_event(monkeypatch):
+    inventory = Inventory()
+    inventory.ready = False
+    inventory.isReady = lambda: inventory.ready
+    inventory.getConsumables = lambda: {}
+    avatar = SimpleNamespace(getInventory=lambda: inventory, equippedWeapons=[])
+    monkeypatch.setattr(builtins, 'localAvatar', avatar, raising=False)
+    page = WeaponPage()
+    with patch('pirates.piratesgui.WeaponPage.WeaponPanel.WeaponPanel'), \
+            patch('pirates.piratesgui.WeaponPage.SkillButton'):
+        page.openAmmo()
+        assert page.ammoRows[0]['text'] == 'Loading ammunition...'
+        # DistributedInventoryBase sends this event before setting isReady().
+        builtins.messenger.send('inventoryReady-42', [inventory])
+        inventory.ready = True
+        assert any('12 / 100' in row['text'] for row in page.ammoRows)
+    page.destroy()
+
+
+def test_old_inventory_ready_event_does_not_restore_stale_panels(monkeypatch):
+    first = Inventory()
+    first.isReady = lambda: False
+    second = Inventory()
+    second.getDoId = lambda: 43
+    avatar = SimpleNamespace(getInventory=Mock(return_value=first))
+    monkeypatch.setattr(builtins, 'localAvatar', avatar, raising=False)
+    page = WeaponPage()
+    page.rePanel = Mock(side_effect=lambda inventory: page.refreshAmmo())
+    page.openAmmo()
+    avatar.getInventory.return_value = second
+    builtins.messenger.send('inventoryReady-42', [first])
+    page.rePanel.assert_called_once_with(second)
+    assert page.isAccepting('inventoryChanged-43')
+    assert not page.isAccepting('inventoryChanged-42')
+    page.destroy()
+
+
+def test_refresh_and_destroy_cancel_pending_inventory_ready(monkeypatch):
+    first = Inventory()
+    first.isReady = lambda: False
+    second = Inventory()
+    second.getDoId = lambda: 43
+    second.isReady = lambda: False
+    avatar = SimpleNamespace(getInventory=Mock(return_value=first))
+    monkeypatch.setattr(builtins, 'localAvatar', avatar, raising=False)
+    page = WeaponPage()
+    weapon, tonic = Mock(), Mock()
+    page.weaponPanels[1] = weapon
+    page.tonicButtons[2] = tonic
+    page.openAmmo()
+    assert not page.weaponPanels and not page.tonicButtons
+    weapon.destroy.assert_called_once()
+    tonic.destroy.assert_called_once()
+    assert page.isAccepting('inventoryReady-42')
+    avatar.getInventory.return_value = second
+    page.refreshList()
+    assert not page.isAccepting('inventoryReady-42')
+    assert page.isAccepting('inventoryReady-43')
+    page.destroy()
+    assert not page.isAccepting('inventoryReady-43')
+
+
 def test_ammo_panel_renders_and_scrolls_offscreen():
     root = Path(__file__).resolve().parents[3]
     script = """
