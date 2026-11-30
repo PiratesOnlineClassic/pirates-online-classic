@@ -26,48 +26,85 @@ user's home:
 | `~/resources` | The game resources. |
 | `~/venv` | The servers' Python. |
 | `~/personal.prc` | Private settings such as `account-server-secret`, loaded after the checkout's config. Use it instead of `config/personal.prc`, which is lost with the checkout. Set `account-server-secret` to the same value as the website's `game.account_server_secret`; never commit or share the value. |
-| `~/broadcast.secret`, `~/kick.secret` | Optional, separate private administrative RPC credentials; see [configuration](configuration.md#authenticated-game-administration). Keep them outside the checkout, readable only by the service and authorized operators. |
+| `~/broadcast.secret`, `~/kick.secret` | Optional, separate private administrative RPC credentials; see [configuration](configuration.md#game-administration-and-staged-signing). Keep them outside the checkout, readable only by the service and authorized operators. |
 
 ## Local update announcements
 
-For a new installation, generate the two files once as the game service
-account (do not overwrite existing credentials without coordinating rotation):
+By default the updater uses the existing IP-whitelisted `cluster.systemMessage`
+and sends `The game server is rebooting for an update.` verbatim. It waits ten
+seconds after a successful announcement before restarting. No new secrets are
+needed for the default rollout, and the website and game can update in either
+order. This is **not authenticated**: any whitelisted RPC host can call the
+legacy methods. Firewall the port and use a private network, VPN or TLS tunnel.
 
-```bash
-umask 077
-python3 -c 'import secrets; print(secrets.token_hex(32))' > ~/broadcast.secret
-python3 -c 'import secrets; print(secrets.token_hex(32))' > ~/kick.secret
-```
+To opt into signing without breaking future update warnings:
 
-Set their absolute paths in `~/personal.prc`, and transfer the corresponding
-values securely to the website's private configuration as described in
-[configuration](configuration.md#authenticated-game-administration).
+1. Deploy the compatible game and website changes first, leaving legacy mode
+   enabled. On a new installation, generate the two files once as the game
+   service account (do not overwrite existing credentials without coordinating
+   rotation):
 
-Once UberDOG is running the authenticated administrative RPC and
-`rpc-broadcast-secret-file` is configured, a local deployment process with
-read access to that file can submit the requested pre-reboot notice from the
-game checkout:
+   ```bash
+   umask 077
+   python3 -c 'import secrets; print(secrets.token_hex(32))' > ~/broadcast.secret
+   python3 -c 'import secrets; print(secrets.token_hex(32))' > ~/kick.secret
+   ```
+
+2. Put their absolute paths in `~/personal.prc` as described in
+   [configuration](configuration.md#game-administration-and-staged-signing);
+   restart UberDOG to load them. Securely transfer the values to the website's
+   private configuration, set `game.admin_rpc_mode` to `"signed"`, restart the
+   website, and verify its controls. Secrets alone leave the legacy RPCs open.
+3. In `/etc/default/poc-server`, set the following for `poc-update.service`
+   (adjust the path for the real service account):
+
+   ```ini
+   POC_UPDATE_ANNOUNCEMENT_MODE=signed
+   POC_UPDATE_BROADCAST_SECRET_FILE=/home/pirates/broadcast.secret
+   ```
+
+   `POC_USER` must be able to read the file. The updater runs its sender as
+   that user and uses `POC_PYTHON` and `POC_UBERDOG_READY_ADDRESS`; the latter
+   defaults to `127.0.0.1:6484` and must be whitelisted. These settings are read
+   on the next service invocation. The default updater service runs as root, so
+   distinct credentials alone do not isolate root from the kick file.
+4. Verify the broadcast credential without sending a message, using the same
+   account and Python as the updater, for example:
+
+   ```bash
+   cd /home/pirates/pirates-online-classic
+   sudo -u pirates /home/pirates/venv/bin/python -m pirates.web.admin_broadcast \
+     --secret-file /home/pirates/broadcast.secret --check
+   ```
+
+   Use `--rpc-url http://HOST:PORT/PRPC2` if the readiness address differs.
+   The command must succeed against the upgraded, running UberDOG. Verify the
+   updater's environment and a controlled update too. Only then may you set
+   `rpc-admin-require-signatures #t` in `~/personal.prc` and restart UberDOG.
+   Old website and updater clients cannot announce or kick in signed-only mode.
+
+When signed mode is selected, the updater preflights the running game's policy
+and verifies the broadcast credential without sending. A missing, unreadable,
+short, mismatched or unsupported credential/mode fails the update **before
+changing the deployed revision or restarting**, with an explicit error and no unsigned
+fallback. A legacy updater configuration also fails before checkout when the
+game reports signed-only mode. Fix the setting and retry the timer or service.
+If the RPC is unreachable during preflight, or delivery fails after preflight,
+the existing availability policy remains: log the warning and restart anyway.
+Check the log before retrying an ambiguous announcement.
+
+The standard-library sender can also be used manually after signing is
+configured. A normal message receives one `[System]` prefix:
 
 ```bash
 python3 -m pirates.web.admin_broadcast --secret-file /home/pirates/broadcast.secret \
-  'The game server is rebooting for an update.'
+  'Maintenance begins shortly.'
 ```
 
-The sender needs only the Python standard library. It defaults to
-`http://127.0.0.1:6484/PRPC2` (which must be whitelisted); use `--rpc-url` to
-override this if the RPC listener differs. It reads the secret from the file,
-never from a command-line secret argument. It exits zero only after UberDOG
-accepts the request, and nonzero if configuration, authorization, RPC or game
-submission fails. A timeout or lost response may follow a successful submission:
-check the UberDOG log before retrying. Delivery to individual clients is not
-acknowledged. The game presents the text with a `[System]` prefix.
-
-Configure the private secret file, its matching PRC path, the RPC whitelist and
-firewall first. The first deployment of this feature cannot use the new signed
-interface against an older running UberDOG; start the upgraded server before
-depending on the command for later updates. The updater is not changed by this
-feature. If another deployment tool invokes the command, it should choose and
-log its failure policy explicitly rather than report that a notice was sent.
+`--update-warning` instead submits the updater's fixed, unprefixed message.
+These commands return nonzero on failure; an accepted response confirms
+submission, not delivery to each client. The secret is read from the file,
+never passed as a command-line value.
 
 ## Potion loot rollout
 
@@ -215,11 +252,10 @@ first error after each `starting` line.
 | Deploy now | `sudo systemctl start poc-update` |
 | Pause deploys | `sudo systemctl stop poc-update.timer` |
 
-A restart disconnects every player. Before restarting a running server for a
-deploy, the updater sends a global system message and waits 10 seconds. If the
-UberDOG RPC is unavailable or rejects the message, it logs a warning and
-continues the restart. Manual restarts and recovery restarts do not send this
-update notice.
+A restart disconnects every player. Before restarting a running server for a deploy, the updater sends a global
+system message and waits 10 seconds. RPC outages or delivery failures are logged
+and the restart continues; signing configuration errors stop the deploy before
+checkout as described above. Manual and recovery restarts do not send this notice.
 
 Deploys always move the checkout to the configured branch, but never throw
 local work away; each step is logged:
