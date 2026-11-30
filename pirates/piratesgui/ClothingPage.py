@@ -383,10 +383,10 @@ class ClothingPage(InventoryPage.InventoryPage):
                     for uid in self.filterTattoos(self.tattoos, self.selectedSlot)]
         if loaded and self.searchText:
             rows = [(label, item) for label, item in rows if self.searchText in label.casefold()]
-            if self.selectedItem is not None and not any(item == self.selectedItem for label, item in rows):
-                self.selectedItem = None
             if not rows:
                 rows = [(PLocalizer.WardrobeNoMatches, None)]
+        if loaded and self.selectedItem is not None and not any(item == self.selectedItem for label, item in rows):
+            self.selectedItem = None
         if loaded and not rows:
             rows = [(PLocalizer.TailorEmptyWardrobe, None)]
         wornItem = self.getWornItem()

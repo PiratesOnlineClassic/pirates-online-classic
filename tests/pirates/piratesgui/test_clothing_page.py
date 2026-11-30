@@ -245,6 +245,12 @@ assert page.wardrobeLoaded
 page.selectSlot(ClothingGlobals.SHIRT)
 assert len(page.itemRows) == 2 and page.itemRows[0]['state'] == 'normal'
 page.selectItem((shirt, 2))
+page.setWardrobe([[shirt, 3, 0], [shirt, 2, 0]], [80000])
+assert page.selectedItem == (shirt, 2) and page.equipButton['state'] == 'normal'
+page.setWardrobe([[shirt, 3, 0]], [80000])
+assert page.selectedItem is None and page.equipButton['state'] == 'disabled'
+page.setWardrobe([[shirt, 2, 0], [shirt, 3, 0]], [80000])
+page.selectItem((shirt, 2))
 page.searchEntry.enterText('not a matching item')
 page.searchEntry.commandFunc(None)
 assert page.itemRows[0]['state'] == 'disabled'
@@ -278,6 +284,10 @@ page.searchEntry.commandFunc(None)
 assert page.itemRows[0]['state'] == 'normal'
 page.clearSearch()
 page.selectItem(80000)
+page.setWardrobe([[shirt, 2, 0]], [])
+assert page.selectedItem is None and page.equipButton['state'] == 'disabled'
+page.setWardrobe([[shirt, 2, 0]], [80000])
+page.selectItem(80000)
 page.equipSelected()
 assert ('requestWardrobeJewelry', [0, 80000]) in base.localAvatar.updates
 page.setMode('garb')
@@ -300,6 +310,10 @@ page.searchEntry.enterText(TattooGlobals.tattoos[tattoo][3].swapcase())
 page.searchEntry.commandFunc(None)
 assert page.itemRows[0]['state'] == 'normal'
 page.clearSearch()
+page.selectItem(tattoo)
+page.setTattoos([])
+assert page.selectedItem is None and page.equipButton['state'] == 'disabled'
+page.setTattoos([tattoo])
 page.selectItem(tattoo)
 page.equipSelected()
 assert ('requestWardrobeTattoo', [TattooGlobals.ZONE1, tattoo]) in base.localAvatar.updates
