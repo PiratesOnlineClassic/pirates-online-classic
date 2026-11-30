@@ -20,7 +20,7 @@ from pirates.reputation import ReputationGlobals
 from pirates.uberdog import InventoryInit
 from pirates.uberdog.DistributedInventoryBase import DistributedInventoryBase
 from pirates.uberdog.PirateInventoryAI import PirateInventoryAI
-from pirates.uberdog.UberDogGlobals import InventoryType
+from pirates.uberdog.UberDogGlobals import InventoryCategory, InventoryType
 
 
 def makeInventory(stacks=None, stackLimits=None):
@@ -57,6 +57,20 @@ def lastUpdate(inventory, fieldName):
 
 
 class InventoryPersistenceTests(unittest.TestCase):
+
+    def test_bulk_stacks_notify_after_category_state_is_complete(self):
+        inventory = makeInventory()
+        first = InventoryType.CutlassWeaponL1
+        second = InventoryType.PistolWeaponL1
+        with patch.object(builtins, 'messenger', Mock(), create=True) as messenger:
+            inventory.setStacks([[first, 1]])
+            snapshots = []
+            messenger.send.side_effect = lambda event, values: snapshots.append(
+                (event, values, dict(inventory.getStacksInCategory(InventoryCategory.WEAPONS))))
+            inventory.setStacks([[second, 1]])
+
+        self.assertIn(('inventoryQuantity-5000-%s' % first, [0], {second: 1}), snapshots)
+        self.assertIn(('inventoryQuantity-5000-%s' % second, [1], {second: 1}), snapshots)
 
     def test_stack_changes_are_stored(self):
         inventory = makeInventory({InventoryType.CutlassWeaponL1: 1})

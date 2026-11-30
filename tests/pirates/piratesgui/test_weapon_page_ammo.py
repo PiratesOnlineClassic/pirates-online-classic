@@ -10,6 +10,7 @@ import pytest
 from panda3d.core import TextNode
 
 from tests.pirates.pirate.test_player_pirate_ai import makePlayer  # noqa: F401
+from pirates.uberdog.DistributedInventoryBase import DistributedInventoryBase
 from pirates.uberdog.UberDogGlobals import InventoryType
 
 with patch.object(builtins.loader, 'loadModel', Mock()), \
@@ -80,6 +81,29 @@ def test_ammo_panel_refreshes_and_unsubscribes(monkeypatch):
     assert not page.isAccepting('inventoryChanged-42')
     assert not page.isAccepting('inventoryLimit-42-%s' % InventoryType.AmmoVenomShot)
     page.destroy()
+
+
+def test_ammo_panel_refreshes_after_bulk_stock_and_limit_removal(monkeypatch):
+    inventory = DistributedInventoryBase(None)
+    inventory.doId = 42
+    inventory.getDoId = lambda: 42
+    inventory.isReady = lambda: True
+    inventory.setStacks([
+        [InventoryType.PistolVenomShot, 2],
+        [InventoryType.AmmoVenomShot, 12]])
+    inventory.setStackLimits([[InventoryType.AmmoVenomShot, 100]])
+    monkeypatch.setattr(builtins, 'localAvatar',
+                        SimpleNamespace(getInventory=lambda: inventory), raising=False)
+    page = WeaponPage()
+    try:
+        page.openAmmo()
+        assert any('12 / 100' in row['text'] for row in page.ammoRows)
+        inventory.setStackLimits([])
+        assert any('12 / 0' in row['text'] for row in page.ammoRows)
+        inventory.setStacks([])
+        assert page.ammoRows[0]['text'] == 'No ammunition or learned ammunition skills.'
+    finally:
+        page.destroy()
 
 
 def test_ammo_panel_tracks_inventory_replacement(monkeypatch):

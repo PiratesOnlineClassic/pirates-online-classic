@@ -101,23 +101,25 @@ class DistributedInventoryBase:
     def setStackLimits(self, stackTypesAndLimits):
         old = self.stackLimits
         self.stackLimits = dict(stackTypesAndLimits)
-        for (t, limit) in stackTypesAndLimits:
-            if old.get(t, 0) != limit:
-                messenger.send('inventoryLimit-%s-%s' % (self.doId, t), [limit])
+        changes = [(t, limit) for t, limit in self.stackLimits.items() if old.get(t, 0) != limit]
+        changes.extend((t, 0) for t, limit in old.items() if t not in self.stackLimits and limit)
+        for t, limit in changes:
+            messenger.send('inventoryLimit-%s-%s' % (self.doId, t), [limit])
 
     def setStacks(self, stackTypesAndQuantities):
         old = self.stacks
         self.stacks = dict(stackTypesAndQuantities)
         stacksInCategory = {}
-        for (t, q) in stackTypesAndQuantities:
-            if old.get(t, 0) != q:
-                messenger.send('inventoryQuantity-%s-%s' % (self.doId, t), [q])
-            
+        for t, q in self.stacks.items():
             categoryId = InventoryId.getCategory(t)
             categoryList = stacksInCategory.setdefault(categoryId, {})
-            categoryList[t] = self.stacks[t]
-        
+            categoryList[t] = q
         self.stacksInCategory = stacksInCategory
+
+        changes = [(t, q) for t, q in self.stacks.items() if old.get(t, 0) != q]
+        changes.extend((t, 0) for t, q in old.items() if t not in self.stacks and q)
+        for t, q in changes:
+            messenger.send('inventoryQuantity-%s-%s' % (self.doId, t), [q])
 
     def setDoIds(self, categoriesAndDoIds):
         old = self.doIds
