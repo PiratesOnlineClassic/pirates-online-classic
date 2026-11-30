@@ -1520,6 +1520,9 @@ class DistributedPlayerPirate(DistributedPirateBase, DistributedPlayer, Distribu
         self.sendUpdate('setEmote', [emoteId])
 
     def requestInvitesResp(self, invitees, numFailed):
+        if not self.guiMgr.lookoutPage.invitesParams:
+            return
+
         if len(invitees) > 0:
             self.guiMgr.lookoutPage.requestInvitesResponse(invitees)
         elif self.guiMgr.lookoutPage.currentInviteRequiresInvitees():

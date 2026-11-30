@@ -296,7 +296,7 @@ def getGameOptions(gameType, gameStyle = None, callback = None):
                     if callback:
                         foundOptions = {}
                         if tmsOwned:
-                            foundOptions = tmsOwned[gameStyle].get('options', {})
+                            foundOptions = tmsOwned.get(gameStyle, {}).get('options', {})
                         
                         callback(foundOptions)
 
