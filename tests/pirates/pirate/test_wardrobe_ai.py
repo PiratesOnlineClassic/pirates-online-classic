@@ -188,6 +188,76 @@ class WardrobeTests(unittest.TestCase):
             field.packArgs(packer, values)
             self.assertTrue(packer.endPack(), fieldName)
 
+    def test_newer_wardrobe_list_wins_when_jewelry_response_is_delayed(self):
+        self.player.requestWardrobe()
+        self.respondClothing([(self.hat, self.color, 0)])
+        oldJewelryContext = self.manager.sendUpdate.call_args.args[1][0]
+        self.manager.beginWardrobeChange(self.player.doId, 'clothing')
+        self.manager.finishWardrobeChange(self.player.doId, 'clothing')
+        self.player.requestWardrobe()
+        self.respondClothing([(self.shirt, self.shirtColor, 0)])
+        self.respondJewelry([self.earring])
+        self.manager.responseJewelryList(oldJewelryContext, [self.earring])
+
+        self.player.sendUpdateToAvatarId.assert_called_once_with(
+            self.player.doId, 'responseWardrobe',
+            [[[self.shirt, self.shirtColor, 0]], [self.earring]])
+
+    def test_newer_tattoo_list_wins_when_response_is_delayed(self):
+        callbacks = []
+        self.manager.getTattoos = lambda avatarId, callback: callbacks.append(callback)
+        uid, = storeTattoos(SHOP_ID, TattooGlobals.ZONE2)
+
+        self.player.requestWardrobeTattoos()
+        self.player.requestWardrobeTattoos()
+        callbacks[1]([uid])
+        callbacks[0]([])
+
+        self.player.sendUpdateToAvatarId.assert_called_once_with(
+            self.player.doId, 'responseWardrobeTattoos', [[uid]])
+
+    def test_wardrobe_refreshes_clothing_changed_during_jewelry_load(self):
+        self.player.requestWardrobe()
+        self.respondClothing([(self.hat, self.color, 0)])
+        self.manager.beginWardrobeChange(self.player.doId, 'clothing')
+        self.respondJewelry([self.earring])
+        self.player.sendUpdateToAvatarId.assert_not_called()
+        self.assertEqual(self.manager.sendUpdate.call_args.args[0], 'requestJewelryListDB')
+        self.manager.finishWardrobeChange(self.player.doId, 'clothing')
+        self.assertEqual(self.manager.sendUpdate.call_args.args[0], 'requestClothingFromDB')
+        self.respondClothing([(self.shirt, self.shirtColor, 0)])
+        self.respondJewelry([self.earring])
+        self.player.sendUpdateToAvatarId.assert_called_once_with(
+            self.player.doId, 'responseWardrobe',
+            [[[self.shirt, self.shirtColor, 0]], [self.earring]])
+
+    def test_stale_clothing_load_does_not_start_jewelry_load(self):
+        callbacks = []
+        self.manager.getClothing = lambda avatarId, callback: callbacks.append(callback)
+        self.manager.getJewelry = Mock()
+        self.player.requestWardrobe()
+        self.player.requestWardrobe()
+
+        callbacks[0]([[self.hat, self.color, 0]])
+        self.manager.getJewelry.assert_not_called()
+        callbacks[1]([[self.shirt, self.shirtColor, 0]])
+        self.manager.getJewelry.assert_called_once()
+
+    def test_list_categories_and_other_senders_do_not_cancel_each_other(self):
+        clothes, jewelry, tattoos = [], [], []
+        self.manager.getClothing = lambda avatarId, callback: clothes.append(callback)
+        self.manager.getJewelry = lambda avatarId, callback: jewelry.append(callback)
+        self.manager.getTattoos = lambda avatarId, callback: tattoos.append(callback)
+        self.player.requestWardrobe()
+        self.player.requestWardrobeTattoos()
+        self.player.air.getAvatarIdFromSender.return_value += 1
+        self.player.requestWardrobe()
+        self.player.requestWardrobeTattoos()
+        clothes[0]([[self.hat, self.color, 0]])
+        tattoos[0]([])
+        jewelry[0]([self.earring])
+        self.assertEqual(self.player.sendUpdateToAvatarId.call_count, 2)
+
     def test_owned_clothing_and_jewelry_are_persisted_and_unequipped(self):
         self.player.requestWardrobeClothing(self.hat, self.color, ClothingGlobals.HAT)
         self.respondClothing([(self.hat, self.color, 0)])

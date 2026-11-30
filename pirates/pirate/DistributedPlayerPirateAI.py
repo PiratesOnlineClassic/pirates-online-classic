@@ -699,13 +699,22 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
         if not self._isSenderSelf('requestWardrobe') or self.air.doId2do.get(self.doId) is not self:
             return
 
+        self.wardrobeListRequest = getattr(self, 'wardrobeListRequest', 0) + 1
+        serial = self.wardrobeListRequest
+
         def clothingLoaded(clothing):
-            if self.air.doId2do.get(self.doId) is not self:
+            if self.air.doId2do.get(self.doId) is not self or self.wardrobeListRequest != serial:
                 return
 
+            clothingRevision = self.air.accessoriesManager.getWardrobeRevision(self.doId, 'clothing')
+
             def jewelryLoaded(jewelry):
-                if self.air.doId2do.get(self.doId) is self:
-                    self.sendUpdateToAvatarId(self.doId, 'responseWardrobe', [clothing, jewelry])
+                if self.air.doId2do.get(self.doId) is not self or self.wardrobeListRequest != serial:
+                    return
+                if clothingRevision != self.air.accessoriesManager.getWardrobeRevision(self.doId, 'clothing'):
+                    self.air.accessoriesManager.getClothing(self.doId, clothingLoaded)
+                    return
+                self.sendUpdateToAvatarId(self.doId, 'responseWardrobe', [clothing, jewelry])
 
             self.air.accessoriesManager.getJewelry(self.doId, jewelryLoaded)
 
@@ -823,8 +832,11 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
         if not self._isSenderSelf('requestWardrobeTattoos') or self.air.doId2do.get(self.doId) is not self:
             return
 
+        self.wardrobeTattooListRequest = getattr(self, 'wardrobeTattooListRequest', 0) + 1
+        serial = self.wardrobeTattooListRequest
+
         def tattoosLoaded(tattoos):
-            if self.air.doId2do.get(self.doId) is self:
+            if self.air.doId2do.get(self.doId) is self and self.wardrobeTattooListRequest == serial:
                 self.sendUpdateToAvatarId(self.doId, 'responseWardrobeTattoos', [tattoos])
 
         self.air.accessoriesManager.getTattoos(self.doId, tattoosLoaded)
