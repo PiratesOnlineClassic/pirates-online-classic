@@ -2065,17 +2065,18 @@ class DistributedShip(DistributedMovingObject, DistributedCharterableObject, Zon
         self.stopShipRocking()
 
     def createWake(self):
-        if not base.cr.activeWorld and base.cr.activeWorld.getWater():
-            self.notify.warning('Ship %s is trying to create a wake without an ocean. (world: %s)' % (self.doId, base.cr.activeWorld))
+        # the ocean may not be loaded yet (e.g. while the world is still being set up),
+        # the wake is created again once the ship's distance zone is loaded...
+        world = base.cr.activeWorld
+        water = world.getWater() if world else None
+        if not hasattr(water, 'patch'):
+            self.notify.warning('Ship %s is trying to create a wake without an ocean. (location: %s, world: %s)' % (
+                self.doId, self.getLocation(), safeRepr(world)))
             return
 
         if self.WantWake and base.cr.wantSpecialEffects:
             self.removeWake()
             if base.options.getSpecialEffectsSetting() >= base.options.SpecialEffectsMedium:
-                if not hasattr(base.cr.activeWorld.getWater(), 'patch'):
-                    self.notify.error("Ship %s is in location %s,%s (%s[%s]).\nThis causes Attribute Error: 'NoneType' object has no attribute 'patch'\n" % (
-                        self.doId, self.getLocation()[0], self.getLocation()[1], type(self.getParentObj()), safeRepr(self.getParentObj())))
-
                 self.wake = Wake.getEffect()
                 if self.wake:
                     self.wake.attachToShip(self)
