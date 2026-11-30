@@ -66,9 +66,11 @@ class ClothingPage(InventoryPage.InventoryPage):
         self.previewZoom = 0
         self.destroyed = False
         self.createGui()
-        self.accept(localAvatar.uniqueName('accessoriesUpdate'), self.handleAppearanceUpdate)
-        self.accept(localAvatar.uniqueName('jewelryUpdate'), self.handleAppearanceUpdate)
-        self.accept(localAvatar.uniqueName('tattooUpdate'), self.handleAppearanceUpdate)
+
+    def listenAppearanceUpdates(self, avatar):
+        self.accept(avatar.uniqueName('accessoriesUpdate'), self.handleAppearanceUpdate)
+        self.accept(avatar.uniqueName('jewelryUpdate'), self.handleAppearanceUpdate)
+        self.accept(avatar.uniqueName('tattooUpdate'), self.handleAppearanceUpdate)
 
     def createGui(self):
         self.modeButtons = {

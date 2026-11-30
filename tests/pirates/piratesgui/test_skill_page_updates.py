@@ -9,11 +9,31 @@ from tests.pirates.pirate.test_player_pirate_ai import makePlayer  # noqa: F401
 with patch.object(builtins.loader, 'loadModel', Mock()), \
         patch.object(builtins.loader, 'loadFont', Mock(return_value=TextNode.getDefaultFont())):
     from pirates.pirate.LocalPirate import LocalPirate
+    from pirates.pirate.DistributedPlayerPirate import DistributedPlayerPirate
     from pirates.piratesgui.GuiManager import GuiManager
     from pirates.piratesgui.WeaponPage import WeaponPage
 from pirates.piratesgui import SkillPage as skill_page_module
 from pirates.piratesgui.SkillButton import SkillButton
 from pirates.uberdog.UberDogGlobals import InventoryType
+
+
+def test_local_pirate_registers_wardrobe_events_after_avatar_creation(monkeypatch):
+    clothingPage = SimpleNamespace(listenAppearanceUpdates=Mock())
+    avatar = SimpleNamespace(guiMgr=SimpleNamespace(clothingPage=clothingPage))
+    monkeypatch.setattr(builtins, 'localAvatar', None, raising=False)
+    monkeypatch.setattr(builtins.base, 'localAvatar', None, raising=False)
+
+    def listen(owner):
+        assert owner is avatar
+        assert builtins.localAvatar is avatar
+        assert builtins.base.localAvatar is avatar
+
+    clothingPage.listenAppearanceUpdates.side_effect = listen
+    with patch.object(DistributedPlayerPirate, 'generate') as generate:
+        generate.side_effect = lambda owner: clothingPage.listenAppearanceUpdates.assert_called_once_with(owner)
+        LocalPirate.generate(avatar)
+        clothingPage.listenAppearanceUpdates.assert_called_once_with(avatar)
+        generate.assert_called_once_with(avatar)
 
 
 def test_existing_skill_button_updates_its_rank():

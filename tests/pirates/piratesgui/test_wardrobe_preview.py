@@ -102,6 +102,7 @@ for gender, shirt, other, jewelry in [('m', 10000, 10001, 20006),
     shared_style, shared_dna = shared.style, shared.model.dna
     shared_original = shared.style.makeNetString()
     page = ClothingPage()
+    page.listenAppearanceUpdates(live)
     before_windows = base.graphicsEngine.getNumWindows()
     original_buffer = SceneBuffer._SceneBuffer__createBuffer
     def fail_buffer(obj):
@@ -238,6 +239,7 @@ for gender, shirt, other, jewelry in [('m', 10000, 10001, 20006),
     live.hide(); shared.hide()
 
     page = ClothingPage()
+    page.listenAppearanceUpdates(live)
     page.show()
     page.setWardrobe([[shirt, 12, 0]], [jewelry])
     page.selectSlot(ClothingGlobals.SHIRT)

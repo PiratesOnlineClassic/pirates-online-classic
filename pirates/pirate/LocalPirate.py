@@ -386,6 +386,7 @@ class LocalPirate(DistributedPlayerPirate, LocalAvatar):
     def generate(self):
         base.localAvatar = self
         __builtins__['localAvatar'] = self
+        self.guiMgr.clothingPage.listenAppearanceUpdates(self)
         DistributedPlayerPirate.generate(self)
 
     def announceGenerate(self):

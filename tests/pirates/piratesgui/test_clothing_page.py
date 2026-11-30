@@ -188,8 +188,9 @@ class Avatar:
     def sendUpdate(self, field, args): self.updates.append((field, args))
     def copyTo(self, parent): return parent.attachNewNode('avatar-preview')
 
-base.localAvatar = Avatar()
-builtins.localAvatar = base.localAvatar
+base.localAvatar = None
+if hasattr(builtins, 'localAvatar'):
+    del builtins.localAvatar
 from pirates.makeapirate import ClothingGlobals, TattooGlobals
 from pirates.piratesbase import PLocalizer
 from panda3d.core import Camera, NodePath, Texture
@@ -219,6 +220,9 @@ def makePreviewBuffer(*args, **kwargs):
 clothingPageModule.SceneBuffer = makePreviewBuffer
 from pirates.piratesgui.ClothingPage import ClothingPage
 page = ClothingPage()
+base.localAvatar = Avatar()
+builtins.localAvatar = base.localAvatar
+page.listenAppearanceUpdates(base.localAvatar)
 holder = base.aspect2d.attachNewNode('hidden-chest')
 page.reparentTo(holder)
 holder.hide()
@@ -228,6 +232,10 @@ assert page.previewModel is None
 holder.show()
 page.slideOpenCallback()
 assert page.previewModel is not None and previewBuffers[-1].enabled
+for event in ('accessoriesUpdate', 'jewelryUpdate', 'tattooUpdate'):
+    previousPreview = page.previewModel
+    base.messenger.send(event)
+    assert previousPreview.isEmpty() and page.previewModel is not None
 previousPreview = page.previewModel
 page.searchEntry['focus'] = 1
 page.slideCloseCallback()
@@ -377,6 +385,8 @@ page.removeSelected()
 assert ('requestWardrobeTattoo', [TattooGlobals.ZONE1, -1]) in base.localAvatar.updates
 page.destroy()
 assert previewBuffers[-1].destroyed
+for event in ('accessoriesUpdate', 'jewelryUpdate', 'tattooUpdate'):
+    assert not page.isAccepting(event)
 page.setWardrobe([[shirt, 2, 1]], [80000])
 assert page.clothing == [(shirt, 2, 1)]
 page.setTattoos([])
