@@ -23,6 +23,20 @@ when you're testing a particular part.
 A ray of light shows where to go next for your active quest. If you lose track,
 open the Quests page in your sea chest and make the quest active.
 
+## Garb and trinkets
+
+Open the sea chest with `Tab`, then choose the clothing icon on its side tray.
+The Garb page lists owned hats, shirts, vests, coats, pants, belts and shoes by
+slot; select an item and choose **Wear**. The Trinkets page lists owned jewelry
+for brow, ear, nose, mouth and hand slots. The center preview shows your pirate;
+the slot buttons flank it, and the selected slot's owned items appear below.
+**Remove** clears a removable slot; pants and a female pirate's starting shirt
+cannot be removed. Wearing or removing an item updates the pirate's appearance.
+
+This page supports the owned equipment shown in those lists. Outfit presets,
+item search/filtering, color editing and a shop/acquisition flow are not
+implemented here.
+
 ## The tutorial
 
 Each new pirate plays the tutorial once. Doors lock behind you as you go, so

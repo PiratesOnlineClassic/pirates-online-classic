@@ -24,6 +24,7 @@ from panda3d.core import Filename
 from panda3d.direct import DCFile
 
 from otp.chat.ChatRelayAI import ChatRelayAI
+from otp.distributed.OTPInternalRepository import OTPInternalRepository
 
 RepoRoot = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DClassFiles = [os.path.join(RepoRoot, 'astron', 'dclass', name) for name in ('otp.dc', 'pirates.dc')]
@@ -67,6 +68,10 @@ dclass Player {
   setName(string) required broadcast ram;
   setChat(string, uint8, uint32) ownsend airecv;
   setSC(uint16) broadcast ownsend airecv;
+  requestWardrobe() ownsend airecv;
+  responseWardrobe(uint32 [][], int32 []) ownrecv;
+  requestWardrobeClothing(uint32, uint8, uint8) ownsend airecv;
+  requestWardrobeJewelry(uint8, int32) ownsend airecv;
 };
 '''
 
@@ -98,13 +103,15 @@ roles:
 '''
 
 # Not the ports the development cluster uses (7199, 6667).
-MDPort, CAPort = 17199, 16667
+MDPort = int(os.environ.get('ASTRON_TEST_MD_PORT', 17199))
+CAPort = int(os.environ.get('ASTRON_TEST_CA_PORT', 16667))
 StateServer = 10000
 AIChannel = 5000
 UberDogId = 4665
 ParentId, ZoneId = 1000, 2000
 AvatarId = 200000000
 AccountChannel = (1 << 32) | AvatarId
+PuppetChannel = (1001 << 32) | AvatarId
 
 CLIENT_HELLO = 1
 CLIENT_HELLO_RESP = 2
@@ -114,6 +121,7 @@ CLIENT_ENTER_OBJECT_REQUIRED_OTHER_OWNER = 173
 CLIENT_DONE_INTEREST_RESP = 204
 CLIENTAGENT_SET_STATE = 1000
 CLIENTAGENT_SET_CLIENT_ID = 1001
+CLIENTAGENT_OPEN_CHANNEL = 1100
 CLIENTAGENT_ADD_INTEREST = 1200
 STATESERVER_CREATE_OBJECT_WITH_REQUIRED = 2000
 STATESERVER_OBJECT_SET_FIELD = 2020
@@ -267,6 +275,7 @@ class AstronChatRelayTests(unittest.TestCase):
                       struct.pack('<IIIH', AvatarId, ParentId, ZoneId, cls.player.getNumber()) + packString('Bob'))
         cls.md.sendTo(AvatarId, STATESERVER_OBJECT_SET_AI, struct.pack('<Q', AIChannel))
         cls.md.sendTo(channels[0], CLIENTAGENT_SET_CLIENT_ID, struct.pack('<Q', AccountChannel))
+        cls.md.sendTo(AccountChannel, CLIENTAGENT_OPEN_CHANNEL, struct.pack('<Q', PuppetChannel))
         for channel in (AccountChannel, cls.listenerChannel):
             cls.md.sendTo(channel, CLIENTAGENT_SET_STATE, struct.pack('<H', 2))
 
@@ -321,6 +330,35 @@ class AstronChatRelayTests(unittest.TestCase):
                          [(AccountChannel, AvatarId, field.getNumber())])
         self.assertEqual(self.receivedFields(self.chatter), [])
         self.assertEqual(self.receivedFields(self.listener), [])
+
+    def test_owner_wardrobe_requests_reach_the_ai_only(self):
+        requests = [
+            ('requestWardrobe', b''),
+            ('requestWardrobeClothing', struct.pack('<IBB', 123, 4, 2)),
+            ('requestWardrobeJewelry', struct.pack('<Bi', 3, -1)),
+        ]
+        for name, payload in requests:
+            field = self.player.getFieldByName(name)
+            self.chatter.send(struct.pack('<HIH', CLIENT_OBJECT_SET_FIELD, AvatarId, field.getNumber()) + payload)
+            updates = self.md.receiveUpdates()
+            self.assertEqual(updates, [(AccountChannel, AvatarId, field.getNumber(), payload)])
+            self.assertEqual(self.receivedFields(self.chatter), [])
+            self.assertEqual(self.receivedFields(self.listener), [])
+
+    def test_wardrobe_response_reaches_only_owner_puppet_channel(self):
+        field = self.player.getFieldByName('responseWardrobe')
+        self.md.sendTo(PuppetChannel, STATESERVER_OBJECT_SET_FIELD,
+                       struct.pack('<IHHH', AvatarId, field.getNumber(), 0, 0))
+        self.assertEqual(self.receivedFields(self.chatter), [(AvatarId, 'responseWardrobe')])
+        self.assertEqual(self.receivedFields(self.listener), [])
+
+    def test_owner_system_message_reaches_only_the_puppet(self):
+        air = SimpleNamespace(ourChannel=AIChannel,
+            send=lambda dg: self.md.send(bytes(dg.getMessage())), writeServerEvent=lambda *args, **kwargs: None)
+        OTPInternalRepository.systemMessage(air, 'Wardrobe change failed.', PuppetChannel)
+        messages = self.chatter.receive()
+        self.assertEqual(messages, [struct.pack('<H', 10) + packString('Wardrobe change failed.')])
+        self.assertEqual(self.listener.receive(), [])
 
     def test_relay_as_sender_reaches_the_zone_but_not_the_sender(self):
         self.relay.sendUpdateToLocation('setChat', ['ahoy', 1, 0], AccountChannel)

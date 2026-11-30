@@ -106,6 +106,18 @@ These commands return nonzero on failure; an accepted response confirms
 submission, not delivery to each client. The secret is read from the file,
 never passed as a command-line value.
 
+## Wardrobe protocol rollout
+
+The wardrobe request, response and equip fields are part of
+`astron/dclass/pirates.dc`. Adding DC fields changes the class hash and can
+change field-number assignments, so this is a coordinated protocol upgrade,
+not a server-only rollout. Stop and update Astron, the UberDOG, the AI and all
+clients together; each process must load the same DC files from the same
+revision. Restart Astron first, then the UberDOG and AI, and restart/reconnect
+every client only after the servers are ready. The client agent does not reject
+a DC hash mismatch, so a partial rollout can instead cause misleading field or
+protocol errors.
+
 ## Potion loot rollout
 
 Deploy the compatibility fix together with the original potion-drop change;

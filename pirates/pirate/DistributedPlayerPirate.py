@@ -1381,6 +1381,15 @@ class DistributedPlayerPirate(DistributedPirateBase, DistributedPlayer, Distribu
         self.motionFSM.on()
         messenger.send(self.uniqueName('accessoriesUpdate'))
 
+    def responseWardrobe(self, clothing, jewelry):
+        if not hasattr(base, 'localAvatar') or self != base.localAvatar:
+            return
+
+        guiMgr = getattr(self, 'guiMgr', None)
+        clothingPage = getattr(guiMgr, 'clothingPage', None)
+        if clothingPage:
+            clothingPage.setWardrobe(clothing, jewelry)
+
     def setHair(self, *dna):
         counter = 0
         dclass = base.cr.dclassesByName['DistributedPlayerPirate']

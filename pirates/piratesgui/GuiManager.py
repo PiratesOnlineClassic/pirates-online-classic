@@ -96,7 +96,6 @@ import math
 
 class GuiManager(FSM.FSM):
     notify = DirectNotifyGlobal.directNotify.newCategory('GuiManager')
-    WantClothingPage = base.config.GetBool('want-clothing-page', 0)
     WantTitlesPage = base.config.GetBool('want-titles-page', 0)
     tpMgr = TextPropertiesManager.getGlobalPtr()
     GMgrey = tpMgr.getProperties('grey')
@@ -179,9 +178,8 @@ class GuiManager(FSM.FSM):
         if base.options:
             scale = base.options.getGUIScale()
 
-        if self.WantClothingPage:
-            self.clothingPage = ClothingPage.ClothingPage()
-            self.chestPanel.addPage(self.clothingPage)
+        self.clothingPage = ClothingPage.ClothingPage()
+        self.chestPanel.addPage(self.clothingPage)
 
         self.titlesPage = None
         if self.WantTitlesPage:
@@ -312,8 +310,7 @@ class GuiManager(FSM.FSM):
         self.accept('guiMgrToggleRadar', self.radarGui.toggle)
         self.accept('guiMgrToggleMap', self.showMapPage)
         self.accept('guiMgrToggleWeapons', self.showWeaponPanel)
-        if self.WantClothingPage:
-            self.accept('guiMgrToggleClothing', self.showClothingPanel)
+        self.accept('guiMgrToggleClothing', self.showClothingPanel)
 
         if self.WantTitlesPage:
             self.accept('guiMgrToggleTitles', self.showTitlesPanel)

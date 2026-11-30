@@ -35,9 +35,11 @@ suspicious are also written to `astron/logs/events-*.log`.
 
 **Strange disconnects or field errors right after updating the code**
 : The client and the servers must use the same `astron/dclass/*.dc` files. The
-  client agent doesn't compare dc hashes (`send_hash: false`), so a mismatch
-  shows up as odd errors instead of a clean refusal. Restart Astron, the
-  UberDOG, the AI and the client after you pull.
+  client agent doesn't compare DC hashes (`send_hash: false`), and adding DC
+  fields can change field-number assignments. A mismatch may show up as odd
+  errors instead of a clean refusal. Restart Astron, the UberDOG, the AI and
+  every client together after you pull; see
+  [wardrobe protocol rollout](deployment.md#wardrobe-protocol-rollout).
 
 **A connection error while waiting to start the tutorial**
 : Only one pirate can be in the tutorial at a time. Others wait for up to two

@@ -119,6 +119,51 @@ class AvatarAccessoriesManagerAI(DistributedObjectGlobalAI):
         self.clothing.pop(avatarId, None)
         self.jewelry.pop(avatarId, None)
         self.tattoos.pop(avatarId, None)
+        self.bumpWardrobeRevision(avatarId, 'clothing')
+        self.bumpWardrobeRevision(avatarId, 'jewelry')
+
+    def getWardrobeRevision(self, avatarId, category):
+        if not hasattr(self, 'wardrobeRevisions'):
+            self.wardrobeRevisions = {}
+        return self.wardrobeRevisions.get((avatarId, category), 0)
+
+    def bumpWardrobeRevision(self, avatarId, category):
+        revision = self.getWardrobeRevision(avatarId, category)
+        self.wardrobeRevisions[(avatarId, category)] = revision + 1
+
+    def beginWardrobeChange(self, avatarId, category):
+        if not hasattr(self, 'wardrobePending'):
+            self.wardrobePending = {}
+            self.wardrobeWaiters = {}
+
+        key = (avatarId, category)
+        self.wardrobePending[key] = self.wardrobePending.get(key, 0) + 1
+        self.bumpWardrobeRevision(avatarId, category)
+
+    def finishWardrobeChange(self, avatarId, category):
+        key = (avatarId, category)
+        self.bumpWardrobeRevision(avatarId, category)
+        self.wardrobePending[key] -= 1
+        if not self.wardrobePending[key]:
+            del self.wardrobePending[key]
+            for callback in self.wardrobeWaiters.pop(key, []):
+                callback()
+
+    def waitForWardrobeChanges(self, avatarId, category, callback):
+        # A fresh DB read can otherwise replace the optimistic sale cache with
+        # an older snapshot, letting the shop equip an item being removed.
+        key = (avatarId, category)
+        if not getattr(self, 'wardrobePending', {}).get(key):
+            return False
+
+        avatar = self.air.doId2do.get(avatarId)
+
+        def resume():
+            if avatar is None or self.air.doId2do.get(avatarId) is avatar:
+                callback()
+
+        self.wardrobeWaiters.setdefault(key, []).append(resume)
+        return True
 
     # Clothing:
 
@@ -136,11 +181,25 @@ class AvatarAccessoriesManagerAI(DistributedObjectGlobalAI):
     def getClothing(self, avatarId, callback, useCache=False):
         # an avatar whose wardrobe has never been loaded starts out
         # with the clothing it is wearing...
+        if self.waitForWardrobeChanges(avatarId, 'clothing',
+                lambda: self.getClothing(avatarId, callback)):
+            return
+
         if useCache and avatarId in self.clothing:
             callback([list(item) for item in self.clothing[avatarId]])
             return
 
+        revision = self.getWardrobeRevision(avatarId, 'clothing')
+        loadedAvatar = self.air.doId2do.get(avatarId)
+
         def handleClothing(clothing):
+            if loadedAvatar is not None and self.air.doId2do.get(avatarId) is not loadedAvatar:
+                return
+
+            if revision != self.getWardrobeRevision(avatarId, 'clothing'):
+                self.getClothing(avatarId, callback)
+                return
+
             clothing = [list(unpackClothing(value)) for value in clothing]
             avatar = self.air.doId2do.get(avatarId)
             if not clothing and avatar and hasattr(avatar, 'clothes'):
@@ -159,12 +218,16 @@ class AvatarAccessoriesManagerAI(DistributedObjectGlobalAI):
         self.handleResponse(context, clothing)
 
     def addClothing(self, avatarId, items, cost=0, location=0, callback=None):
+        self.beginWardrobeChange(avatarId, 'clothing')
         def handleAdded(success, avatarId):
             if not success:
                 self.clothing.pop(avatarId, None)
 
-            if callback:
-                callback(bool(success))
+            try:
+                if callback:
+                    callback(bool(success))
+            finally:
+                self.finishWardrobeChange(avatarId, 'clothing')
 
         clothing = self.clothing.get(avatarId)
         if clothing is not None:
@@ -180,12 +243,16 @@ class AvatarAccessoriesManagerAI(DistributedObjectGlobalAI):
         self.handleResponse(context, success, avatarId)
 
     def removeClothing(self, avatarId, items, refund=0, callback=None):
+        self.beginWardrobeChange(avatarId, 'clothing')
         def handleRemoved(success, avatarId):
             if not success:
                 self.clothing.pop(avatarId, None)
 
-            if callback:
-                callback(bool(success))
+            try:
+                if callback:
+                    callback(bool(success))
+            finally:
+                self.finishWardrobeChange(avatarId, 'clothing')
 
         clothing = self.clothing.get(avatarId)
         if clothing is not None:
@@ -200,14 +267,18 @@ class AvatarAccessoriesManagerAI(DistributedObjectGlobalAI):
         self.handleResponse(context, success, avatarId)
 
     def dropClothing(self, avatarId, gender, level, callback=None):
+        self.beginWardrobeChange(avatarId, 'clothing')
         def handleDrop(value, success):
             uid, colorId, original = unpackClothing(value)
             clothing = self.clothing.get(avatarId)
             if success and clothing is not None and [uid, colorId] not in [item[:2] for item in clothing]:
                 clothing.append([uid, colorId, 0])
 
-            if callback:
-                callback((uid, colorId) if success else None)
+            try:
+                if callback:
+                    callback((uid, colorId) if success else None)
+            finally:
+                self.finishWardrobeChange(avatarId, 'clothing')
 
         context = self.getNextContext(handleDrop)
         self.sendUpdate('requestClothingDropDB', [context, avatarId, self.getAccountId(avatarId), gender, level])
@@ -221,11 +292,25 @@ class AvatarAccessoriesManagerAI(DistributedObjectGlobalAI):
     # Jewelry:
 
     def getJewelry(self, avatarId, callback, useCache=False):
+        if self.waitForWardrobeChanges(avatarId, 'jewelry',
+                lambda: self.getJewelry(avatarId, callback)):
+            return
+
         if useCache and avatarId in self.jewelry:
             callback(list(self.jewelry[avatarId]))
             return
 
+        revision = self.getWardrobeRevision(avatarId, 'jewelry')
+        loadedAvatar = self.air.doId2do.get(avatarId)
+
         def handleJewelry(jewelry):
+            if loadedAvatar is not None and self.air.doId2do.get(avatarId) is not loadedAvatar:
+                return
+
+            if revision != self.getWardrobeRevision(avatarId, 'jewelry'):
+                self.getJewelry(avatarId, callback)
+                return
+
             self.cacheWardrobe(self.jewelry, avatarId, list(jewelry))
             callback(list(jewelry))
 
@@ -236,12 +321,16 @@ class AvatarAccessoriesManagerAI(DistributedObjectGlobalAI):
         self.handleResponse(context, jewelry)
 
     def addJewelry(self, avatarId, jewelryId, cost=0, location=0, callback=None):
+        self.beginWardrobeChange(avatarId, 'jewelry')
         def handleAdded(success, avatarId, jewelryId):
             if not success:
                 self.jewelry.pop(avatarId, None)
 
-            if callback:
-                callback(bool(success))
+            try:
+                if callback:
+                    callback(bool(success))
+            finally:
+                self.finishWardrobeChange(avatarId, 'jewelry')
 
         jewelry = self.jewelry.get(avatarId)
         if jewelry is not None and jewelryId not in jewelry:
@@ -254,12 +343,16 @@ class AvatarAccessoriesManagerAI(DistributedObjectGlobalAI):
         self.handleResponse(context, success, avatarId, jewelryId)
 
     def removeJewelry(self, avatarId, jewelryId, refund=0, callback=None):
+        self.beginWardrobeChange(avatarId, 'jewelry')
         def handleRemoved(success, avatarId, jewelryId):
             if not success:
                 self.jewelry.pop(avatarId, None)
 
-            if callback:
-                callback(bool(success))
+            try:
+                if callback:
+                    callback(bool(success))
+            finally:
+                self.finishWardrobeChange(avatarId, 'jewelry')
 
         jewelry = self.jewelry.get(avatarId)
         if jewelry is not None and jewelryId in jewelry:

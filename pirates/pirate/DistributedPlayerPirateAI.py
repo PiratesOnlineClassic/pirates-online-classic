@@ -26,6 +26,8 @@ from pirates.world.DistributedGameAreaAI import DistributedGameAreaAI
 from pirates.world.DistributedGAInteriorAI import DistributedGAInteriorAI
 from pirates.uberdog.UberDogGlobals import InventoryCategory, InventoryType, getNumRespecType
 from pirates.economy import EconomyGlobals
+from pirates.economy.AvatarAccessoriesManagerAI import getClothingGender, getJewelryGender
+from pirates.makeapirate import ClothingGlobals, JewelryGlobals
 from pirates.battle import WeaponGlobals
 from pirates.reputation import ReputationGlobals
 from pirates.piratesbase import Freebooter
@@ -654,6 +656,128 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
                 WeaponGlobals.WEAPON_MOVIE_STOP, self.doId)
 
         self.b_setCurrentWeapon(currentWeaponId, isWeaponDrawn)
+
+    def requestWardrobe(self):
+        if not self._isSenderSelf('requestWardrobe') or self.air.doId2do.get(self.doId) is not self:
+            return
+
+        def clothingLoaded(clothing):
+            if self.air.doId2do.get(self.doId) is not self:
+                return
+
+            def jewelryLoaded(jewelry):
+                if self.air.doId2do.get(self.doId) is self:
+                    self.sendUpdateToAvatarId(self.doId, 'responseWardrobe', [clothing, jewelry])
+
+            self.air.accessoriesManager.getJewelry(self.doId, jewelryLoaded)
+
+        self.air.accessoriesManager.getClothing(self.doId, clothingLoaded)
+
+    # LocalPirateGameFSM disables the sea chest during these states.
+    WardrobeBlockedStates = (
+        'WeaponReceive', 'NPCInteract', 'TeleportOut', 'TeleportIn', 'DoorInteract',
+        'Cutscene', 'ShipBoarding', 'Ensnared', 'Death', 'ThrownInJail', 'DoorKicking')
+    WardrobeBusyMessage = 'You cannot change your wardrobe right now. Please try again later.'
+    WardrobeMissingMessage = 'That item is no longer in your wardrobe. Refresh your wardrobe and try again.'
+    WardrobeInvalidMessage = 'That wardrobe change is not allowed.'
+
+    def canChangeWardrobe(self):
+        return self.air.doId2do.get(self.doId) is self and \
+            self.gameFSM.getCurrentOrNextState() not in self.WardrobeBlockedStates
+
+    def rejectWardrobeChange(self, message):
+        if self.air.doId2do.get(self.doId) is self:
+            self.air.systemMessage(message, self.GetPuppetConnectionChannel(self.doId))
+
+    def requestWardrobeClothing(self, uid, colorId, clothingType):
+        if not self._isSenderSelf('requestWardrobeClothing'):
+            return
+        if not hasattr(self, 'wardrobeClothingRequests'):
+            self.wardrobeClothingRequests = {}
+        serial = self.wardrobeClothingRequests.get(clothingType, 0) + 1
+        self.wardrobeClothingRequests[clothingType] = serial
+
+        if not self.canChangeWardrobe():
+            self.rejectWardrobeChange(self.WardrobeBusyMessage)
+            return
+
+        typeString = ClothingGlobals.CLOTHING_STRING.get(clothingType)
+        item = ClothingGlobals.UNIQUE_ID.get(uid)
+        if typeString is None or (not uid and (colorId or clothingType == ClothingGlobals.PANT or
+                clothingType == ClothingGlobals.SHIRT and self.getGender() == 'f')) or \
+                (uid and (not item or item[0] != clothingType or getClothingGender(uid) != self.getGender())):
+            self.air.logPotentialHacker(message='Received invalid requestWardrobeClothing!',
+                targetAvId=self.doId, uid=uid, colorId=colorId, clothingType=clothingType)
+            self.rejectWardrobeChange(self.WardrobeInvalidMessage)
+            return
+
+        def clothingLoaded(clothing):
+            if self.air.doId2do.get(self.doId) is not self or \
+                    self.wardrobeClothingRequests.get(clothingType) != serial:
+                return
+            if not self.canChangeWardrobe():
+                self.rejectWardrobeChange(self.WardrobeBusyMessage)
+                return
+
+            if uid and not any(entry[:2] == [uid, colorId] for entry in clothing):
+                self.air.writeServerEvent('wardrobe-equip-rejected', avId=self.doId,
+                    reason='not-owned',
+                    uid=uid, colorId=colorId, clothingType=clothingType)
+                self.rejectWardrobeChange(self.WardrobeMissingMessage)
+                return
+
+            self.setClothesByType(typeString, item[1] if uid else 0, item[2] if uid else 0, colorId)
+            self.d_setClothes()
+
+        self.air.accessoriesManager.getClothing(self.doId, clothingLoaded)
+
+    WardrobeJewelryFields = {
+        JewelryGlobals.LEAR: 'JewelryZone1', JewelryGlobals.REAR: 'JewelryZone2',
+        JewelryGlobals.LBROW: 'JewelryZone3', JewelryGlobals.RBROW: 'JewelryZone4',
+        JewelryGlobals.NOSE: 'JewelryZone5', JewelryGlobals.MOUTH: 'JewelryZone6',
+        JewelryGlobals.LHAND: 'JewelryZone7', JewelryGlobals.RHAND: 'JewelryZone8'}
+
+    def requestWardrobeJewelry(self, jewelryType, uid):
+        if not self._isSenderSelf('requestWardrobeJewelry'):
+            return
+        if not hasattr(self, 'wardrobeJewelryRequests'):
+            self.wardrobeJewelryRequests = {}
+        serial = self.wardrobeJewelryRequests.get(jewelryType, 0) + 1
+        self.wardrobeJewelryRequests[jewelryType] = serial
+
+        if not self.canChangeWardrobe():
+            self.rejectWardrobeChange(self.WardrobeBusyMessage)
+            return
+
+        fieldName = self.WardrobeJewelryFields.get(jewelryType)
+        item = JewelryGlobals.jewelry_id.get(uid)
+        if not fieldName or (uid != -1 and (not item or item[1] != jewelryType or
+                getJewelryGender(uid) != self.getGender())):
+            self.air.logPotentialHacker(message='Received invalid requestWardrobeJewelry!',
+                targetAvId=self.doId, uid=uid, jewelryType=jewelryType)
+            self.rejectWardrobeChange(self.WardrobeInvalidMessage)
+            return
+
+        def jewelryLoaded(jewelry):
+            if self.air.doId2do.get(self.doId) is not self or \
+                    self.wardrobeJewelryRequests.get(jewelryType) != serial:
+                return
+            if not self.canChangeWardrobe():
+                self.rejectWardrobeChange(self.WardrobeBusyMessage)
+                return
+
+            if uid != -1 and uid not in jewelry:
+                self.air.writeServerEvent('wardrobe-equip-rejected', avId=self.doId,
+                    reason='not-owned',
+                    uid=uid, jewelryType=jewelryType)
+                self.rejectWardrobeChange(self.WardrobeMissingMessage)
+                return
+
+            dna = (0, 0, 0) if uid == -1 else (item[0], item[4], item[5])
+            getattr(self, 'set' + fieldName)(*dna)
+            self.d_setJewelry()
+
+        self.air.accessoriesManager.getJewelry(self.doId, jewelryLoaded)
 
     def requestCurrentAmmo(self, skillId):
         if skillId:

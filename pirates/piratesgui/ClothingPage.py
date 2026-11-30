@@ -2,11 +2,409 @@ from direct.gui.DirectGui import *
 from panda3d.core import *
 from pirates.piratesgui import PiratesGuiGlobals
 from pirates.piratesgui import InventoryPage
+from pirates.piratesbase import PLocalizer
+from pirates.makeapirate import ClothingGlobals
+from pirates.makeapirate import JewelryGlobals
+from pirates.map.SceneBuffer import SceneBuffer
+
 
 class ClothingPage(InventoryPage.InventoryPage):
-    
+    ClothingSlots = (
+        (ClothingGlobals.HAT, PLocalizer.Hat),
+        (ClothingGlobals.SHIRT, PLocalizer.Shirt),
+        (ClothingGlobals.VEST, PLocalizer.Vest),
+        (ClothingGlobals.COAT, PLocalizer.Coat),
+        (ClothingGlobals.PANT, PLocalizer.Pants),
+        (ClothingGlobals.BELT, PLocalizer.Belt),
+        (ClothingGlobals.SHOE, PLocalizer.Shoes))
+    JewelrySlots = tuple(
+        (slot, PLocalizer.WardrobeJewelrySlotNames[slot])
+        for slot in JewelryGlobals.JewelryTypes)
+    ClothingDNA = {
+        ClothingGlobals.HAT: ('hat', 'hatTexture', 'hatColor'),
+        ClothingGlobals.SHIRT: ('shirt', 'shirtTexture', 'shirtColor'),
+        ClothingGlobals.VEST: ('vest', 'vestTexture', 'vestColor'),
+        ClothingGlobals.COAT: ('coat', 'coatTexture', 'coatColor'),
+        ClothingGlobals.PANT: ('pant', 'pantTexture', 'pantColor'),
+        ClothingGlobals.BELT: ('belt', 'beltTexture', 'sashColor'),
+        ClothingGlobals.SHOE: ('shoe', 'shoeTexture', 'shoeColor')}
+    ClothingMinimum = {
+        ClothingGlobals.PANT: PLocalizer.WardrobePantsRequired}
+
     def __init__(self):
         InventoryPage.InventoryPage.__init__(self)
         self.initialiseoptions(ClothingPage)
+        self.mode = 'garb'
+        self.selectedSlot = ClothingGlobals.HAT
+        self.selectedItem = None
+        self.clothing = []
+        self.jewelry = []
+        self.wardrobeLoaded = False
+        self.itemRows = []
+        self.slotButtons = []
+        self.previewScene = None
+        self.previewBuffer = None
+        self.previewModel = None
+        self.previewCard = None
+        self.destroyed = False
+        self.createGui()
+        self.accept(localAvatar.uniqueName('accessoriesUpdate'), self.handleAppearanceUpdate)
+        self.accept(localAvatar.uniqueName('jewelryUpdate'), self.handleAppearanceUpdate)
 
+    def createGui(self):
+        self.modeButtons = {
+            'garb': DirectButton(parent=self, relief=DGG.GROOVE,
+                                 frameColor=(0.26, 0.24, 0.21, 0.8),
+                                 frameSize=(-0.18, 0.18, -0.045, 0.045),
+                                 text=PLocalizer.WardrobeGarb,
+                                 text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.035,
+                                 pos=(0.32, 0, 1.24), command=self.setMode, extraArgs=['garb']),
+            'trinkets': DirectButton(parent=self, relief=DGG.GROOVE,
+                                     frameColor=(0.26, 0.24, 0.21, 0.8),
+                                     frameSize=(-0.18, 0.18, -0.045, 0.045),
+                                     text=PLocalizer.WardrobeTrinkets,
+                                     text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.035,
+                                     pos=(0.76, 0, 1.24), command=self.setMode, extraArgs=['trinkets'])}
+        self.previewFrame = DirectFrame(parent=self, relief=DGG.GROOVE,
+                                        frameColor=(0.16, 0.15, 0.13, 1),
+                                        frameSize=(-0.23, 0.23, -0.35, 0.35),
+                                        pos=(0.54, 0, 0.77))
+        self.slotHeading = DirectLabel(parent=self, relief=None,
+                                       text=PLocalizer.WardrobeTitle,
+                                       text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.032,
+                                       text_align=TextNode.ACenter, pos=(0.54, 0, 1.12))
+        self.itemHeading = DirectLabel(parent=self, relief=None,
+                                       text=PLocalizer.WardrobeSelectSlot,
+                                       text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.028,
+                                       text_align=TextNode.ACenter, pos=(0.54, 0, 0.39))
+        self.itemFrame = DirectScrolledFrame(
+            parent=self, relief=None, state=DGG.NORMAL, manageScrollBars=0,
+            autoHideScrollBars=1, frameSize=(0, 0.98, -0.25, 0),
+            canvasSize=(0, 0.94, -0.36, 0), pos=(0.05, 0, 0.33),
+            verticalScroll_relief=None,
+            verticalScroll_frameSize=(0, PiratesGuiGlobals.ScrollbarSize, 0, 0.25),
+            verticalScroll_image_pos=(0.96, 0, -0.125),
+            verticalScroll_image_scale=(0.32, 1, 0.7),
+            verticalScroll_resizeThumb=0)
+        self.status = DirectLabel(parent=self, relief=None, text='',
+                                  text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.025,
+                                  text_align=TextNode.ACenter, text_wordwrap=28,
+                                  pos=(0.54, 0, 0.035), textMayChange=1)
+        self.equipButton = DirectButton(parent=self, relief=DGG.GROOVE,
+                                        frameColor=(0.2, 0.5, 0.2, 0.9),
+                                        frameSize=(-0.15, 0.15, -0.04, 0.04),
+                                        text=PLocalizer.TailorEquip,
+                                        text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.03,
+                                        pos=(0.78, 0, 0.035), command=self.equipSelected)
+        self.removeButton = DirectButton(parent=self, relief=DGG.GROOVE,
+                                         frameColor=(0.26, 0.24, 0.21, 0.8),
+                                         frameSize=(-0.15, 0.15, -0.04, 0.04),
+                                         text=PLocalizer.TailorRemove,
+                                         text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.03,
+                                         pos=(0.3, 0, 0.035), command=self.removeSelected)
+        self.createSlotButtons()
+        self.refreshItems()
 
+    def createSlotButtons(self):
+        for button in self.slotButtons:
+            button.destroy()
+        self.slotButtons = []
+        slots = self.getSlots()
+        for index, (slotId, label) in enumerate(slots):
+            column = index // 4
+            row = index % 4
+            x = (0.16, 0.92)[column]
+            button = DirectButton(parent=self, relief=DGG.GROOVE,
+                                  frameColor=(0.26, 0.24, 0.21, 0.8),
+                                  frameSize=(-0.14, 0.14, -0.05, 0.05),
+                                  text=label, text_fg=PiratesGuiGlobals.TextFG1,
+                                  text_scale=0.023, textMayChange=1,
+                                  pos=(x, 0, 0.98 - row * 0.17),
+                                  command=self.selectSlot, extraArgs=[slotId])
+            self.slotButtons.append(button)
+        if slots:
+            self.selectedSlot = slots[0][0]
+
+    def getSlots(self):
+        return list(self.ClothingSlots if self.mode == 'garb' else self.JewelrySlots)
+
+    def setMode(self, mode):
+        if mode not in ('garb', 'trinkets') or mode == self.mode:
+            return
+        self.mode = mode
+        self.selectedItem = None
+        self.createSlotButtons()
+        self.refreshItems()
+
+    def selectSlot(self, slot):
+        self.selectedSlot = slot
+        self.selectedItem = None
+        self.refreshItems()
+
+    @staticmethod
+    def getClothingSlot(uid):
+        item = ClothingGlobals.getItemById(uid)
+        if not item:
+            return None
+        return item[ClothingGlobals.TYPE_INDEX]
+
+    @staticmethod
+    def getJewelrySlot(uid):
+        return (int(uid) // 10000) % 8
+
+    @staticmethod
+    def filterClothing(clothing, slot):
+        result = []
+        for entry in clothing:
+            if len(entry) < 2:
+                continue
+            uid, colorId = int(entry[0]), int(entry[1])
+            if ClothingPage.getClothingSlot(uid) == slot:
+                result.append((uid, colorId))
+        return result
+
+    @staticmethod
+    def filterJewelry(jewelry, slot):
+        return [int(uid) for uid in jewelry if ClothingPage.getJewelrySlot(uid) == slot]
+
+    def setWardrobe(self, clothing, jewelry):
+        self.clothing = [tuple(item[:3]) for item in clothing if len(item) >= 2]
+        self.jewelry = list(jewelry)
+        self.wardrobeLoaded = True
+        if not getattr(self, 'destroyed', False):
+            self.refreshItems()
+
+    def requestWardrobe(self):
+        if not hasattr(base, 'localAvatar') or not base.localAvatar:
+            return
+        base.localAvatar.sendUpdate('requestWardrobe', [])
+
+    def show(self):
+        InventoryPage.InventoryPage.show(self)
+        self.requestWardrobe()
+        self.createPreview()
+        self.refreshItems()
+
+    def hide(self):
+        if self.previewBuffer:
+            self.previewBuffer.disable()
+        InventoryPage.InventoryPage.hide(self)
+
+    def destroy(self):
+        if getattr(self, 'destroyed', False):
+            return
+        self.destroyed = True
+        self.ignoreAll()
+        for row in self.itemRows:
+            row.destroy()
+        widgets = list(self.slotButtons) + list(self.modeButtons.values()) + [
+            self.previewFrame, self.slotHeading, self.itemHeading, self.itemFrame,
+            self.status, self.equipButton, self.removeButton]
+        for widget in widgets:
+            widget.destroy()
+        self.itemRows = []
+        self.slotButtons = []
+        if self.previewModel:
+            self.previewModel.removeNode()
+            self.previewModel = None
+        if self.previewBuffer:
+            self.previewBuffer.destroy()
+            self.previewBuffer = None
+        if self.previewScene:
+            self.previewScene.removeNode()
+            self.previewScene = None
+        if self.previewCard:
+            self.previewCard.removeNode()
+            self.previewCard = None
+        InventoryPage.InventoryPage.destroy(self)
+
+    def createPreview(self):
+        if not self.previewBuffer:
+            self.previewScene = NodePath('wardrobe-preview-scene')
+            self.previewBuffer = SceneBuffer(
+                'wardrobe-preview', size=(320, 512),
+                clearColor=Vec4(0.16, 0.15, 0.13, 1),
+                sceneGraph=self.previewScene)
+            self.previewBuffer.camera.node().setScene(self.previewScene)
+            self.previewBuffer.camLens.setAspectRatio(0.625)
+            self.previewBuffer.camera.setPos(0, 12, 6.5)
+            self.previewBuffer.camera.lookAt(0, 0, 3)
+            ambient = AmbientLight('wardrobe-preview-ambient')
+            ambient.setColor(Vec4(0.8, 0.8, 0.8, 1))
+            self.previewScene.setLight(self.previewScene.attachNewNode(ambient))
+            directional = DirectionalLight('wardrobe-preview-directional')
+            directional.setColor(Vec4(0.6, 0.6, 0.6, 1))
+            directionalNP = self.previewScene.attachNewNode(directional)
+            directionalNP.setHpr(-45, -35, 0)
+            self.previewScene.setLight(directionalNP)
+            cardMaker = CardMaker('wardrobe-preview-card')
+            cardMaker.setFrame(-0.21, 0.21, -0.33, 0.33)
+            self.previewCard = NodePath(cardMaker.generate())
+            self.previewCard.setTexture(self.previewBuffer.getTexture(), 1)
+            self.previewCard.reparentTo(self)
+            self.previewCard.setPos(0.54, 0, 0.77)
+        self.previewBuffer.enable()
+        self.refreshPreview()
+
+    def refreshPreview(self):
+        if not self.previewBuffer or not hasattr(base, 'localAvatar') or not base.localAvatar:
+            return
+        if self.previewModel:
+            self.previewModel.removeNode()
+        self.previewModel = base.localAvatar.copyTo(self.previewScene)
+        self.previewModel.setPos(0, 0, 0)
+        self.previewModel.setHpr(0, 0, 0)
+        self.previewModel.setScale(1)
+
+    def handleAppearanceUpdate(self, *args):
+        if getattr(self, 'destroyed', False):
+            return
+        self.refreshItems()
+        if self.previewBuffer and not self.isHidden():
+            self.refreshPreview()
+
+    def refreshItems(self, *args):
+        if getattr(self, 'destroyed', False):
+            return
+        for row in self.itemRows:
+            row.destroy()
+        self.itemRows = []
+        if not hasattr(self, 'itemFrame'):
+            return
+        if not self.wardrobeLoaded:
+            rows = [(PLocalizer.WardrobeLoading, None)]
+        elif self.mode == 'garb':
+            rows = [(self.getClothingLabel(uid, colorId), (uid, colorId))
+                    for uid, colorId in self.filterClothing(self.clothing, self.selectedSlot)]
+        else:
+            rows = [(self.getJewelryLabel(uid), uid)
+                    for uid in self.filterJewelry(self.jewelry, self.selectedSlot)]
+        if self.wardrobeLoaded and not rows:
+            rows = [(PLocalizer.TailorEmptyWardrobe, None)]
+        wornItem = self.getWornItem()
+        for index, (label, item) in enumerate(rows):
+            if item is not None and item == wornItem:
+                label = PLocalizer.WardrobeEquippedItem % label
+            selected = item is not None and item == self.selectedItem
+            row = DirectButton(parent=self.itemFrame.getCanvas(), relief=DGG.GROOVE,
+                               frameColor=(0.2, 0.5, 0.2, 0.9) if selected else (0.26, 0.24, 0.21, 0.8),
+                               frameSize=(0, 0.9, -0.045, 0.045),
+                               text=label, text_align=TextNode.ALeft,
+                               text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.025,
+                               text_pos=(0.025, -0.01), textMayChange=1,
+                               pos=(0.01, 0, -0.1 * index - 0.05),
+                               command=self.selectItem, extraArgs=[item])
+            if item is None:
+                row['state'] = DGG.DISABLED
+            self.itemRows.append(row)
+        canvasHeight = max(0.1, len(rows) * 0.1)
+        self.itemFrame['canvasSize'] = (0, 0.94, -canvasHeight, 0)
+        self.itemHeading['text'] = self.getSlotLabel()
+        self.updateSelectionState()
+
+    def getSlotLabel(self):
+        for slotId, label in self.getSlots():
+            if slotId == self.selectedSlot:
+                return label
+        return PLocalizer.WardrobeSelectSlot
+
+    def getClothingLabel(self, uid, colorId):
+        color = PLocalizer.TailorColorStrings.get(colorId, '')
+        item = ClothingGlobals.getItemById(uid)
+        name = item[7] if item and len(item) > 7 else ClothingGlobals.getItemTypeName(uid)
+        if color:
+            return '%s %s' % (color, name)
+        return name
+
+    def getJewelryLabel(self, uid):
+        return PLocalizer.JewelryStrings.get(uid % 10000, PLocalizer.Jewelry)
+
+    def getWornItem(self):
+        if not hasattr(base, 'localAvatar') or not base.localAvatar:
+            return None
+        style = base.localAvatar.style
+        if self.mode == 'garb':
+            clothes = style.clothes
+            model, texture, color = self.ClothingDNA[self.selectedSlot]
+            for uid, colorId in self.filterClothing(self.clothing, self.selectedSlot):
+                item = ClothingGlobals.getItemById(uid)
+                if item and item[1] == getattr(clothes, model) and item[2] == getattr(clothes, texture) and colorId == getattr(clothes, color):
+                    return (uid, colorId)
+        else:
+            for slotId, label in self.JewelrySlots:
+                if slotId == self.selectedSlot:
+                    zone = self.getJewelryDNASlot(slotId)
+                    worn = getattr(style, zone)()
+                    if worn and worn[0]:
+                        for uid in self.filterJewelry(self.jewelry, slotId):
+                            if uid % 10000 == worn[0]:
+                                return uid
+                    break
+        return None
+
+    @staticmethod
+    def getJewelryDNASlot(slot):
+        return {
+            JewelryGlobals.RBROW: 'getJewelryZone4',
+            JewelryGlobals.LBROW: 'getJewelryZone3',
+            JewelryGlobals.LEAR: 'getJewelryZone1',
+            JewelryGlobals.REAR: 'getJewelryZone2',
+            JewelryGlobals.NOSE: 'getJewelryZone5',
+            JewelryGlobals.MOUTH: 'getJewelryZone6',
+            JewelryGlobals.LHAND: 'getJewelryZone7',
+            JewelryGlobals.RHAND: 'getJewelryZone8'}[slot]
+
+    def selectItem(self, item):
+        self.selectedItem = item
+        self.refreshItems()
+
+    def updateSelectionState(self):
+        activeColor = (0.2, 0.5, 0.2, 0.9)
+        inactiveColor = (0.26, 0.24, 0.21, 0.8)
+        for mode, button in self.modeButtons.items():
+            button['frameColor'] = activeColor if mode == self.mode else inactiveColor
+        for button, (slotId, label) in zip(self.slotButtons, self.getSlots()):
+            button['frameColor'] = activeColor if slotId == self.selectedSlot else inactiveColor
+        available = self.selectedItem is not None
+        self.equipButton['state'] = DGG.NORMAL if available else DGG.DISABLED
+        canRemove = self.mode == 'trinkets' or self.canRemoveClothing()
+        self.removeButton['state'] = DGG.NORMAL if canRemove else DGG.DISABLED
+        if self.mode == 'garb' and self.selectedSlot in self.ClothingMinimum:
+            self.status['text'] = self.ClothingMinimum[self.selectedSlot]
+        elif self.mode == 'garb' and not self.canRemoveClothing():
+            self.status['text'] = PLocalizer.WardrobeStartingShirtRequired
+        elif not available:
+            self.status['text'] = PLocalizer.WardrobeChooseItem
+        else:
+            self.status['text'] = PLocalizer.WardrobeItemOwned
+
+    def canRemoveClothing(self):
+        if self.selectedSlot == ClothingGlobals.PANT:
+            return False
+        if self.selectedSlot == ClothingGlobals.SHIRT:
+            return (hasattr(base, 'localAvatar') and base.localAvatar and
+                    base.localAvatar.style.getGender() != 'f')
+        return True
+
+    def equipSelected(self):
+        if self.selectedItem is None or not hasattr(base, 'localAvatar') or not base.localAvatar:
+            return
+        if self.mode == 'garb':
+            uid, colorId = self.selectedItem
+            base.localAvatar.sendUpdate('requestWardrobeClothing', [uid, colorId, self.selectedSlot])
+        else:
+            base.localAvatar.sendUpdate('requestWardrobeJewelry', [self.selectedSlot, self.selectedItem])
+        self.requestWardrobe()
+
+    def removeSelected(self):
+        if not hasattr(base, 'localAvatar') or not base.localAvatar:
+            return
+        if self.mode == 'garb':
+            if not self.canRemoveClothing():
+                return
+            base.localAvatar.sendUpdate('requestWardrobeClothing', [0, 0, self.selectedSlot])
+        else:
+            base.localAvatar.sendUpdate('requestWardrobeJewelry', [self.selectedSlot, -1])
+        self.selectedItem = None
+        self.requestWardrobe()
+        self.refreshItems()

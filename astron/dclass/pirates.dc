@@ -1175,6 +1175,10 @@ dclass DistributedPlayerPirate : DistributedPlayer, DistributedBattleAvatar, Hum
   setCrewHUDUpdate(uint8, HUDIcons []) ownrecv;
   setAllowGMNameTag(bool) required ram broadcast airecv;
   updateGMNameTag(uint8, string, string) required ram broadcast ownsend airecv;
+  requestWardrobe() ownsend airecv;
+  responseWardrobe(uint32 [][], int32 []) ownrecv;
+  requestWardrobeClothing(uint32, uint8, uint8) ownsend airecv;
+  requestWardrobeJewelry(uint8, int32) ownsend airecv;
 };
 
 dclass PiratesMagicWordManager : MagicWordManager {

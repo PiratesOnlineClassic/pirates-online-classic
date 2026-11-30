@@ -176,6 +176,25 @@ TattooFace = 'Face'
 TattooGeneral = 'General'
 TattooShop = 'Tattoo Shop'
 TailorStartingItem = 'Starting Item'
+WardrobeTitle = 'Garb and Trinkets'
+WardrobeGarb = 'Garb'
+WardrobeTrinkets = 'Trinkets'
+WardrobeLoading = 'Loading wardrobe...'
+WardrobeSelectSlot = 'Select a slot'
+WardrobeChooseItem = 'Choose an owned item, then wear it.'
+WardrobeItemOwned = 'Owned by this pirate.'
+WardrobeEquippedItem = '%s (Equipped)'
+WardrobePantsRequired = 'Pants cannot be removed.'
+WardrobeStartingShirtRequired = 'A starting shirt must stay equipped.'
+WardrobeJewelrySlotNames = {
+    0: 'Right brow',
+    1: 'Left brow',
+    2: 'Left ear',
+    3: 'Right ear',
+    4: 'Nose',
+    5: 'Mouth',
+    6: 'Left hand',
+    7: 'Right hand'}
 BarberConfirm = 'Would you like to buy \n%s for %s gold?'
 BarberNoMustache = 'Your current beard does not allow for mustaches.'
 BarberPurchase = 'Purchase Style'

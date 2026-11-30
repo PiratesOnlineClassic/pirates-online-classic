@@ -10,7 +10,6 @@ from pirates.piratesgui.GuiButton import GuiButton
 from pirates.uberdog.UberDogGlobals import InventoryType
 
 class ChestTray(GuiTray.GuiTray):
-    WantClothingPage = base.config.GetBool('want-clothing-page', 0)
     WantTitlesPage = base.config.GetBool('want-titles-page', 0)
     
     def __init__(self, parent, parentMgr, **kw):
@@ -47,9 +46,9 @@ class ChestTray(GuiTray.GuiTray):
             'geom_scale': 0.12,
             'geom_pos': (0.06, 0, 0.06),
             'command': self.togglePanel}
-        extraHeight = 0
+        extraHeight = 0.12
         if self.WantTitlesPage:
-            extraHeight = 0.12
+            extraHeight += 0.12
         
         buttonOptions['geom'] = gui.find('**/friend_button_over')
         buttonOptions['geom_scale'] = 0.12
@@ -67,6 +66,7 @@ class ChestTray(GuiTray.GuiTray):
         self.buttons.append(self.radarButton)
         buttonPosZ = 0.88
         buttonHeight = 0.12
+        buttonPosZ += buttonHeight
         if self.WantTitlesPage:
             buttonPosZ += buttonHeight
         
@@ -94,13 +94,12 @@ class ChestTray(GuiTray.GuiTray):
             'guiMgrToggleLevels'], pos = (0.01, 0, buttonPosZ), **buttonOptions)
         self.buttons.append(self.levelButton)
         buttonPosZ -= buttonHeight
-        if self.WantClothingPage:
-            buttonOptions['geom'] = gui.find('**/topgui_icon_clothing')
-            buttonOptions['geom_scale'] = 0.17
-            self.clothingButton = GuiButton(parent = self.buttonsParent, helpText = PLocalizer.ClothingButtonHelp, helpPos = helpPos, helpDelay = helpDelay, extraArgs = [
-                'guiMgrToggleClothing'], pos = (0.01, 0, buttonPosZ), **buttonOptions)
-            self.buttons.append(self.clothingButton)
-            buttonPosZ -= buttonHeight
+        buttonOptions['geom'] = gui.find('**/topgui_icon_clothing')
+        buttonOptions['geom_scale'] = 0.17
+        self.clothingButton = GuiButton(parent = self.buttonsParent, helpText = PLocalizer.ClothingButtonHelp, helpPos = helpPos, helpDelay = helpDelay, extraArgs = [
+            'guiMgrToggleClothing'], pos = (0.01, 0, buttonPosZ), **buttonOptions)
+        self.buttons.append(self.clothingButton)
+        buttonPosZ -= buttonHeight
         
         if self.WantTitlesPage:
             buttonOptions['geom'] = gui.find('**/topgui_icon_treasure')
