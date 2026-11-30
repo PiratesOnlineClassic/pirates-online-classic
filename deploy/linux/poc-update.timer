@@ -2,8 +2,10 @@
 Description=Check for new Pirates Online Classic commits every minute
 
 [Timer]
-OnBootSec=1min
-OnUnitInactiveSec=1min
+# A calendar schedule keeps firing whatever state the last run ended in.
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
+Persistent=true
 
 [Install]
 WantedBy=timers.target

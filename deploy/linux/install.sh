@@ -126,5 +126,7 @@ chmod +x "$HERE/poc-server.sh" "$HERE/poc-update.sh"
 systemctl daemon-reload
 systemctl enable poc-server.service poc-update.timer
 systemctl restart poc-server.service
-systemctl start poc-update.timer
+# Restart so a changed schedule applies.
+systemctl restart poc-update.timer
 echo "installed; follow the logs with: journalctl -fu poc-server"
+echo "new commits deploy within a minute; check with: systemctl list-timers poc-update.timer"

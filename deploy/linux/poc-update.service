@@ -9,3 +9,5 @@ EnvironmentFile=-/etc/default/poc-server
 Environment=POC_ROOT=@ROOT@
 # A copy outside the checkout, so it can clone the checkout again if it's gone.
 ExecStart=/usr/local/sbin/poc-update
+# A stuck run would block every later one, so give up on it eventually.
+TimeoutStartSec=20min
