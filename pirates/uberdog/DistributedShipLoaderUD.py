@@ -334,6 +334,7 @@ class ActivateShipFSM(ShipLoaderOperationFSM):
                 self.air.dclassesByName['PlayerShipUD'],
                 {'setInventoryId': (inventoryId,),
                  'setOwnerId': (self.avatarId,),
+                 'setGameState': ('Off', 0, 0),
                  'setAllowCrewState': (1,),
                  'setAllowFriendState': (1,)})
 

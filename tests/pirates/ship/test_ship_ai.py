@@ -601,6 +601,38 @@ class ShipLoaderTests(unittest.TestCase):
         self.assertEqual(air.send.call_args[0][0].getMessage(), postRemove.getMessage())
         air.shipLoader.trackAvatarObject.assert_called_once_with(42, 1000)
 
+    def test_fresh_activation_sets_bottled_state_before_generating_owner_view(self):
+        from direct.distributed.DistributedObjectOV import DistributedObjectOV
+        from pirates.ship.PlayerShipOV import PlayerShipOV
+
+        loader = self.makeLoader()
+        air = loader.air
+        air.getActivated.side_effect = lambda doId, callback: callback(doId, False)
+        fsm = loader_ud.ActivateShipFSM.__new__(loader_ud.ActivateShipFSM)
+        fsm.air = air
+        fsm.shipId = 1000
+        fsm.avatarId = 42
+        fsm.accountId = 7
+        fsm.inventoryId = 2000
+
+        fsm._shipInventoryActivatedCallback(2000)
+
+        fields = air.sendActivate.call_args[0][4]
+        self.assertEqual(fields['setGameState'], ('Off', 0, 0))
+
+        avatar = Mock()
+        avatar.getActiveShipId.return_value = 0
+        avatar.b_setActiveShipId.side_effect = lambda shipId: setattr(avatar.getActiveShipId, 'return_value', shipId)
+        ownerView = PlayerShipOV.__new__(PlayerShipOV)
+        ownerView.doId = 1000
+        with patch.object(builtins, 'localAvatar', avatar, create=True), \
+                patch.object(DistributedObjectOV, 'announceGenerate'):
+            ownerView.setGameState(*fields['setGameState'])
+            ownerView.announceGenerate()
+
+        avatar.b_setActiveShipId.assert_not_called()
+        self.assertEqual(avatar.getActiveShipId(), 0)
+
     def test_logout_unloads_tracked_ship_objects(self):
         from direct.distributed.PyDatagram import PyDatagram
         from otp.distributed.MsgTypes import STATESERVER_OBJECT_DELETE_RAM
