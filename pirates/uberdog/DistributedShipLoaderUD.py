@@ -255,6 +255,11 @@ class CreateShipFSM(ShipLoaderOperationFSM):
 
 
 class ActivateShipFSM(ShipLoaderOperationFSM):
+    cancelled = False
+
+    def cancel(self):
+        self.cancelled = True
+        self.cleanup(False)
 
     def enterStart(self, shipId):
         self.shipId = shipId
@@ -271,6 +276,9 @@ class ActivateShipFSM(ShipLoaderOperationFSM):
             dclass=self.air.dclassesByName['DistributedPlayerPirateUD'])
 
     def _avatarQueryCallback(self, dclass, fields):
+        if self.cancelled:
+            return
+
         if not dclass and not fields:
             self.notify.warning('Failed to activate ship %d for avatar %d, '
                 'could not query avatar database object!' % (self.shipId, self.avatarId))
@@ -292,6 +300,9 @@ class ActivateShipFSM(ShipLoaderOperationFSM):
             dclass=self.air.dclassesByName['PlayerShipUD'])
 
     def _shipQueryCallback(self, dclass, fields):
+        if self.cancelled:
+            return
+
         if not dclass and not fields:
             self.notify.warning('Failed to query ship %d for avatar %d!' % (
                 self.shipId, self.avatarId))
@@ -304,10 +315,16 @@ class ActivateShipFSM(ShipLoaderOperationFSM):
             self._shipInventoryActivatedCallback)
 
     def _shipInventoryActivatedCallback(self, inventoryId):
+        if self.cancelled:
+            return
+
         self.air.getActivated(self.shipId,
             lambda doId, activated: self._shipActivationCheckedCallback(inventoryId, activated))
 
     def _shipActivationCheckedCallback(self, inventoryId, activated):
+        if self.cancelled:
+            return
+
         # the ship's crew permissions are not stored in the database, the client
         # expects crew and friends to be allowed aboard by default. Ships created
         # before the owner was stored have no owner, the ship is always activated
@@ -357,6 +374,9 @@ class ActivateShipFSM(ShipLoaderOperationFSM):
         self.air.send(datagram)
 
     def _shipInventoryQueryCallback(self, dclass, fields):
+        if self.cancelled:
+            return
+
         if not dclass and not fields:
             self.notify.warning('Failed to activate ship %d for avatar %d!' % (
                 self.shipId, self.avatarId))
@@ -386,6 +406,9 @@ class ActivateShipFSM(ShipLoaderOperationFSM):
             lambda dclass, fields: self._shippartQueryCallback(shippartDoId, dclass, fields))
 
     def _shippartQueryCallback(self, shippartDoId, dclass, fields):
+        if self.cancelled:
+            return
+
         if not dclass or not fields:
             self.notify.warning('Failed to activate ship %d for avatar %d, '
                 'failed to query shippart %d!' % (self.shipId, self.avatarId, shippartDoId))
@@ -397,6 +420,9 @@ class ActivateShipFSM(ShipLoaderOperationFSM):
             lambda doId, activated: self._shippartActivationCheckedCallback(shippartDoId, dclass, activated))
 
     def _shippartActivationCheckedCallback(self, shippartDoId, dclass, activated):
+        if self.cancelled:
+            return
+
         if not activated:
             self.air.sendActivate(shippartDoId, 0, 0,
                 dclass,
@@ -434,10 +460,12 @@ class DistributedShipLoaderUD(DistributedObjectGlobalUD):
         self.avatar2objects.setdefault(avatarId, set()).add(doId)
 
     def forgetAvatarObjects(self, avatarId):
+        self._cancelAvatarActivation(avatarId)
         # the avatar disconnected, the Client Agent's post removes unloaded them.
         self.avatar2objects.pop(avatarId, None)
 
     def unloadAvatarObjects(self, avatarId):
+        self._cancelAvatarActivation(avatarId)
         # the avatar logged out, which cleared its post removes. Unload its
         # ships and shipparts so the next login activates them afresh.
         for doId in sorted(self.avatar2objects.pop(avatarId, ())):
@@ -445,6 +473,12 @@ class DistributedShipLoaderUD(DistributedObjectGlobalUD):
             datagram.addServerHeader(doId, self.air.ourChannel, STATESERVER_OBJECT_DELETE_RAM)
             datagram.addUint32(doId)
             self.air.send(datagram)
+
+    def _cancelAvatarActivation(self, avatarId):
+        fsm = self.avatar2fsm.get(avatarId)
+        if isinstance(fsm, ActivateShipFSM):
+            self.notify.info('Cancelling ship activation for exiting avatar %d.' % avatarId)
+            fsm.cancel()
 
     def runShipLoaderFSM(self, fsmtype, avatarId, *args, **kwargs):
         fsm = self.avatar2fsm.get(avatarId)
@@ -476,6 +510,11 @@ class DistributedShipLoaderUD(DistributedObjectGlobalUD):
 
         def _shipActivatedCallback(success):
             self.air.netMessenger.send('activateShipResponse', [avatarId, shipId, success])
+
+        if not self.air.csm.isAvatarActive(avatarId):
+            self.notify.warning('Cannot activate ship %d for offline avatar %d!' % (shipId, avatarId))
+            _shipActivatedCallback(False)
+            return
 
         if avatarId in self.avatar2fsm:
             # we can only run one operation per avatar at once, let the AI know
