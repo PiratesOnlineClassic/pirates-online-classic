@@ -5,10 +5,13 @@ from unittest.mock import MagicMock, Mock, patch
 
 from tests.pirates.pirate.test_player_pirate_ai import makePlayer  # noqa: F401
 from panda3d.core import TextNode
+from pirates.battle import WeaponGlobals
 
+# test_ship_ai stubs out an empty WeaponGlobals table, which PVPGlobals reads on import...
 with patch.object(builtins.loader, 'loadModel', MagicMock()), \
-        patch.object(builtins.loader, 'loadFont', Mock(return_value=TextNode.getDefaultFont())):
-    from pirates.pirate import LocalPirate  # noqa: F401
+        patch.object(builtins.loader, 'loadFont', Mock(return_value=TextNode.getDefaultFont())), \
+        patch.object(WeaponGlobals, 'getAttackHullHP', Mock(return_value=0)), \
+        patch.object(WeaponGlobals, 'getAttackSailHP', Mock(return_value=0)):
     from pirates.ship.DistributedShip import DistributedShip
     from pirates.pvp.SiegeManager import SiegeManager
 
