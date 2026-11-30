@@ -34,7 +34,7 @@ MatchStyleInfo = {
             'maxPlayers': 6}},
     PiratesGlobals.GAME_TYPE_TM: {
         PiratesGlobals.GAME_STYLE_TM_BLACK_PEARL: {
-            'minPlayers': 1,
+            'minPlayers': 2,
             'maxPlayers': 12,
             'inviteOnly': True}}}
 
@@ -157,19 +157,30 @@ class LookoutMatch(FSM):
         parties = {}
         for request in self.requests:
             partyId = request.getPartyId() or request.avatarId
-            parties.setdefault(partyId, []).append(request.avatarId)
+            parties.setdefault(partyId, []).append(request)
 
         parties = sorted(list(parties.values()), key=len, reverse=True)
         numTeams = styleInfo.get('numTeams', 0)
         if not numTeams:
             # every party is a team of it's own...
-            return parties
+            return [[request.avatarId for request in party] for party in parties]
 
-        # keep each party together, placing them on the smallest team...
         teams = [[] for x in range(numTeams)]
         for party in parties:
             smallestTeam = min(teams, key=len)
-            smallestTeam.extend(party)
+            if numTeams == 2 and self.gameCategory == PiratesGlobals.GAME_TYPE_PVP:
+                opponents = set()
+                for request in party:
+                    value = getOption(request.options, GameTypeGlobals.GAME_OPTION_CREW_INFO, '')
+                    opponents.update(int(avatarId) for avatarId in value.split(',') if avatarId.isdigit())
+                ownParty = [request.avatarId for request in party if request.avatarId not in opponents]
+                otherParty = [request.avatarId for request in party if request.avatarId in opponents]
+                if ownParty and otherParty:
+                    otherTeam = teams[1] if smallestTeam is teams[0] else teams[0]
+                    smallestTeam.extend(ownParty)
+                    otherTeam.extend(otherParty)
+                    continue
+            smallestTeam.extend(request.avatarId for request in party)
 
         return [team for team in teams if team]
 
@@ -299,6 +310,7 @@ class DistributedMatchMakerUD(DistributedObjectGlobalUD):
         DistributedObjectGlobalUD.announceGenerate(self)
 
         self.air.netMessenger.accept('matchMakerAvatarLeft', self, self.handleAvatarLeft)
+        self.air.netMessenger.accept('lookoutResolveInviteRoster', self, self.handleResolveInviteRoster)
 
         taskMgr.doMethodLater(self.MatchInterval, self.__matchTask, self.uniqueName('match'))
         taskMgr.doMethodLater(self.FeedbackInterval, self.__feedbackTask, self.uniqueName('feedback'))
@@ -307,6 +319,7 @@ class DistributedMatchMakerUD(DistributedObjectGlobalUD):
         taskMgr.remove(self.uniqueName('match'))
         taskMgr.remove(self.uniqueName('feedback'))
         self.air.netMessenger.ignore('matchMakerAvatarLeft', self)
+        self.air.netMessenger.ignore('lookoutResolveInviteRoster', self)
 
         for match in list(self.matches.values()):
             match.cleanup()
@@ -317,6 +330,46 @@ class DistributedMatchMakerUD(DistributedObjectGlobalUD):
 
     def getStyleInfo(self, gameCategory, gameType):
         return MatchStyleInfo.get(gameCategory, {}).get(gameType, {})
+
+    def handleResolveInviteRoster(self, shardId, requestId, avatarId, inviteModes, crewIds, additionalAvs,
+                                  gameCategory, gameType, options):
+        friends = self.air.avatarFriendsManager
+        candidates = list(crewIds) + list(additionalAvs)
+        if PiratesGlobals.LOOKOUT_INVITE_FRIENDS in inviteModes:
+            candidates.extend(friendId for friendId in friends.getFriendIds(avatarId)
+                if friends.isOnline(friendId))
+
+        if PiratesGlobals.LOOKOUT_INVITE_GUILD in inviteModes:
+            guildManager = self.air.guildManager
+            guildId = guildManager.db.getAvatarGuildId(avatarId)
+            guild = guildManager.db.getGuild(guildId)
+            if guild:
+                candidates.extend(member[0] for member in guild['members'] if friends.isOnline(member[0]))
+
+        invited = []
+        seen = {avatarId, 0}
+        failed = 0
+        for inviteeId in candidates:
+            if inviteeId in seen:
+                continue
+            seen.add(inviteeId)
+            if friends.isOnline(inviteeId):
+                invited.append(inviteeId)
+            else:
+                failed += 1
+
+        styles = MatchStyleInfo.get(gameCategory, {})
+        if gameType == PiratesGlobals.GAME_STYLE_ANY:
+            maxPlayers = max((style['maxPlayers'] for style in styles.values()), default=1)
+        else:
+            maxPlayers = styles.get(gameType, {}).get('maxPlayers', 1)
+        maxPlayers = max(1, min(maxPlayers, getIntOption(options, GameTypeGlobals.GAME_OPTION_MAX_PLAYERS,
+                                                         maxPlayers)))
+        failed += max(0, len(invited) - (maxPlayers - 1))
+        invited = invited[:maxPlayers - 1]
+
+        self.air.netMessenger.send('lookoutInviteRoster',
+            [shardId, requestId, avatarId, invited, failed])
 
     def getGameTypes(self, gameCategory):
         gameTypes = list(MatchStyleInfo.get(gameCategory, {}).keys())
@@ -449,6 +502,7 @@ class DistributedMatchMakerUD(DistributedObjectGlobalUD):
         if not avatarId:
             return
 
+        self.air.netMessenger.send('lookoutCancelInvites', [avatarId])
         request = self.requests.get(avatarId)
         if not request:
             return
@@ -550,7 +604,8 @@ class DistributedMatchMakerUD(DistributedObjectGlobalUD):
             if styleInfo.get('inviteOnly'):
                 # invite only games are played by the party alone...
                 for block in candidates:
-                    if block[0].getPartyId():
+                    if block[0].getPartyId() and \
+                            len(block) >= self.getMinPlayers(gameCategory, gameType, block):
                         self.createMatch(gameCategory, gameType, block)
                         continue
 

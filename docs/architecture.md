@@ -84,6 +84,11 @@ The UberDOG runs the services listed under `uberdogs:` in
 The ship loader (`DistributedShipLoaderUD`) creates player ships and their parts
 in the database.
 
+For lookout invitations, districts resolve remote crews through their owning
+band manager; the matchmaker UberDOG resolves online friends and guildmates and
+limits the party to the activity's capacity. The lookout keeps accepted
+invitees together until the party is ready or the invitation window expires.
+
 ## The AI
 
 `pirates/ai/PiratesAIRepository.py` starts the district and its managers. The

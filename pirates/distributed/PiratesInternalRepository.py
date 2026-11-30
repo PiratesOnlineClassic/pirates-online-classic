@@ -76,6 +76,13 @@ class PiratesInternalRepository(OTPInternalRepository):
         self._registerInternalNetMessage('crewMatchJoinRequest')
         self._registerInternalNetMessage('crewMatchJoinResponse')
 
+        # Lookout invite resolution
+        self._registerInternalNetMessage('lookoutInviteCrewLookup')
+        self._registerInternalNetMessage('lookoutInviteCrewResult')
+        self._registerInternalNetMessage('lookoutResolveInviteRoster')
+        self._registerInternalNetMessage('lookoutInviteRoster')
+        self._registerInternalNetMessage('lookoutCancelInvites')
+
     def logPotentialHacker(self, message, kickChannel=False, **kwargs):
         self.notify.warning(message)
 

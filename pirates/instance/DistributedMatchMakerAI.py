@@ -39,6 +39,7 @@ class DistributedMatchMakerAI(DistributedObjectGlobalAI):
     doNotListenToChannel = True
 
     ArrivalTimeout = config.GetFloat('lookout-arrival-timeout', 20.0)
+    InviteLookupTimeout = config.GetFloat('lookout-invite-lookup-timeout', 10.0)
 
     def __init__(self, air):
         DistributedObjectGlobalAI.__init__(self, air)
@@ -46,14 +47,26 @@ class DistributedMatchMakerAI(DistributedObjectGlobalAI):
         self.searchingAvatarIds = []
         self.matchSetups = {}
         self.instance2match = {}
+        self.pendingInvites = {}
+        self.nextInviteId = 1
 
     def announceGenerate(self):
         DistributedObjectGlobalAI.announceGenerate(self)
 
         self.air.netMessenger.accept('matchMakerCreateMatch', self, self.handleCreateMatch)
+        self.air.netMessenger.accept('lookoutInviteCrewLookup', self, self.handleInviteCrewLookup)
+        self.air.netMessenger.accept('lookoutInviteCrewResult', self, self.handleInviteCrewResult)
+        self.air.netMessenger.accept('lookoutInviteRoster', self, self.handleInviteRoster)
+        self.air.netMessenger.accept('lookoutCancelInvites', self, self.handleCancelInvites)
 
     def delete(self):
         self.air.netMessenger.ignore('matchMakerCreateMatch', self)
+        self.air.netMessenger.ignore('lookoutInviteCrewLookup', self)
+        self.air.netMessenger.ignore('lookoutInviteCrewResult', self)
+        self.air.netMessenger.ignore('lookoutInviteRoster', self)
+        self.air.netMessenger.ignore('lookoutCancelInvites', self)
+        for requestId in self.pendingInvites:
+            taskMgr.remove(self.getInviteTaskName(requestId))
         for matchId in list(self.matchSetups.keys()):
             taskMgr.remove(self.getArrivalTaskName(matchId))
 
@@ -115,30 +128,6 @@ class DistributedMatchMakerAI(DistributedObjectGlobalAI):
         self.searchingAvatarIds.remove(avatarId)
         self.air.netMessenger.send('matchMakerAvatarLeft', [avatarId, self.air.districtId])
 
-    def getInviteeIds(self, avatar, inviteModes, additionalAvs):
-        inviteeIds = []
-        if PiratesGlobals.LOOKOUT_INVITE_CREW in inviteModes:
-            inviteeIds.extend(self.air.bandManager.getBandMemberIds(avatar.doId))
-
-        if PiratesGlobals.LOOKOUT_INVITE_GUILD in inviteModes and avatar.getGuildId():
-            for doId, do in list(self.air.doId2do.items()):
-                if hasattr(do, 'getGuildId') and hasattr(do, 'getInventory') and \
-                        do.getGuildId() == avatar.getGuildId():
-                    inviteeIds.append(doId)
-
-        if PiratesGlobals.LOOKOUT_INVITE_FRIENDS in inviteModes:
-            for friendInfo in avatar.getFriendsList():
-                inviteeIds.append(friendInfo[0])
-
-        inviteeIds.extend(additionalAvs)
-
-        uniqueIds = []
-        for inviteeId in inviteeIds:
-            if inviteeId and inviteeId != avatar.doId and inviteeId not in uniqueIds:
-                uniqueIds.append(inviteeId)
-
-        return uniqueIds
-
     def canInvite(self, inviteeId):
         invitee = self.air.doId2do.get(inviteeId)
         if not invitee:
@@ -149,9 +138,105 @@ class DistributedMatchMakerAI(DistributedObjectGlobalAI):
         return self.canRequestActivity(invitee, None)
 
     def requestInvites(self, avatar, inviteModes, gameCategory, gameType, options, additionalAvs):
-        inviteeIds = self.getInviteeIds(avatar, inviteModes, additionalAvs)
+        if not self.canRequestActivity(avatar, gameCategory):
+            avatar.d_requestInvitesResp([], 1)
+            return
+
+        for oldId, oldRequest in list(self.pendingInvites.items()):
+            if oldRequest['avatarId'] == avatar.doId:
+                taskMgr.remove(self.getInviteTaskName(oldId))
+                del self.pendingInvites[oldId]
+
+        requestId = self.nextInviteId
+        self.nextInviteId += 1
+        self.pendingInvites[requestId] = {
+            'avatarId': avatar.doId,
+            'inviteModes': inviteModes,
+            'gameCategory': gameCategory,
+            'gameType': gameType,
+            'options': options,
+            'additionalAvs': additionalAvs,
+            'stage': 'crew',
+        }
+        taskMgr.doMethodLater(self.InviteLookupTimeout, self.__inviteLookupTimedOut,
+            self.getInviteTaskName(requestId), extraArgs=[requestId])
+
+        crewIds = []
+        if PiratesGlobals.LOOKOUT_INVITE_CREW in inviteModes:
+            managerId, bandId = avatar.getBandId()
+            if managerId and managerId != self.air.bandManager.doId:
+                self.air.netMessenger.send('lookoutInviteCrewLookup',
+                    [self.air.districtId, requestId, avatar.doId, managerId, bandId])
+                return
+
+            crewIds = self.air.bandManager.getBandMemberIds(avatar.doId)
+
+        self.resolveInviteRoster(requestId, crewIds)
+
+    def getInviteTaskName(self, requestId):
+        return self.uniqueName('invite-%d' % requestId)
+
+    def handleCancelInvites(self, avatarId):
+        for requestId, request in list(self.pendingInvites.items()):
+            if request['avatarId'] == avatarId:
+                taskMgr.remove(self.getInviteTaskName(requestId))
+                del self.pendingInvites[requestId]
+
+    def __inviteLookupTimedOut(self, requestId):
+        request = self.pendingInvites.pop(requestId, None)
+        if request:
+            self.notify.warning('Lookout invite lookup %d timed out for avatar %d.' % (
+                requestId, request['avatarId']))
+            avatar = self.air.doId2do.get(request['avatarId'])
+            if avatar:
+                avatar.d_requestInvitesResp([], 1)
+
+        return Task.done
+
+    def handleInviteCrewLookup(self, shardId, requestId, avatarId, managerId, bandId):
+        if managerId != self.air.bandManager.doId:
+            return
+
+        band = self.air.bandManager.getBand(bandId)
+        crewIds = band.getMemberIds() if band and band.getMember(avatarId) else []
+        self.air.netMessenger.send('lookoutInviteCrewResult',
+            [shardId, requestId, avatarId, managerId, bandId, crewIds])
+
+    def handleInviteCrewResult(self, shardId, requestId, avatarId, managerId, bandId, crewIds):
+        request = self.pendingInvites.get(requestId)
+        if shardId != self.air.districtId or not request or request['stage'] != 'crew' or \
+                request['avatarId'] != avatarId:
+            return
+
+        avatar = self.air.doId2do.get(avatarId)
+        if not avatar or avatar.getBandId() != (managerId, bandId):
+            crewIds = []
+        self.resolveInviteRoster(requestId, crewIds)
+
+    def resolveInviteRoster(self, requestId, crewIds):
+        request = self.pendingInvites[requestId]
+        request['stage'] = 'roster'
+        self.air.netMessenger.send('lookoutResolveInviteRoster',
+            [self.air.districtId, requestId, request['avatarId'], request['inviteModes'],
+             crewIds, request['additionalAvs'], request['gameCategory'], request['gameType'],
+             request['options']])
+
+    def handleInviteRoster(self, shardId, requestId, avatarId, inviteeIds, numFailed):
+        request = self.pendingInvites.get(requestId)
+        if shardId != self.air.districtId or not request or request['stage'] != 'roster' or \
+                request['avatarId'] != avatarId:
+            return
+
+        self.pendingInvites.pop(requestId)
+        taskMgr.remove(self.getInviteTaskName(requestId))
+        avatar = self.air.doId2do.get(avatarId)
+        if not avatar:
+            return
+
+        gameCategory = request['gameCategory']
+        gameType = request['gameType']
+        options = request['options']
         invited = []
-        numFailed = 0
         for inviteeId in inviteeIds:
             if not self.canInvite(inviteeId):
                 numFailed += 1
@@ -165,7 +250,8 @@ class DistributedMatchMakerAI(DistributedObjectGlobalAI):
             inviteOptions = []
             for option in options:
                 if option[0] in (str(GameTypeGlobals.GAME_OPTION_VIP_PASS),
-                                 str(GameTypeGlobals.GAME_OPTION_DESIRED_PLAYERS)):
+                                 str(GameTypeGlobals.GAME_OPTION_DESIRED_PLAYERS),
+                                 str(GameTypeGlobals.GAME_OPTION_CREW_INFO)):
                     continue
 
                 inviteOptions.append([option[0], option[1]])
@@ -173,6 +259,14 @@ class DistributedMatchMakerAI(DistributedObjectGlobalAI):
             inviteOptions.append([str(GameTypeGlobals.GAME_OPTION_VIP_PASS), str(avatar.doId)])
             inviteOptions.append([str(GameTypeGlobals.GAME_OPTION_DESIRED_PLAYERS),
                 ','.join([str(avatarId) for avatarId in [avatar.doId] + invited])])
+            if gameCategory == PiratesGlobals.GAME_TYPE_PVP and \
+                    gameType == PiratesGlobals.GAME_STYLE_TEAM_BATTLE:
+                opponents = [avatarId for avatarId in request['additionalAvs'] if avatarId in invited]
+                if opponents:
+                    inviteOptions = [option for option in inviteOptions
+                        if option[0] != str(GameTypeGlobals.GAME_OPTION_CREW_INFO)]
+                    inviteOptions.append([str(GameTypeGlobals.GAME_OPTION_CREW_INFO),
+                        ','.join(str(avatarId) for avatarId in opponents)])
 
             for inviteeId in invited:
                 self.d_requestLookoutInvite(inviteeId, avatar.doId, avatar.getName(), gameCategory,
@@ -181,7 +275,7 @@ class DistributedMatchMakerAI(DistributedObjectGlobalAI):
         self.notify.debug('Avatar %d invited %r to activity %d (%d failed)' % (avatar.doId, invited,
             gameCategory, numFailed))
 
-        avatar.d_requestInvitesResp(invited, numFailed)
+        avatar.d_requestInvitesResp(invited, min(numFailed, 255))
 
     def d_requestLookoutInvite(self, inviteeId, inviterId, inviterName, activityCategory, activityType, options):
         self.sendUpdateToAvatar(inviteeId, 'requestLookoutInvite', [inviterId, inviterName,

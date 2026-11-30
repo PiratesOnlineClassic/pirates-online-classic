@@ -278,7 +278,9 @@ class LookoutRequestLVL1(InventoryPage):
             self.notify.debug('I was invited')
             beingInvited = True
             for currOption in self.invited[2]:
-                if currOption[0] == str(GameTypeGlobals.GAME_OPTION_VIP_PASS) or currOption[0] == str(GameTypeGlobals.GAME_OPTION_DESIRED_PLAYERS):
+                if currOption[0] in (str(GameTypeGlobals.GAME_OPTION_VIP_PASS),
+                                     str(GameTypeGlobals.GAME_OPTION_DESIRED_PLAYERS),
+                                     str(GameTypeGlobals.GAME_OPTION_CREW_INFO)):
                     options.append([
                         currOption[0],
                         currOption[1]])
@@ -944,6 +946,7 @@ class LookoutRequestLVL1(InventoryPage):
         self.invitedTimedOut()
 
     def cancelSearch(self, local = False):
+        self.invitesParams = None
         if local == False:
             self.mm.cancelRequest(self.joinId)
         
@@ -992,12 +995,15 @@ class LookoutRequestLVL1(InventoryPage):
                 self.requestJoin()
 
     def matchFailed(self, restartRequest):
-        if self.currMode == PiratesGuiGlobals.REQUEST_FOUND_MODE or self.currMode == PiratesGuiGlobals.REQUEST_JOIN_MODE or self.currMode == PiratesGuiGlobals.SEARCH_MODE or self.currMode == PiratesGuiGlobals.REQUEST_TYPE_DIRECT_MODE:
+        if self.currMode in (PiratesGuiGlobals.REQUEST_FOUND_MODE, PiratesGuiGlobals.REQUEST_JOIN_MODE,
+                             PiratesGuiGlobals.SEARCH_MODE, PiratesGuiGlobals.REQUEST_TYPE_DIRECT_MODE,
+                             PiratesGuiGlobals.INVITE_MODE, PiratesGuiGlobals.INVITE_ACCEPTED_MODE,
+                             PiratesGuiGlobals.CHALLENGE_MODE):
             if restartRequest and self.searchParams:
                 self.updateMode(PiratesGuiGlobals.SEARCH_MODE)
                 description = PLocalizer.LookoutFailedMsg
             else:
-                self.updateMode(PiratesGuiGlobals.REQUEST_CAT_MODE)
+                self.setSearchActive(False)
                 description = PLocalizer.LookoutAbortedMsg
             self.guiMgr.messageStack.addTextMessage(description, icon = ('lookout', None))
             localAvatar.b_clearTeleportFlag(PiratesGlobals.TFLookoutJoined)
@@ -1036,7 +1042,7 @@ class LookoutRequestLVL1(InventoryPage):
             activityType,
             options]
         self.displayLookout(gameType = self.invited[0], gameStyle = self.invited[1])
-        self.startTimer(PiratesGlobals.LOOKOUT_JOIN_TIMEOUT_INVITE, lambda param1 = False: self.invitedTimedOut(param1), self.TIMER_AUTO_HIDE_MODE_PAGECHANGE)
+        self.startTimer(PiratesGlobals.LOOKOUT_JOIN_TIMEOUT_INVITE, self.expireInvite, self.TIMER_AUTO_HIDE_MODE_PAGECHANGE)
     
     def quickConfirm(self, yes, activityType = None):
         if yes:
@@ -1054,6 +1060,16 @@ class LookoutRequestLVL1(InventoryPage):
             self.invited = None
         
         self.TimerDisplay['text_fg'] = PiratesGuiGlobals.TextFG6
+
+    def expireInvite(self):
+        if self.invited is None:
+            return
+
+        self.invitedTimedOut()
+        if self.confirmMsg:
+            self.confirmMsg.messageDone(quick = True)
+            self.confirmMsg = None
+        self.updateMode(PiratesGuiGlobals.REQUEST_CAT_MODE)
     
     def displayLookout(self, gameType = PiratesGlobals.GAME_TYPE_TM, gameStyle = PiratesGlobals.GAME_STYLE_TM_BLACK_PEARL, inviteOptions = [PiratesGlobals.LOOKOUT_INVITE_NONE], additionalAvs = [], additionalOptions = []):
         printStack()
