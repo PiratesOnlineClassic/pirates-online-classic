@@ -61,4 +61,3 @@ class SiegeManagerDeleteTests(unittest.TestCase):
                 patch('direct.distributed.DistributedObject.DistributedObject.delete'):
             manager.delete()
         self.assertFalse(hasattr(district, 'siegeManager'))
-
