@@ -135,9 +135,10 @@ class DeployShipFSM(ShipDeployerOperationFSM):
             return
 
         if not self.canDeployShip(self.ship):
-            # the ship was only brought onto the AI to be deployed, put it back...
+            # the ship was only brought onto the AI to be deployed, put it away. It stays
+            # parented to the ocean so the AI keeps it (see DistributedShipAI._playerDeparted)...
             if not self.shipWasActive:
-                self.ship.b_setLocation(0, 0)
+                self.ship.b_setLocation(self.oceanGrid.doId, 0)
 
             self.cleanup(False)
             return
