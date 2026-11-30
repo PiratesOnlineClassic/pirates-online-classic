@@ -277,4 +277,13 @@ jobs:
             gh release create "$TAG" --draft --verify-tag --generate-notes
           fi
           gh release upload "$TAG" release/* --clobber
-          gh release edit "$TAG" --draft=false --latest
+          # Builds can finish out of order, so only take "latest" (what the launcher
+          # installs) from a release with a higher version number.
+          newest="$( { gh release list --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName'; echo "$TAG"; } \
+            | grep -E '^(beta-)?v[0-9]+\.[0-9]+\.[0-9]+$' | sed -E 's/^(beta-)?v//' | sort -V | tail -n 1)"
+          if [[ "${TAG#beta-}" == "v$newest" ]]; then
+            gh release edit "$TAG" --draft=false --latest
+          else
+            echo "::warning::$TAG is older than v$newest, so it isn't marked as the latest release"
+            gh release edit "$TAG" --draft=false --latest=false
+          fi
