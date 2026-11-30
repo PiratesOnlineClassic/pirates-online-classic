@@ -88,7 +88,11 @@ __islandNametagHeight = {
     'Isla Perdida': 800,
     'Driftwood Island': 200,
     'Isla Tormenta': 200,
-    'Cutthroat Isle': 500}
+    'Cutthroat Isle': 500,
+    'Isla de Muerta': 1200,
+    "Raven's Cove": 1200,
+    'Bilgewater': 800
+}
 
 def getNametagHeight(name):
     return __islandNametagHeight.get(name, 200)
