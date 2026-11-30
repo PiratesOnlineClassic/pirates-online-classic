@@ -35,6 +35,7 @@ Skill training and trainer skill resets appear when server inventory updates arr
 On the weapons page, **Ammunition** shows stored ammunition and learned finite
 ammunition types, including current stock and pouch-adjusted capacity. Some
 attacks use unlimited ammunition regardless of stored stock.
+The Skills page also refreshes ammunition counts while it is open.
 
 ## Garb, trinkets and tattoos
 

@@ -575,6 +575,10 @@ class GuiManager(FSM.FSM):
         if localAvatar.isWeaponDrawn:
             self.combatTray.initCombatTray(WeaponGlobals.getRepId(localAvatar.currentWeaponId))
 
+    def updateSkillAmmo(self, amount):
+        if self.skillPage and not self.skillPage.isHidden():
+            self.skillPage.update(self.skillPage.getRep())
+
     def updateTonic(self, quantity):
         self.combatTray.updateBestTonic()
         self.weaponPage.updateTonics()

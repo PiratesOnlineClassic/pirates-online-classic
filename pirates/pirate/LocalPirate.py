@@ -475,6 +475,9 @@ class LocalPirate(DistributedPlayerPirate, LocalAvatar):
         for skillId in range(InventoryType.begin_WeaponSkillWand, InventoryType.end_WeaponSkillWand):
             self.accept('inventoryQuantity-%s-%s' % (self.getInventoryId(), skillId), self.guiMgr.updateSkillUnlock, extraArgs=[skillId])
 
+        for ammoId in set(ammoId for skillId, ammoId in self.guiMgr.weaponPage.getAmmoSkills()):
+            self.accept('inventoryQuantity-%s-%s' % (self.getInventoryId(), ammoId), self.guiMgr.updateSkillAmmo)
+
     def disable(self):
         self.ignore('generate-%s' % self.getInventoryId())
         self.ignore('inventoryQuantity-%s-%s' % (self.getInventoryId(), InventoryType.GoldInPocket))
