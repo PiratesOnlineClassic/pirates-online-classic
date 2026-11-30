@@ -143,24 +143,19 @@ class LootPopupPanel(StackMessage, DirectObject.DirectObject):
             (itemType, quantity) = item
             if itemType == ItemId.COLLECT:
                 itemId = quantity
-                if getItemType(itemId) == ItemType.POTION:
-                    textInfo = PLocalizer.InventoryTypeNames[itemId]
-                    lootIcon = StackMessage.SkillIcons.find('**/%s*' % getItemIcons(itemId))
-                    iconScale = 0.11
+                howRare = CollectionMap.Collection_Rarity.get(itemId, 0)
+                rarityText = PLocalizer.CollectionRarities.get(howRare)
+                value = CollectionValues.get(howRare, 0)
+                itemName = PLocalizer.Collections[itemId]
+                howManyDoIHave = localAvatar.getInventory().getStackQuantity(itemId)
+                howManyINeed = CollectionMap.Collection_Needed.get(itemId, 1)
+                if howManyDoIHave < howManyINeed:
+                    textInfo = PLocalizer.CollectionPopupNewText % (itemName, rarityText, value)
                 else:
-                    howRare = CollectionMap.Collection_Rarity.get(itemId, 0)
-                    rarityText = PLocalizer.CollectionRarities.get(howRare)
-                    value = CollectionValues.get(howRare, 0)
-                    itemName = PLocalizer.Collections[itemId]
-                    howManyDoIHave = localAvatar.getInventory().getStackQuantity(itemId)
-                    howManyINeed = CollectionMap.Collection_Needed.get(itemId, 1)
-                    if howManyDoIHave < howManyINeed:
-                        textInfo = PLocalizer.CollectionPopupNewText % (itemName, rarityText, value)
-                    else:
-                        textInfo = PLocalizer.CollectionPopupDuplicateText % (itemName, rarityText, value)
-                    pic_name = CollectionMap.Assets[itemId]
-                    lootIcon = LootPopupPanel.TreasureGui.find('**/%s*' % pic_name)
-                    iconScale = 0.35
+                    textInfo = PLocalizer.CollectionPopupDuplicateText % (itemName, rarityText, value)
+                pic_name = CollectionMap.Assets[itemId]
+                lootIcon = LootPopupPanel.TreasureGui.find('**/%s*' % pic_name)
+                iconScale = 0.35
             elif itemType == ItemId.CLOTHING:
                 (clothingId, colorId) = quantity
                 if clothingId in ClothingGlobals.quest_items:

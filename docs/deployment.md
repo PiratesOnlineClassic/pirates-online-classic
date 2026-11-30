@@ -29,12 +29,13 @@ user's home:
 
 ## Potion loot rollout
 
-Release the updated client and have players restart it before enabling this
-server revision. Older clients treat potion loot IDs as collection IDs and
-raise an error when displaying the loot popup. Rebuild packaged clients for
-each platform; source clients need the updated Python files. Restart the AI to
-load the server changes. No Astron/DC schema, database or resource rebuild is
-needed.
+Deploy the compatibility fix together with the original potion-drop change;
+the original change alone sends a popup that older clients cannot display.
+The fixed server uses existing per-player system messages, so released clients
+do not need to be updated or restarted first. Rebuild packaged clients later
+to include the tonic inventory-page refresh fix; the combat tray works on older
+clients. Restart the AI to load the server changes. No Astron/DC schema,
+database or resource rebuild is needed.
 
 ## Installing
 

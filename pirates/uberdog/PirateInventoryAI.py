@@ -4,7 +4,7 @@ from pirates.uberdog.UberDogGlobals import InventoryId, InventoryType, Inventory
 from pirates.reputation import RepChart
 from pirates.reputation import ReputationGlobals
 from pirates.battle import WeaponGlobals
-from pirates.piratesbase import PiratesGlobals
+from pirates.piratesbase import PLocalizer, PiratesGlobals
 from pirates.uberdog.TreasureMapInventoryAI import TreasureMapInventoryAI
 from pirates.uberdog import InventoryInit
 from pirates.economy import EconomyGlobals
@@ -215,10 +215,13 @@ class PirateInventoryAI(DistributedInventoryAI):
     def givePotion(self, itemId):
         if itemId not in InventoryType.Potions or \
                 EconomyGlobals.getItemType(itemId) != EconomyGlobals.ItemType.POTION:
+            self.notify.warning('Cannot award invalid potion %r to inventory %r' % (itemId, self.doId))
             return False
 
         avatar = self.air.doId2do.get(self.ownerId)
         if not avatar:
+            self.notify.warning('Cannot award potion %r to inventory %r: owner %r is missing' %
+                                (itemId, self.doId, self.ownerId))
             return False
 
         # Temporary inventory overlays must not become permanent loot.
@@ -229,9 +232,12 @@ class PirateInventoryAI(DistributedInventoryAI):
 
         self.b_setStackQuantity(itemId, quantity + 1)
         if self.stacks.get(itemId, 0) <= quantity:
+            self.notify.warning('Failed to increment potion %r in inventory %r' % (itemId, self.doId))
             return False
 
-        avatar.d_sendLootMessage(itemId)
+        self.air.systemMessage(
+            PLocalizer.PotionLootMessage % PLocalizer.InventoryTypeNames[itemId],
+            avatar.GetPuppetConnectionChannel(self.ownerId))
         return True
 
     def setShipDoIdList(self, shipList):
