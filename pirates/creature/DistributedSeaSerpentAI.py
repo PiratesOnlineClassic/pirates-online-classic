@@ -6,3 +6,6 @@ class DistributedSeaSerpentAI(DistributedCreatureAI):
 
     def __init__(self, air):
         DistributedCreatureAI.__init__(self, air)
+
+    def canWander(self):
+        return False

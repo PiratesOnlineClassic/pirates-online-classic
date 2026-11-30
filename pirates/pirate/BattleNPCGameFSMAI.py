@@ -24,6 +24,10 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
     # how long a stunned enemy waits before trying to attack again
     StunnedAttackDelay = 0.5
 
+    # idle enemies wander around their spawn node (at least this far) as well
+    WantIdleWander = ConfigVariableBool('want-idle-enemy-wander', True)
+    IdleWanderRadius = ConfigVariableDouble('idle-enemy-wander-radius', 6.0)
+
     def __init__(self, air, avatar):
         BattleAvatarGameFSMAI.__init__(self, air, avatar)
 
@@ -58,6 +62,14 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
 
     def getPatrolRadius(self):
         return float(self.avatar.spawnNode.objectData.get('Patrol Radius', 1.0))
+
+    def canWander(self):
+        # whether we wander around our spawn node while idle, see DistributedBattleNPCAI.canWander
+        if not self.WantIdleWander.getValue():
+            return False
+
+        canWander = getattr(self.avatar, 'canWander', None)
+        return bool(canWander and canWander())
 
     def getPatrolNodeData(self):
         # the pause properties come from the node we're currently standing at,
@@ -185,7 +197,7 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         y = random.uniform(cy - radius, cy + radius)
         return Point3(x, y, cz)
 
-    def getPatrolPoint(self):
+    def getPatrolPoint(self, minRadius=0.0):
         parentObj = self.avatar.getParentObj()
         if not parentObj:
             return None
@@ -200,6 +212,8 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         patrolRadius = self.getPatrolRadius()
         if patrolRadius == 0.0:
             return None
+
+        patrolRadius = max(patrolRadius, minRadius)
 
         sx, sy, sz = self.avatar.getSpawnPos()
         return self.getPointInRadius(sx, sy, sz, patrolRadius)
@@ -254,11 +268,22 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
 
         attackTarget = self.getNewAttackTarget()
         if not attackTarget or not self.avatar.isTargetValid(attackTarget):
+            # nobody is attacking us, set upon any rival enemies around us instead...
+            attackTarget = self.findRivalTarget()
+
+        if not attackTarget or not self.avatar.isTargetValid(attackTarget):
             self.avatar.b_setCurrentTarget(0)
             return None
 
         self.avatar.b_setCurrentTarget(attackTarget.doId)
         return attackTarget
+
+    def findRivalTarget(self):
+        factionBattleMgr = getattr(self.air, 'npcFactionBattleMgr', None)
+        if not factionBattleMgr:
+            return None
+
+        return factionBattleMgr.findRivalFor(self.avatar)
 
     def getPatrolOrigin(self):
         if self.__routeOrigin is not None:
@@ -384,8 +409,17 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
 
     def findNextWalkToPoint(self):
         state = self.getCurrentOrNextState()
-        if state == 'Patrol' or state == 'Walk':
-            patrolPoint = self.getPatrolPoint()
+        if state == 'Idle' and not self.canWander():
+            return
+
+        if state in ('Patrol', 'Walk', 'Idle'):
+            # the idle enemies' spawn nodes mostly keep the level editor's tiny default radius...
+            minRadius = self.IdleWanderRadius.getValue() if state == 'Idle' else 0.0
+            patrolPoint = self.getPatrolPoint(minRadius)
+            if not patrolPoint and state == 'Idle':
+                # idle enemies stay put when there is nowhere to wander to
+                return
+
             if not patrolPoint:
                 self.notify.warning('Could not find patrol point for NPC with doId: %d' % self.avatar.doId)
 
@@ -506,7 +540,7 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         pass
 
     def enterIdle(self):
-        pass
+        self.findNextWalkToPoint()
 
     def filterIdle(self, request, args=[]):
         # the monkey cannot attack anyone, as it does not have a weapon or skills;
@@ -517,7 +551,7 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         return self.defaultFilter(request, args)
 
     def exitIdle(self):
-        pass
+        self._stopMovement()
 
     def enterPatrol(self, *args, **kwargs):
         self.findNextWalkToPoint()
