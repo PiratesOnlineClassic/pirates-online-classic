@@ -8,7 +8,7 @@ from pirates.piratesbase import PLocalizer
 from pirates.piratesgui import GuiPanel
 from pirates.piratesgui import PiratesGuiGlobals
 from pirates.piratesbase import PiratesGlobals
-from pirates.piratesbase import PLocalizer
+from pirates.trades import TradeFeedback
 from pirates.uberdog.UberDogGlobals import InventoryType
 
 class TradeOfferFrame(DirectFrame):
@@ -43,6 +43,7 @@ class TradePanel(GuiPanel.GuiPanel):
         GuiPanel.GuiPanel.__init__(self, PLocalizer.TradePanelTitle, 0.8, 1)
         self.initialiseoptions(TradePanel)
         self.trade = trade
+        self.pendingGiving = None
         localName = localAvatar.getName()
         self.localOffer = TradeOfferFrame(localName, 0.4 - 0.02, 0.95 - 0.02, 1, self)
         self.localOffer.setPos(0.41, 0, 0.01)
@@ -51,7 +52,9 @@ class TradePanel(GuiPanel.GuiPanel):
         self.otherOffer.setPos(0.01, 0, 0.01)
         self.accept(PiratesGlobals.TradeChangedEvent, self.updateTrade)
         self.accept(PiratesGlobals.TradeFinishedEvent, self.finishedTrade)
-        self.accept(PiratesGlobals.TradeFinishedEvent, self.finishedTrade)
+        self.accept('tradeRejectChangeGiving-%s' % trade.doId, self.rejectChangeGiving)
+        self.accept('tradeRejectChangeStatus-%s' % trade.doId, self.rejectChangeStatus)
+        self.accept('rejectRemoveTrade-%s' % trade.doId, self.rejectRemoveTrade)
         self.accept(PiratesGuiGlobals.InventoryTradeEvent, self.processItem)
         self.updateTrade()
         if base.cr.avatarFriendsManager.checkIgnored(self.trade.firstAvatarId) or base.cr.avatarFriendsManager.checkIgnored(self.trade.secondAvatarId):
@@ -81,10 +84,12 @@ class TradePanel(GuiPanel.GuiPanel):
         self.trade.sendRequestChangeStatus(not status)
     
     def addGold(self):
-        giving = self.trade.getGiving()
-        giving.append([
-            InventoryType.GoldInPocket,
-            1])
+        self.offerItem([InventoryType.GoldInPocket, 1])
+
+    def offerItem(self, itemData):
+        giving = list(self.pendingGiving if self.pendingGiving is not None else self.trade.getGiving())
+        giving.append(itemData)
+        self.pendingGiving = giving
         self.trade.sendRequestChangeGiving(giving)
 
     def getGivingText(self, giving):
@@ -98,6 +103,12 @@ class TradePanel(GuiPanel.GuiPanel):
 
     def updateTrade(self):
         localGiving = self.trade.getGiving()
+        if self.pendingGiving is not None:
+            totals = {}
+            for stackType, quantity in self.pendingGiving:
+                totals[stackType] = totals.get(stackType, 0) + quantity
+            if totals == dict(localGiving):
+                self.pendingGiving = None
         localStatus = self.trade.getStatus()
         self.localOffer.itemsLabel['text'] = self.getGivingText(localGiving)
         if localStatus:
@@ -116,19 +127,19 @@ class TradePanel(GuiPanel.GuiPanel):
 
     def processItem(self, itemData, addOrRemove):
         if addOrRemove == PiratesGuiGlobals.InventoryAdd:
-            giving = self.trade.getGiving()
-            giving.append(itemData)
-            self.trade.sendRequestChangeGiving(giving)
+            self.offerItem(itemData)
         elif addOrRemove == PiratesGuiGlobals.ItemRemove:
             pass
 
     def rejectChangeGiving(self, reason):
-        pass
+        self.pendingGiving = None
+        self.updateTrade()
+        localAvatar.guiMgr.messageStack.addTextMessage(TradeFeedback.offerRejectionMessage(reason))
     
     def rejectChangeStatus(self, reason):
-        pass
+        localAvatar.guiMgr.messageStack.addTextMessage(TradeFeedback.statusRejectionMessage(reason))
     
     def rejectRemoveTrade(self, reason):
-        pass
+        localAvatar.guiMgr.messageStack.addTextMessage(TradeFeedback.removeRejectionMessage(reason))
 
 

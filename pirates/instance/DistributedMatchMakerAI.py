@@ -7,7 +7,7 @@ from direct.task import Task
 from otp.ai.MagicWordGlobal import *
 from otp.otpbase import OTPGlobals
 
-from pirates.piratesbase import PiratesGlobals
+from pirates.piratesbase import PLocalizer, PiratesGlobals
 from pirates.world import GameTypeGlobals
 
 
@@ -99,6 +99,8 @@ class DistributedMatchMakerAI(DistributedObjectGlobalAI):
                 avatar.doId, gameCategory))
 
             avatar.d_lookoutMatchFailed(False)
+            self.air.systemMessage(PLocalizer.LookoutRequestBusy,
+                self.GetPuppetConnectionChannel(avatar.doId))
             return
 
         # only the ships the avatar actually owns may be brought along...
@@ -140,6 +142,8 @@ class DistributedMatchMakerAI(DistributedObjectGlobalAI):
     def requestInvites(self, avatar, inviteModes, gameCategory, gameType, options, additionalAvs):
         if not self.canRequestActivity(avatar, gameCategory):
             avatar.d_requestInvitesResp([], 1)
+            self.air.systemMessage(PLocalizer.LookoutRequestBusy,
+                self.GetPuppetConnectionChannel(avatar.doId))
             return
 
         for oldId, oldRequest in list(self.pendingInvites.items()):
@@ -190,6 +194,8 @@ class DistributedMatchMakerAI(DistributedObjectGlobalAI):
             avatar = self.air.doId2do.get(request['avatarId'])
             if avatar:
                 avatar.d_requestInvitesResp([], 1)
+                self.air.systemMessage(PLocalizer.LookoutInviteLookupTimeout,
+                    self.GetPuppetConnectionChannel(avatar.doId))
 
         return Task.done
 

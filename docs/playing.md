@@ -97,6 +97,14 @@ Normal reward eligibility still applies (including the Freebooter level cap
 when membership is enabled). Ship cargo, treasure chests and quest rewards are
 unchanged. Use the tonic button or `T` to drink a potion.
 
+## Trading and the lookout
+
+If a trade fails, a personal message explains what to check. For a full
+inventory, make room or send fewer items to that pirate, then start a new
+trade. If the lookout cannot use an activity or send invitations, it also
+reports the reason; check whether the search is continuing or has ended before
+trying again.
+
 ## Ships
 
 - You get your first ship, a light sloop, from Darby Drydock. Finishing his
