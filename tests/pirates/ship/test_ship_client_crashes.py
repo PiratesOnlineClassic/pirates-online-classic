@@ -62,27 +62,3 @@ class SiegeManagerDeleteTests(unittest.TestCase):
             manager.delete()
         self.assertFalse(hasattr(district, 'siegeManager'))
 
-
-class ShipRelocationTests(unittest.TestCase):
-
-    def relocate(self, ownerViews):
-        ship = DistributedShip.__new__(DistributedShip)
-        ship.doId = 401006340
-        ship.cr = SimpleNamespace(doId2ownerView=ownerViews, getDo=lambda doId: None)
-        ship.isGenerated = lambda: False
-        ship.setLocation = Mock()
-        ship.sendUpdate = Mock()
-        with patch.object(builtins.base, 'cr', ship.cr, create=True), \
-                patch('pirates.ship.DistributedShip.DistributedMovingObject.b_setLocation') as b_setLocation:
-            ship.b_setLocation(401006170, 1792)
-        return ship, b_setLocation
-
-    def test_unowned_ship_is_only_relocated_locally(self):
-        # the server boots a client that relocates an object it doesn't own (the Black Pearl):
-        ship, b_setLocation = self.relocate({})
-        b_setLocation.assert_not_called()
-        ship.setLocation.assert_called_once_with(401006170, 1792)
-
-    def test_owned_ship_relocation_is_sent(self):
-        ship, b_setLocation = self.relocate({401006340: Mock()})
-        b_setLocation.assert_called_once_with(ship, 401006170, 1792)

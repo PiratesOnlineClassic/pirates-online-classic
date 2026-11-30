@@ -19,6 +19,10 @@ class BlackPearlShipAI(DistributedShipAI):
     # until the instance is cleaned up and isn't put away when it's crew leave:
     PutAwayWhenEmpty = False
 
+    # nobody owns the Pearl, whoever takes the wheel owns it while they steer
+    # so their client may move it between ocean cells (see BlackPearlShipOV)...
+    PilotOwnsShip = True
+
     def __init__(self, air):
         DistributedShipAI.__init__(self, air)
 
