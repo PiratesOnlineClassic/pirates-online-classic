@@ -1390,6 +1390,14 @@ class DistributedPlayerPirate(DistributedPirateBase, DistributedPlayer, Distribu
         if clothingPage:
             clothingPage.setWardrobe(clothing, jewelry)
 
+    def responseWardrobeTattoos(self, tattoos):
+        if not hasattr(base, 'localAvatar') or self != base.localAvatar:
+            return
+
+        clothingPage = getattr(getattr(self, 'guiMgr', None), 'clothingPage', None)
+        if clothingPage:
+            clothingPage.setTattoos(tattoos)
+
     def setHair(self, *dna):
         counter = 0
         dclass = base.cr.dclassesByName['DistributedPlayerPirate']

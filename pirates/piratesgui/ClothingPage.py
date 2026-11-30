@@ -5,6 +5,7 @@ from pirates.piratesgui import InventoryPage
 from pirates.piratesbase import PLocalizer
 from pirates.makeapirate import ClothingGlobals
 from pirates.makeapirate import JewelryGlobals
+from pirates.makeapirate import TattooGlobals
 from pirates.map.SceneBuffer import SceneBuffer
 
 
@@ -20,6 +21,11 @@ class ClothingPage(InventoryPage.InventoryPage):
     JewelrySlots = tuple(
         (slot, PLocalizer.WardrobeJewelrySlotNames[slot])
         for slot in JewelryGlobals.JewelryTypes)
+    TattooSlots = (
+        (TattooGlobals.ZONE1, PLocalizer.TattooChest),
+        (TattooGlobals.ZONE2, PLocalizer.TattooLeftArm),
+        (TattooGlobals.ZONE3, PLocalizer.TattooRightArm),
+        (TattooGlobals.ZONE4, PLocalizer.TattooFace))
     ClothingDNA = {
         ClothingGlobals.HAT: ('hat', 'hatTexture', 'hatColor'),
         ClothingGlobals.SHIRT: ('shirt', 'shirtTexture', 'shirtColor'),
@@ -39,6 +45,8 @@ class ClothingPage(InventoryPage.InventoryPage):
         self.selectedItem = None
         self.clothing = []
         self.jewelry = []
+        self.tattoos = []
+        self.tattoosLoaded = False
         self.wardrobeLoaded = False
         self.itemRows = []
         self.slotButtons = []
@@ -50,21 +58,28 @@ class ClothingPage(InventoryPage.InventoryPage):
         self.createGui()
         self.accept(localAvatar.uniqueName('accessoriesUpdate'), self.handleAppearanceUpdate)
         self.accept(localAvatar.uniqueName('jewelryUpdate'), self.handleAppearanceUpdate)
+        self.accept(localAvatar.uniqueName('tattooUpdate'), self.handleAppearanceUpdate)
 
     def createGui(self):
         self.modeButtons = {
             'garb': DirectButton(parent=self, relief=DGG.GROOVE,
                                  frameColor=(0.26, 0.24, 0.21, 0.8),
-                                 frameSize=(-0.18, 0.18, -0.045, 0.045),
+                                 frameSize=(-0.15, 0.15, -0.045, 0.045),
                                  text=PLocalizer.WardrobeGarb,
                                  text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.035,
-                                 pos=(0.32, 0, 1.24), command=self.setMode, extraArgs=['garb']),
+                                 pos=(0.2, 0, 1.24), command=self.setMode, extraArgs=['garb']),
             'trinkets': DirectButton(parent=self, relief=DGG.GROOVE,
                                      frameColor=(0.26, 0.24, 0.21, 0.8),
-                                     frameSize=(-0.18, 0.18, -0.045, 0.045),
+                                     frameSize=(-0.15, 0.15, -0.045, 0.045),
                                      text=PLocalizer.WardrobeTrinkets,
                                      text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.035,
-                                     pos=(0.76, 0, 1.24), command=self.setMode, extraArgs=['trinkets'])}
+                                     pos=(0.54, 0, 1.24), command=self.setMode, extraArgs=['trinkets']),
+            'tattoos': DirectButton(parent=self, relief=DGG.GROOVE,
+                                    frameColor=(0.26, 0.24, 0.21, 0.8),
+                                    frameSize=(-0.15, 0.15, -0.045, 0.045),
+                                    text=PLocalizer.WardrobeTattoos,
+                                    text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.035,
+                                    pos=(0.88, 0, 1.24), command=self.setMode, extraArgs=['tattoos'])}
         self.previewFrame = DirectFrame(parent=self, relief=DGG.GROOVE,
                                         frameColor=(0.16, 0.15, 0.13, 1),
                                         frameSize=(-0.23, 0.23, -0.35, 0.35),
@@ -126,14 +141,18 @@ class ClothingPage(InventoryPage.InventoryPage):
             self.selectedSlot = slots[0][0]
 
     def getSlots(self):
+        if self.mode == 'tattoos':
+            return list(self.TattooSlots)
         return list(self.ClothingSlots if self.mode == 'garb' else self.JewelrySlots)
 
     def setMode(self, mode):
-        if mode not in ('garb', 'trinkets') or mode == self.mode:
+        if mode not in ('garb', 'trinkets', 'tattoos') or mode == self.mode:
             return
         self.mode = mode
         self.selectedItem = None
         self.createSlotButtons()
+        if mode == 'tattoos':
+            self.requestWardrobe()
         self.refreshItems()
 
     def selectSlot(self, slot):
@@ -167,6 +186,17 @@ class ClothingPage(InventoryPage.InventoryPage):
     def filterJewelry(jewelry, slot):
         return [int(uid) for uid in jewelry if ClothingPage.getJewelrySlot(uid) == slot]
 
+    @staticmethod
+    def filterTattoos(tattoos, slot):
+        return [uid for uid in tattoos if uid in TattooGlobals.tattoos and
+                TattooGlobals.tattoos[uid][0] == slot]
+
+    def setTattoos(self, tattoos):
+        self.tattoos = list(tattoos)
+        self.tattoosLoaded = True
+        if not getattr(self, 'destroyed', False):
+            self.refreshItems()
+
     def setWardrobe(self, clothing, jewelry):
         self.clothing = [tuple(item[:3]) for item in clothing if len(item) >= 2]
         self.jewelry = list(jewelry)
@@ -178,6 +208,8 @@ class ClothingPage(InventoryPage.InventoryPage):
         if not hasattr(base, 'localAvatar') or not base.localAvatar:
             return
         base.localAvatar.sendUpdate('requestWardrobe', [])
+        if self.mode == 'tattoos':
+            base.localAvatar.sendUpdate('requestWardrobeTattoos', [])
 
     def show(self):
         InventoryPage.InventoryPage.show(self)
@@ -271,15 +303,19 @@ class ClothingPage(InventoryPage.InventoryPage):
         self.itemRows = []
         if not hasattr(self, 'itemFrame'):
             return
-        if not self.wardrobeLoaded:
+        loaded = self.tattoosLoaded if self.mode == 'tattoos' else self.wardrobeLoaded
+        if not loaded:
             rows = [(PLocalizer.WardrobeLoading, None)]
         elif self.mode == 'garb':
             rows = [(self.getClothingLabel(uid, colorId), (uid, colorId))
                     for uid, colorId in self.filterClothing(self.clothing, self.selectedSlot)]
-        else:
+        elif self.mode == 'trinkets':
             rows = [(self.getJewelryLabel(uid), uid)
                     for uid in self.filterJewelry(self.jewelry, self.selectedSlot)]
-        if self.wardrobeLoaded and not rows:
+        else:
+            rows = [(TattooGlobals.tattoos[uid][3], uid)
+                    for uid in self.filterTattoos(self.tattoos, self.selectedSlot)]
+        if loaded and not rows:
             rows = [(PLocalizer.TailorEmptyWardrobe, None)]
         wornItem = self.getWornItem()
         for index, (label, item) in enumerate(rows):
@@ -330,6 +366,13 @@ class ClothingPage(InventoryPage.InventoryPage):
                 item = ClothingGlobals.getItemById(uid)
                 if item and item[1] == getattr(clothes, model) and item[2] == getattr(clothes, texture) and colorId == getattr(clothes, color):
                     return (uid, colorId)
+        elif self.mode == 'tattoos':
+            fieldName = TattooGlobals.TattooZoneFields[self.selectedSlot]
+            worn = getattr(style, 'get' + fieldName)()
+            if worn[0]:
+                for uid in self.filterTattoos(self.tattoos, self.selectedSlot):
+                    if TattooGlobals.tattoos[uid][1] == worn[0]:
+                        return uid
         else:
             for slotId, label in self.JewelrySlots:
                 if slotId == self.selectedSlot:
@@ -367,7 +410,7 @@ class ClothingPage(InventoryPage.InventoryPage):
             button['frameColor'] = activeColor if slotId == self.selectedSlot else inactiveColor
         available = self.selectedItem is not None
         self.equipButton['state'] = DGG.NORMAL if available else DGG.DISABLED
-        canRemove = self.mode == 'trinkets' or self.canRemoveClothing()
+        canRemove = self.mode != 'garb' or self.canRemoveClothing()
         self.removeButton['state'] = DGG.NORMAL if canRemove else DGG.DISABLED
         if self.mode == 'garb' and self.selectedSlot in self.ClothingMinimum:
             self.status['text'] = self.ClothingMinimum[self.selectedSlot]
@@ -392,6 +435,8 @@ class ClothingPage(InventoryPage.InventoryPage):
         if self.mode == 'garb':
             uid, colorId = self.selectedItem
             base.localAvatar.sendUpdate('requestWardrobeClothing', [uid, colorId, self.selectedSlot])
+        elif self.mode == 'tattoos':
+            base.localAvatar.sendUpdate('requestWardrobeTattoo', [self.selectedSlot, self.selectedItem])
         else:
             base.localAvatar.sendUpdate('requestWardrobeJewelry', [self.selectedSlot, self.selectedItem])
         self.requestWardrobe()
@@ -403,6 +448,8 @@ class ClothingPage(InventoryPage.InventoryPage):
             if not self.canRemoveClothing():
                 return
             base.localAvatar.sendUpdate('requestWardrobeClothing', [0, 0, self.selectedSlot])
+        elif self.mode == 'tattoos':
+            base.localAvatar.sendUpdate('requestWardrobeTattoo', [self.selectedSlot, -1])
         else:
             base.localAvatar.sendUpdate('requestWardrobeJewelry', [self.selectedSlot, -1])
         self.selectedItem = None

@@ -1179,6 +1179,9 @@ dclass DistributedPlayerPirate : DistributedPlayer, DistributedBattleAvatar, Hum
   responseWardrobe(uint32 [][], int32 []) ownrecv;
   requestWardrobeClothing(uint32, uint8, uint8) ownsend airecv;
   requestWardrobeJewelry(uint8, int32) ownsend airecv;
+  requestWardrobeTattoos() ownsend airecv;
+  responseWardrobeTattoos(int32 []) ownrecv;
+  requestWardrobeTattoo(uint8, int32) ownsend airecv;
 };
 
 dclass PiratesMagicWordManager : MagicWordManager {

@@ -402,15 +402,159 @@ class TattooTests(AccessoriesShopTests):
         self.shop.requestTattooList(self.avatar.doId)
         return self.responses('responseTattooList')[-1][1]
 
-    def expectedDNA(self, uid):
+    def delayTattooWrites(self):
+        pending = []
+        send = self.manager.sendUpdate
+
+        def delay(field, args):
+            if field in ('requestTattooAddDB', 'requestTattooDeleteDB'):
+                pending.append((field, args))
+            else:
+                send(field, args)
+
+        self.manager.sendUpdate = delay
+        return pending, send
+
+    def test_failed_pending_purchase_cannot_be_equipped_and_resyncs(self):
+        self.openParlor()
+        uid, = storeTattoos(SHOP_ID, TattooGlobals.ZONE2)
+        pending, send = self.delayTattooWrites()
+        self.shop.requestTattoo([uid], [], 0)
+        self.assertEqual(self.gold(), 10000 - TattooGlobals.tattoos[uid][4])
+        self.shop.requestTattooEquip([[TattooGlobals.ZONE2, uid]])
+        self.assertEqual(self.avatar.getTattooZone2()[0], 0)
+        self.assertIsNone(self.avatar.getUpdate('setTattoos'))
+
+        _, args = pending.pop()
+        context, avatarId, _, tattooId, _, _ = args
+        self.manager.responseTattooAddDB(context, 0, avatarId, tattooId)
+        self.assertEqual(self.gold(), 10000)
+        self.assertEqual(self.openParlor(), [-1])
+        self.assertEqual(self.avatar.getTattooZone2()[0], 0)
+        self.assertEqual(self.avatar.getUpdate('setTattoos')[6:12], list(self.avatar.getTattooZone2()))
+        self.assertEqual(self.lastSaleResponse(), RejectCode.TIMEOUT)
+
+    def test_successful_pending_purchase_equips_only_after_persistence(self):
+        self.openParlor()
+        uid, = storeTattoos(SHOP_ID, TattooGlobals.ZONE2)
+        pending, send = self.delayTattooWrites()
+        self.shop.requestTattoo([uid], [], 0)
+        self.shop.requestTattooEquip([[TattooGlobals.ZONE2, uid]])
+        self.assertEqual(self.avatar.getTattooZone2()[0], 0)
+        field, args = pending.pop()
+        send(field, args)
+        self.assertEqual(self.avatar.getTattooZone2()[0], TattooGlobals.tattoos[uid][1])
+        self.assertEqual(self.openParlor(), [uid])
+        self.assertEqual(self.gold(), 10000 - TattooGlobals.tattoos[uid][4])
+
+    def test_multiple_pending_writes_do_not_release_equip_after_first_reply(self):
+        self.openParlor()
+        first, second = storeTattoos(SHOP_ID, TattooGlobals.ZONE2, 2)
+        pending, send = self.delayTattooWrites()
+        self.shop.requestTattoo([first, second], [], 0)
+        self.shop.requestTattooEquip([[TattooGlobals.ZONE2, second]])
+        field, args = pending.pop(0)
+        send(field, args)
+        self.assertIsNone(self.avatar.getUpdate('setTattoos'))
+        _, args = pending.pop()
+        context, avatarId, _, tattooId, _, _ = args
+        self.manager.responseTattooAddDB(context, 0, avatarId, tattooId)
+        self.assertEqual(self.openParlor(), [first])
+        self.assertEqual(self.gold(), 10000 - TattooGlobals.tattoos[first][4])
+        self.assertEqual(self.avatar.getTattooZone2()[0], 0)
+        self.assertIsNotNone(self.avatar.getUpdate('setTattoos'))
+
+    def test_stale_list_cannot_restore_sold_tattoo(self):
+        self.openParlor()
+        uid, = storeTattoos(SHOP_ID, TattooGlobals.ZONE2)
+        self.shop.requestTattoo([uid], [], 0)
+        send = self.manager.sendUpdate
+        delayed = []
+        self.manager.sendUpdate = lambda field, args: (
+            delayed.append((field, args)) if field == 'requestTattooListDB' else send(field, args))
+        results = []
+        self.manager.getTattoos(self.avatar.doId, results.append)
+        _, args = delayed.pop()
+        self.shop.requestTattoo([], [uid], 0)
+        self.manager.responseTattooList(args[0], [uid])
+        self.assertEqual(results, [])
+        field, args = delayed.pop()
+        send(field, args)
+        self.assertEqual(results, [[]])
+        self.shop.requestTattooEquip([[TattooGlobals.ZONE2, uid]])
+        self.assertEqual(self.avatar.getTattooZone2()[0], 0)
+
+    def test_reconnect_keeps_existing_refund_behavior_without_equipping_replacement(self):
+        self.openParlor()
+        uid, = storeTattoos(SHOP_ID, TattooGlobals.ZONE2)
+        pending, send = self.delayTattooWrites()
+        self.shop.requestTattoo([uid], [], 0)
+        self.shop.requestTattooEquip([[TattooGlobals.ZONE2, uid]])
+        savedGold = self.gold()
+        self.manager._AvatarAccessoriesManagerAI__handleAvatarExit(self.avatar.doId)
+        del self.air.doId2do[self.avatar.doId]
+        self.air.inventoryManager.getInventory.side_effect = lambda avatarId: None
+        replacement = FakePirate(self.avatar.doId, 'm')
+        self.inventory = FakeInventory(savedGold)
+        self.air.doId2do[replacement.doId] = replacement
+        self.air.inventoryManager.getInventory.side_effect = lambda avatarId: self.inventory
+        _, args = pending.pop()
+        context, avatarId, _, tattooId, _, _ = args
+        self.manager.responseTattooAddDB(context, 0, avatarId, tattooId)
+        self.assertEqual(self.gold(), 10000)
+        self.assertEqual(replacement.getTattooZone2()[0], 0)
+        replacement.sendUpdate.assert_not_called()
+        self.assertEqual(self.openParlor(), [-1])
+
+    def test_rejected_purchase_and_equip_resync_without_charging(self):
+        self.openParlor()
+        uid, = storeTattoos(SHOP_ID, TattooGlobals.ZONE2)
+        self.inventory.setGoldInPocket(0)
+        self.shop.requestTattoo([uid], [], 0)
+        self.assertEqual(self.gold(), 0)
+        self.assertIsNotNone(self.avatar.getUpdate('setTattoos'))
+        self.avatar.sendUpdate.reset_mock()
+        self.shop.requestTattooEquip([[TattooGlobals.ZONE2, uid]])
+        self.assertEqual(self.avatar.getTattooZone2()[0], 0)
+        self.assertEqual(self.avatar.getUpdate('setTattoos')[6:12], list(self.avatar.getTattooZone2()))
+        self.assertEqual(self.gold(), 0)
+
+    def expectedDNA(self, uid, gender='m'):
         # the same math as TattooStoreGUI.closePanel...
         tattoo = TattooGlobals.tattoos[uid]
-        offsetx, offsety, scale, rotate = tattoo[5]
+        offsetx, offsety, scale, rotate = tattoo[5 if gender == 'm' else 6]
         S = 1 / float(scale)
         Vm = (math.sin(rotate * math.pi / 180.0), math.cos(rotate * math.pi / 180.0))
         Vn = (Vm[1], -Vm[0])
         F = (-(Vn[0] * S * offsetx + Vn[1] * S * offsety) + 0.5, -(Vm[0] * S * offsetx + Vm[1] * S * offsety) + 0.5)
         return [tattoo[1], F[0], F[1], S, rotate, 0]
+
+    def test_sea_chest_rewears_persisted_tattoos_without_purchasing_again(self):
+        from tests.pirates.pirate.test_player_pirate_ai import makePlayer
+
+        self.openParlor()
+        uid, = storeTattoos(SHOP_ID, TattooGlobals.ZONE2)
+        self.shop.requestTattoo([uid], [], 0)
+        gold = self.gold()
+        player = makePlayer()
+        HumanDNAAI.__init__(player, 'f')
+        player.doId = self.avatar.doId
+        player.air = self.air
+        player.DISLid = 123
+        self.air.doId2do[player.doId] = player
+        self.manager.tattoos.clear()
+        player.requestWardrobeTattoos()
+        player.sendUpdateToAvatarId.assert_called_once_with(player.doId, 'responseWardrobeTattoos', [[uid]])
+        player.requestWardrobeTattoo(TattooGlobals.ZONE2, uid)
+        for value, expected in zip(player.getTattooZone2(), self.expectedDNA(uid, 'f')):
+            self.assertAlmostEqual(value, expected, places=4)
+        player.requestWardrobeTattoo(TattooGlobals.ZONE2, -1)
+        self.assertEqual(player.getTattooZone2()[0], 0)
+        self.manager.tattoos.clear()
+        player.requestWardrobeTattoo(TattooGlobals.ZONE2, uid)
+        self.assertEqual(player.getTattooZone2()[0], TattooGlobals.tattoos[uid][1])
+        self.assertEqual(self.ud.accessoriesDB.getWardrobe(player.doId)['tattoos'], [uid])
+        self.assertEqual(self.gold(), gold)
 
     def test_buy_equip_and_sell(self):
         self.assertEqual(self.openParlor(), [-1])

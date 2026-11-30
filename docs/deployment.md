@@ -118,6 +118,17 @@ every client only after the servers are ready. The client agent does not reject
 a DC hash mismatch, so a partial rollout can instead cause misleading field or
 protocol errors.
 
+The sea-chest Tattoos tab adds `requestWardrobeTattoos`,
+`responseWardrobeTattoos` and `requestWardrobeTattoo`. It leaves the existing
+clothing/jewelry wardrobe payloads and shop tattoo fields unchanged, but these
+additional DC fields still require the synchronized rollout above. Owned tattoo
+storage and the persisted tattoo DNA fields are unchanged; no database
+migration or new assets are required. The tab restores the out-of-shop changes
+documented in the [April 15, 2010 release notes](https://piratesonline.fandom.com/wiki/POTCO_Release_Notes_-_2010#April_15,_2010),
+not a 2007 feature. Select a body slot and an owned tattoo, then **Wear**, or use
+**Remove** to clear that slot without giving up ownership. The client waits for
+the server's appearance update rather than changing the local pirate first.
+
 ## Potion loot rollout
 
 Deploy the compatibility fix together with the original potion-drop change;

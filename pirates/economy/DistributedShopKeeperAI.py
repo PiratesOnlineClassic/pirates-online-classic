@@ -1,7 +1,6 @@
-import math
 import string
 
-from panda3d.core import ConfigVariableBool, Vec2
+from panda3d.core import ConfigVariableBool
 from direct.distributed.DistributedObjectAI import DistributedObjectAI
 from direct.directnotify import DirectNotifyGlobal
 from otp.uberdog.RejectCode import RejectCode
@@ -742,41 +741,10 @@ class DistributedShopKeeperAI(DistributedObjectAI):
     # Tattoo parlor:
 
     # tattoo zone -> the HumanDNA field the zone is stored in.
-    TattooZoneFields = {
-        TattooGlobals.ZONE1: 'TattooChest',
-        TattooGlobals.ZONE2: 'TattooZone2',
-        TattooGlobals.ZONE3: 'TattooZone3',
-        TattooGlobals.ZONE4: 'TattooZone4'}
+    TattooZoneFields = TattooGlobals.TattooZoneFields
 
     def __getTattooDNA(self, gender, uid):
-        # the same values TattooStoreGUI.closePanel gives the avatar's DNA...
-        tattoo = TattooGlobals.tattoos.get(uid)
-        if tattoo is not None:
-            if gender == 'm':
-                offsetIndex = 5
-            else:
-                offsetIndex = 6
-
-            offsetx = tattoo[offsetIndex][0]
-            offsety = tattoo[offsetIndex][1]
-            scale = tattoo[offsetIndex][2]
-            rotate = tattoo[offsetIndex][3]
-            tattooId = tattoo[1]
-        else:
-            offsetx = 0
-            offsety = 0
-            scale = 1.0
-            rotate = 0
-            tattooId = 0
-
-        S = Vec2(1 / float(scale), 1 / float(scale))
-        Iv = Vec2(offsetx, offsety)
-        Vm = Vec2(math.sin(rotate * math.pi / 180.0), math.cos(rotate * math.pi / 180.0))
-        Vms = Vec2(Vm[0] * S[0], Vm[1] * S[1])
-        Vn = Vec2(Vm[1], -Vm[0])
-        Vns = Vec2(Vn[0] * S[0], Vn[1] * S[1])
-        F = Vec2(-Vns.dot(Iv) + 0.5, -Vms.dot(Iv) + 0.5)
-        return [tattooId, F[0], F[1], S[0], rotate, 0]
+        return TattooGlobals.getTattooDNA(gender, uid)
 
     def __isWearingTattoo(self, avatar, uid):
         tattoo = TattooGlobals.tattoos[uid]
@@ -811,6 +779,20 @@ class DistributedShopKeeperAI(DistributedObjectAI):
         # tattoos is sent [-1] instead...
         self.sendUpdateToAvatarId(avatarId, 'responseTattooList', [avatarId, tattoos])
 
+    def __resyncTattoos(self, avatarId):
+        avatar = self.air.doId2do.get(avatarId)
+        if avatar:
+            avatar.d_setTattoos()
+
+    def __rejectTattoo(self, avatarId, message, **kwargs):
+        self.__rejectAccessories(avatarId, message, **kwargs)
+        self.__resyncTattoos(avatarId)
+
+    def __handleTattooChanged(self, avatar, success, currency, refund):
+        self.__handleWardrobeChanged(avatar.doId, success, currency, refund, 'requestTattoo')
+        if not success and self.air.doId2do.get(avatar.doId) is avatar:
+            self.__resyncTattoos(avatar.doId)
+
     def requestTattoo(self, purchases, selling, currencyType=0):
         if currencyType not in (0, 1):
             avatarId = self.air.getAvatarIdFromSender()
@@ -819,11 +801,13 @@ class DistributedShopKeeperAI(DistributedObjectAI):
                 avatarId=avatarId,
                 currencyType=currencyType)
 
+            self.__resyncTattoos(avatarId)
             return
 
         storeType, shopId, currency = self.__getTattooStore(currencyType)
         avatar, inventory = self.__getStoreAvatar('requestTattoo', storeType)
         if not inventory:
+            self.__resyncTattoos(self.air.getAvatarIdFromSender())
             return
 
         avatarId = avatar.doId
@@ -842,7 +826,7 @@ class DistributedShopKeeperAI(DistributedObjectAI):
         takeOff = []
         for uid in selling:
             if uid not in TattooGlobals.tattoos or uid not in tattoos or uid in sold:
-                self.__rejectAccessories(avatarId, 'Received requestTattoo sell for a tattoo the avatar does not own!',
+                self.__rejectTattoo(avatarId, 'Received requestTattoo sell for a tattoo the avatar does not own!',
                     uid=uid)
 
                 return
@@ -856,7 +840,7 @@ class DistributedShopKeeperAI(DistributedObjectAI):
         for uid in purchases:
             if uid not in TattooGlobals.tattoos or uid not in storeItems or uid in tattoos or uid in bought or \
                     not self.__isHolidayItemAvailable(TattooGlobals.tattoos[uid][7]):
-                self.__rejectAccessories(avatarId, 'Received requestTattoo buy for a tattoo this shop does not sell!',
+                self.__rejectTattoo(avatarId, 'Received requestTattoo buy for a tattoo this shop does not sell!',
                     uid=uid)
 
                 return
@@ -868,6 +852,7 @@ class DistributedShopKeeperAI(DistributedObjectAI):
             count = len([uid for uid in remaining if uid in TattooGlobals.tattoos and TattooGlobals.tattoos[uid][0] == zone])
             if count > PiratesGlobals.WARDROBE_LIMIT_TATTOO:
                 self.d_makeSaleResponse(avatarId, RejectCode.OVERFLOW)
+                self.__resyncTattoos(avatarId)
                 return
 
         # tattoos are bought back at a quarter of their value, see TattooStoreGUI.setPage...
@@ -877,7 +862,7 @@ class DistributedShopKeeperAI(DistributedObjectAI):
         totalGain = sum(gains.values())
         currentMoney = self.__getCurrency(inventory, currency)
         if totalCost > currentMoney + totalGain:
-            self.__rejectAccessories(avatarId, 'Received requestTattoo buy for tattoos the avatar can not afford!',
+            self.__rejectTattoo(avatarId, 'Received requestTattoo buy for tattoos the avatar can not afford!',
                 currentMoney=currentMoney, totalCost=totalCost)
 
             return
@@ -886,13 +871,13 @@ class DistributedShopKeeperAI(DistributedObjectAI):
 
         for uid in sold:
             self.air.accessoriesManager.removeTattoo(avatarId, uid, refund=gains[uid],
-                callback=lambda success, uid=uid: self.__handleWardrobeChanged(avatarId, success,
-                    currency, -gains[uid], 'requestTattoo'))
+                callback=lambda success, uid=uid: self.__handleTattooChanged(avatar, success,
+                    currency, -gains[uid]))
 
         for uid in bought:
             self.air.accessoriesManager.addTattoo(avatarId, uid, cost=prices[uid], location=shopId,
-                callback=lambda success, uid=uid: self.__handleWardrobeChanged(avatarId, success,
-                    currency, prices[uid], 'requestTattoo'))
+                callback=lambda success, uid=uid: self.__handleTattooChanged(avatar, success,
+                    currency, prices[uid]))
 
         if takeOff:
             empty = self.__getTattooDNA(avatar.getGender(), 0)
@@ -928,6 +913,7 @@ class DistributedShopKeeperAI(DistributedObjectAI):
 
         avatar, inventory = self.__getStoreAvatar('requestTattooEquip', storeType)
         if not inventory:
+            self.__resyncTattoos(self.air.getAvatarIdFromSender())
             return
 
         avatarId = avatar.doId
@@ -945,7 +931,7 @@ class DistributedShopKeeperAI(DistributedObjectAI):
         for zone, uid in tattoos:
             fieldName = self.TattooZoneFields.get(zone)
             if not fieldName:
-                self.__rejectAccessories(avatarId, 'Received requestTattooEquip for an unknown zone!',
+                self.__rejectTattoo(avatarId, 'Received requestTattooEquip for an unknown zone!',
                     zone=zone)
 
                 return
@@ -954,7 +940,7 @@ class DistributedShopKeeperAI(DistributedObjectAI):
             if uid != -1:
                 tattoo = TattooGlobals.tattoos.get(uid)
                 if not tattoo or tattoo[0] != zone or uid not in owned:
-                    self.__rejectAccessories(avatarId, 'Received requestTattooEquip for a tattoo the avatar does not own!',
+                    self.__rejectTattoo(avatarId, 'Received requestTattooEquip for a tattoo the avatar does not own!',
                         uid=uid, zone=zone)
 
                     return

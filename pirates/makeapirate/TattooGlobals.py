@@ -1,3 +1,5 @@
+import math
+
 from pirates.piratesbase import PLocalizer
 from pirates.piratesbase import PiratesGlobals
 from panda3d.core import *
@@ -142,6 +144,32 @@ ZONE5 = 4
 ZONE6 = 5
 ZONE7 = 6
 ZONE8 = 7
+TattooZoneFields = {
+    ZONE1: 'TattooChest',
+    ZONE2: 'TattooZone2',
+    ZONE3: 'TattooZone3',
+    ZONE4: 'TattooZone4'}
+
+
+def getTattooDNA(gender, uid):
+    tattoo = tattoos.get(uid)
+    if tattoo is None:
+        offsetx, offsety, scale, rotate = 0, 0, 1.0, 0
+        tattooId = 0
+    else:
+        offsetx, offsety, scale, rotate = tattoo[5 if gender == 'm' else 6]
+        tattooId = tattoo[1]
+
+    S = Vec2(1 / float(scale), 1 / float(scale))
+    Iv = Vec2(offsetx, offsety)
+    Vm = Vec2(math.sin(rotate * math.pi / 180.0), math.cos(rotate * math.pi / 180.0))
+    Vms = Vec2(Vm[0] * S[0], Vm[1] * S[1])
+    Vn = Vec2(Vm[1], -Vm[0])
+    Vns = Vec2(Vn[0] * S[0], Vn[1] * S[1])
+    F = Vec2(-Vns.dot(Iv) + 0.5, -Vms.dot(Iv) + 0.5)
+    return [tattooId, F[0], F[1], S[0], rotate, 0]
+
+
 ZONE1_START = 0
 ZONE2_START = 10000
 ZONE3_START = 20000

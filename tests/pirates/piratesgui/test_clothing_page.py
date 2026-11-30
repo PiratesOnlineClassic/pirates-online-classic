@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from pirates.makeapirate import ClothingGlobals
+from pirates.makeapirate import ClothingGlobals, TattooGlobals
 from pirates.piratesgui.ClothingPage import ClothingPage
 
 
@@ -35,6 +35,44 @@ def test_filter_jewelry_handles_male_and_female_slot_ids():
     assert ClothingPage.filterJewelry(owned, 0) == [0, 80000]
     assert ClothingPage.filterJewelry(owned, 1) == [10000, 90004]
     assert ClothingPage.filterJewelry(owned, 7) == [150001]
+
+def test_tattoo_slots_filter_owned_ids_and_use_authoritative_appearance(monkeypatch):
+    page = ClothingPage.__new__(ClothingPage)
+    page.mode = 'tattoos'
+    page.selectedSlot = TattooGlobals.ZONE2
+    arm = next(uid for uid, item in TattooGlobals.tattoos.items() if item[0] == TattooGlobals.ZONE2)
+    chest = next(uid for uid, item in TattooGlobals.tattoos.items() if item[0] == TattooGlobals.ZONE1)
+    page.tattoos = [arm, chest, -1, 999999]
+    assert ClothingPage.filterTattoos(page.tattoos, TattooGlobals.ZONE2) == [arm]
+    style = SimpleNamespace(getTattooZone2=lambda: TattooGlobals.getTattooDNA('m', arm))
+    monkeypatch.setattr(builtins, 'base', SimpleNamespace(localAvatar=SimpleNamespace(style=style)), raising=False)
+    assert page.getWornItem() == arm
+    style.getTattooZone2 = lambda: TattooGlobals.getTattooDNA('m', -1)
+    assert page.getWornItem() is None
+
+
+def test_tattoo_equip_and_removal_send_requests_without_mutating_style(monkeypatch):
+    updates = []
+    avatar = SimpleNamespace(sendUpdate=lambda field, args: updates.append((field, args)))
+    monkeypatch.setattr(builtins, 'base', SimpleNamespace(localAvatar=avatar), raising=False)
+    page = ClothingPage.__new__(ClothingPage)
+    page.mode = 'tattoos'
+    page.selectedSlot = TattooGlobals.ZONE2
+    page.selectedItem = next(uid for uid, item in TattooGlobals.tattoos.items()
+                             if item[0] == TattooGlobals.ZONE2)
+    page.itemRows = []
+    page.equipSelected()
+    assert updates == [
+        ('requestWardrobeTattoo', [TattooGlobals.ZONE2, page.selectedItem]),
+        ('requestWardrobe', []),
+        ('requestWardrobeTattoos', [])]
+    updates.clear()
+    page.removeSelected()
+    assert updates == [
+        ('requestWardrobeTattoo', [TattooGlobals.ZONE2, -1]),
+        ('requestWardrobe', []),
+        ('requestWardrobeTattoos', [])]
+    assert page.selectedItem is None
 
 
 def test_trinket_slots_match_the_jewelry_equip_protocol():
@@ -129,6 +167,7 @@ class Style:
     def getJewelryZone6(self): return [0, 0, 0]
     def getJewelryZone7(self): return [0, 0, 0]
     def getJewelryZone8(self): return [0, 0, 0]
+    def getTattooChest(self): return [0, 0.5, 0.5, 1, 0, 0]
 
 class Avatar:
     def __init__(self):
@@ -140,7 +179,7 @@ class Avatar:
 
 base.localAvatar = Avatar()
 builtins.localAvatar = base.localAvatar
-from pirates.makeapirate import ClothingGlobals
+from pirates.makeapirate import ClothingGlobals, TattooGlobals
 from panda3d.core import Camera, Texture
 from pirates.piratesgui import ClothingPage as clothingPageModule
 class PreviewBuffer:
@@ -183,10 +222,28 @@ page.selectSlot(ClothingGlobals.SHIRT)
 page.selectItem((shirt, 2))
 page.equipSelected()
 assert ('requestWardrobeClothing', [shirt, 2, ClothingGlobals.SHIRT]) in base.localAvatar.updates
+page.setMode('tattoos')
+assert len(page.slotButtons) == 4
+assert base.localAvatar.updates[-1] == ('requestWardrobeTattoos', [])
+assert page.itemRows[0]['state'] == 'disabled'
+tattoo = next(uid for uid, item in TattooGlobals.tattoos.items() if item[0] == TattooGlobals.ZONE1)
+page.setTattoos([tattoo])
+assert len(page.itemRows) == 1 and page.itemRows[0]['state'] == 'normal'
+assert '(Equipped)' not in page.itemRows[0]['text']
+page.selectItem(tattoo)
+page.equipSelected()
+assert ('requestWardrobeTattoo', [TattooGlobals.ZONE1, tattoo]) in base.localAvatar.updates
+base.localAvatar.style.getTattooChest = lambda: TattooGlobals.getTattooDNA('m', tattoo)
+base.messenger.send('tattooUpdate')
+assert '(Equipped)' in page.itemRows[0]['text']
+page.removeSelected()
+assert ('requestWardrobeTattoo', [TattooGlobals.ZONE1, -1]) in base.localAvatar.updates
 page.destroy()
 assert previewBuffers[-1].destroyed
 page.setWardrobe([[shirt, 2, 1]], [80000])
 assert page.clothing == [(shirt, 2, 1)]
+page.setTattoos([])
+assert page.tattoos == []
 base.destroy()
 """
     env = os.environ.copy()

@@ -27,7 +27,7 @@ from pirates.world.DistributedGAInteriorAI import DistributedGAInteriorAI
 from pirates.uberdog.UberDogGlobals import InventoryCategory, InventoryType, getNumRespecType
 from pirates.economy import EconomyGlobals
 from pirates.economy.AvatarAccessoriesManagerAI import getClothingGender, getJewelryGender
-from pirates.makeapirate import ClothingGlobals, JewelryGlobals
+from pirates.makeapirate import ClothingGlobals, JewelryGlobals, TattooGlobals
 from pirates.battle import WeaponGlobals
 from pirates.reputation import ReputationGlobals
 from pirates.piratesbase import Freebooter
@@ -778,6 +778,54 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
             self.d_setJewelry()
 
         self.air.accessoriesManager.getJewelry(self.doId, jewelryLoaded)
+
+    def requestWardrobeTattoos(self):
+        if not self._isSenderSelf('requestWardrobeTattoos') or self.air.doId2do.get(self.doId) is not self:
+            return
+
+        def tattoosLoaded(tattoos):
+            if self.air.doId2do.get(self.doId) is self:
+                self.sendUpdateToAvatarId(self.doId, 'responseWardrobeTattoos', [tattoos])
+
+        self.air.accessoriesManager.getTattoos(self.doId, tattoosLoaded)
+
+    def requestWardrobeTattoo(self, zone, uid):
+        if not self._isSenderSelf('requestWardrobeTattoo'):
+            return
+        if not hasattr(self, 'wardrobeTattooRequests'):
+            self.wardrobeTattooRequests = {}
+        serial = self.wardrobeTattooRequests.get(zone, 0) + 1
+        self.wardrobeTattooRequests[zone] = serial
+
+        if not self.canChangeWardrobe():
+            self.rejectWardrobeChange(self.WardrobeBusyMessage)
+            return
+
+        fieldName = TattooGlobals.TattooZoneFields.get(zone)
+        item = TattooGlobals.tattoos.get(uid)
+        if not fieldName or (uid != -1 and (not item or item[0] != zone)):
+            self.air.logPotentialHacker(message='Received invalid requestWardrobeTattoo!',
+                targetAvId=self.doId, uid=uid, zone=zone)
+            self.rejectWardrobeChange(self.WardrobeInvalidMessage)
+            return
+
+        def tattoosLoaded(tattoos):
+            if self.air.doId2do.get(self.doId) is not self or \
+                    self.wardrobeTattooRequests.get(zone) != serial:
+                return
+            if not self.canChangeWardrobe():
+                self.rejectWardrobeChange(self.WardrobeBusyMessage)
+                return
+            if uid != -1 and uid not in tattoos:
+                self.air.writeServerEvent('wardrobe-equip-rejected', avId=self.doId,
+                    reason='not-owned', uid=uid, zone=zone)
+                self.rejectWardrobeChange(self.WardrobeMissingMessage)
+                return
+
+            getattr(self, 'set' + fieldName)(*TattooGlobals.getTattooDNA(self.getGender(), uid))
+            self.d_setTattoos()
+
+        self.air.accessoriesManager.getTattoos(self.doId, tattoosLoaded)
 
     def requestCurrentAmmo(self, skillId):
         if skillId:

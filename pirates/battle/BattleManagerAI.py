@@ -162,16 +162,18 @@ class BattleManagerAI(BattleManagerBase):
 
             return False
 
-        # The pistol aim animation is an unranked protocol skill. The combat
-        # tray only starts it after Take Aim is learned and a shot is ready.
-        if skillId == EnemySkills.PISTOL_CHARGE:
+        # Charge animations do not use the underlying attack or its resources.
+        chargeRequirement = WeaponGlobals.getChargeAnimationRequirement(skillId)
+        if chargeRequirement:
+            category, requiredSkill = chargeRequirement
             inventory = avatar.getInventory()
             volley = WeaponGlobals.getWeaponVolley(currentWeaponId)
             return bool(not ammoSkillId and
-                WeaponGlobals.getWeaponCategory(currentWeaponId) == WeaponGlobals.FIREARM and
+                WeaponGlobals.getWeaponCategory(currentWeaponId) == category and
                 FreebooterAI.canUseWeapon(avatar, WeaponGlobals.getRepId(currentWeaponId)) and
-                inventory and inventory.getStackQuantity(InventoryType.PistolTakeAim) > 1 and
-                FreebooterAI.canUseSkill(avatar, InventoryType.PistolTakeAim) and
+                inventory and (not requiredSkill or (
+                    inventory.getStackQuantity(requiredSkill) > 1 and
+                    FreebooterAI.canUseSkill(avatar, requiredSkill))) and
                 (not volley or self.getVolleyShots(avatar) < volley))
 
         # reloading is not a skill of the weapon itself, the combat tray
@@ -331,7 +333,7 @@ class BattleManagerAI(BattleManagerBase):
         if self.isPlayerSkillHandledElsewhere(skillId):
             return
 
-        if skillId == EnemySkills.PISTOL_CHARGE:
+        if WeaponGlobals.getChargeAnimationRequirement(skillId):
             return
 
         inventory = avatar.getInventory()
@@ -459,8 +461,9 @@ class BattleManagerAI(BattleManagerBase):
         if self.isReloadSkill(avatar, skillId):
             return self._otherSkillResult(avatar, None, skillId, ammoSkillId, [], timestamp, pos, charge)
 
-        if skillId == EnemySkills.PISTOL_CHARGE and not ammoSkillId and \
-                WeaponGlobals.getWeaponCategory(currentWeaponId) == WeaponGlobals.FIREARM:
+        chargeRequirement = WeaponGlobals.getChargeAnimationRequirement(skillId)
+        if chargeRequirement and not ammoSkillId and \
+                WeaponGlobals.getWeaponCategory(currentWeaponId) == chargeRequirement[0]:
             return self._otherSkillResult(avatar, None, skillId, 0, [], timestamp, pos, charge)
 
         repId = WeaponGlobals.getRepId(currentWeaponId)

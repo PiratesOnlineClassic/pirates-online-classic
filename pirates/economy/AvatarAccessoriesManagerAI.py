@@ -121,6 +121,7 @@ class AvatarAccessoriesManagerAI(DistributedObjectGlobalAI):
         self.tattoos.pop(avatarId, None)
         self.bumpWardrobeRevision(avatarId, 'clothing')
         self.bumpWardrobeRevision(avatarId, 'jewelry')
+        self.bumpWardrobeRevision(avatarId, 'tattoos')
 
     def getWardrobeRevision(self, avatarId, category):
         if not hasattr(self, 'wardrobeRevisions'):
@@ -367,11 +368,25 @@ class AvatarAccessoriesManagerAI(DistributedObjectGlobalAI):
     # Tattoos:
 
     def getTattoos(self, avatarId, callback, useCache=False):
+        if self.waitForWardrobeChanges(avatarId, 'tattoos',
+                lambda: self.getTattoos(avatarId, callback)):
+            return
+
         if useCache and avatarId in self.tattoos:
             callback(list(self.tattoos[avatarId]))
             return
 
+        revision = self.getWardrobeRevision(avatarId, 'tattoos')
+        loadedAvatar = self.air.doId2do.get(avatarId)
+
         def handleTattoos(tattoos):
+            if loadedAvatar is not None and self.air.doId2do.get(avatarId) is not loadedAvatar:
+                return
+
+            if revision != self.getWardrobeRevision(avatarId, 'tattoos'):
+                self.getTattoos(avatarId, callback)
+                return
+
             self.cacheWardrobe(self.tattoos, avatarId, list(tattoos))
             callback(list(tattoos))
 
@@ -382,12 +397,17 @@ class AvatarAccessoriesManagerAI(DistributedObjectGlobalAI):
         self.handleResponse(context, tattoos)
 
     def addTattoo(self, avatarId, tattooId, cost=0, location=0, callback=None):
+        self.beginWardrobeChange(avatarId, 'tattoos')
+
         def handleAdded(success, avatarId, tattooId):
             if not success:
                 self.tattoos.pop(avatarId, None)
 
-            if callback:
-                callback(bool(success))
+            try:
+                if callback:
+                    callback(bool(success))
+            finally:
+                self.finishWardrobeChange(avatarId, 'tattoos')
 
         tattoos = self.tattoos.get(avatarId)
         if tattoos is not None and tattooId not in tattoos:
@@ -400,12 +420,17 @@ class AvatarAccessoriesManagerAI(DistributedObjectGlobalAI):
         self.handleResponse(context, success, avatarId, tattooId)
 
     def removeTattoo(self, avatarId, tattooId, refund=0, callback=None):
+        self.beginWardrobeChange(avatarId, 'tattoos')
+
         def handleRemoved(success, avatarId, tattooId):
             if not success:
                 self.tattoos.pop(avatarId, None)
 
-            if callback:
-                callback(bool(success))
+            try:
+                if callback:
+                    callback(bool(success))
+            finally:
+                self.finishWardrobeChange(avatarId, 'tattoos')
 
         tattoos = self.tattoos.get(avatarId)
         if tattoos is not None and tattooId in tattoos:

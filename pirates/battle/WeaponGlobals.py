@@ -2432,6 +2432,17 @@ __staffChargeSkills = {
 def getChargeSkill(skillId):
     return __staffChargeSkills.get(skillId)
 
+__chargeAnimationRequirements = {
+    EnemySkills.PISTOL_CHARGE: (FIREARM, InventoryType.PistolTakeAim),
+    EnemySkills.GRENADE_CHARGE: (GRENADE, InventoryType.GrenadeLongVolley),
+    EnemySkills.STAFF_FIZZLE: (STAFF, None)}
+__chargeAnimationRequirements.update({
+    animation: (STAFF, skillId) for skillId, animation in __staffChargeSkills.items()})
+
+
+def getChargeAnimationRequirement(skillId):
+    return __chargeAnimationRequirements.get(skillId)
+
 
 def getAIProjectileAirTime(distance):
     return max(min(distance * 0.04, 2.6), 1.2)

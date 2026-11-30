@@ -6,7 +6,6 @@ from otp.avatar.DistributedAvatarAI import DistributedAvatarAI
 from pirates.battle.WeaponBaseBase import WeaponBaseBase
 from pirates.battle import WeaponGlobals
 from pirates.battle import EnemyGlobals
-from pirates.battle.EnemySkills import EnemySkills
 from pirates.piratesbase import PiratesGlobals
 from pirates.world.DistributedGameAreaAI import DistributedGameAreaAI
 
@@ -58,7 +57,8 @@ class WeaponBaseAI(WeaponBaseBase):
         if not avatar:
             return
 
-        if skillId == EnemySkills.PISTOL_CHARGE and self is not avatar:
+        chargeAnimation = WeaponGlobals.getChargeAnimationRequirement(skillId) is not None
+        if chargeAnimation and self is not avatar:
             return
 
         # skills used with the avatar's own weapons are validated, and their costs
@@ -75,7 +75,7 @@ class WeaponBaseAI(WeaponBaseBase):
         # specified in this update is valid. because, if their is no target then the client is
         # just requesting targeted skill for no target. the skill's result includes the result
         # for every target in the area of the skill, the client predicts all of them at once...
-        if self is avatar and skillId == EnemySkills.PISTOL_CHARGE:
+        if self is avatar and chargeAnimation:
             targetId, areaIdList = 0, []
         target = self.air.doId2do.get(targetId) if targetId else None
         if target is not None and self is avatar and not self.air.battleMgr.isPlayerSkillHandledElsewhere(skillId):

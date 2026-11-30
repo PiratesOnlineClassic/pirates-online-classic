@@ -441,6 +441,85 @@ class PistolAimTests(BattleFixture):
 
 
 @unittest.skipUnless(HAVE_RESOURCES, 'the game resources are required')
+class ChargeAnimationTests(BattleFixture):
+
+    def setUp(self):
+        super().setUp()
+        self.player = self.makePlayer(weaponId=InventoryType.GrenadeWeaponL1,
+            stacks={InventoryType.GrenadeLongVolley: 2})
+        self.air.getAvatarIdFromSender = lambda: self.player.doId
+
+    def requestAnimation(self, skillId, ammoId=0, targetId=0, areaIds=()):
+        self.player.requestTargetedSkill(skillId, ammoId, WeaponGlobals.RESULT_HIT,
+            targetId, list(areaIds), 0, [0, 0, 0], 0)
+
+    def test_grenade_charge_is_visual_only(self):
+        enemy = self.makeEnemy()
+        self.requestAnimation(EnemySkills.GRENADE_CHARGE, targetId=enemy.doId, areaIds=[enemy.doId])
+        field, result = self.player.sendUpdate.call_args.args
+        self.assertEqual(field, 'useTargetedSkill')
+        self.assertEqual(result[:5], [EnemySkills.GRENADE_CHARGE, 0, WeaponGlobals.RESULT_HIT, 0, []])
+        self.assertEqual(enemy.hp, enemy.maxHp)
+        self.assertEqual(self.manager.getVolleyShots(self.player), 0)
+        self.assertEqual(self.player.mojo, 100)
+        self.assertNotIn(EnemySkills.GRENADE_CHARGE, self.player.skillRechargeTimes)
+        observer = SimpleNamespace(isLocal=lambda: False, playSkillMovie=Mock(),
+            currentTarget=None, playHitSound=Mock())
+        DistributedTargetableObject.useTargetedSkill(observer, *result)
+        observer.playSkillMovie.assert_called_once_with(EnemySkills.GRENADE_CHARGE, 0,
+            WeaponGlobals.RESULT_HIT, 0, 0)
+
+    def test_staff_charge_and_fizzle_are_broadcast(self):
+        self.player.currentWeaponId = InventoryType.WandWeaponL1
+        skills = (InventoryType.StaffWither, InventoryType.StaffSoulFlay,
+            InventoryType.StaffPestilence, InventoryType.StaffHellfire,
+            InventoryType.StaffBanish, InventoryType.StaffDesolation)
+        for skill in skills:
+            self.player.inventory.stacks[skill] = 2
+            animation = WeaponGlobals.getChargeSkill(skill)
+            with self.subTest(skill=skill):
+                self.requestAnimation(animation)
+                self.assertEqual(self.player.sendUpdate.call_args.args[1][:5],
+                    [animation, 0, WeaponGlobals.RESULT_HIT, 0, []])
+                self.assertEqual(self.player.mojo, 100)
+                self.assertNotIn(animation, self.player.skillRechargeTimes)
+                observer = SimpleNamespace(isLocal=lambda: False, playSkillMovie=Mock(),
+                    currentTarget=None, playHitSound=Mock())
+                DistributedTargetableObject.useTargetedSkill(observer, *self.player.sendUpdate.call_args.args[1])
+                observer.playSkillMovie.assert_called_once_with(animation, 0, WeaponGlobals.RESULT_HIT, 0, 0)
+        self.requestAnimation(EnemySkills.STAFF_FIZZLE)
+        result = self.player.sendUpdate.call_args.args[1]
+        self.assertEqual(result[0], EnemySkills.STAFF_FIZZLE)
+        observer = SimpleNamespace(isLocal=lambda: False, playSkillMovie=Mock(),
+            currentTarget=None, playHitSound=Mock())
+        DistributedTargetableObject.useTargetedSkill(observer, *result)
+        observer.playSkillMovie.assert_called_once_with(EnemySkills.STAFF_FIZZLE, 0,
+            WeaponGlobals.RESULT_HIT, 0, 0)
+
+    def test_charge_requires_correct_weapon_learned_skill_and_no_ammo_payload(self):
+        self.player.inventory.stacks[InventoryType.GrenadeLongVolley] = 1
+        self.requestAnimation(EnemySkills.GRENADE_CHARGE)
+        self.player.inventory.stacks[InventoryType.GrenadeLongVolley] = 2
+        self.requestAnimation(EnemySkills.GRENADE_CHARGE, ammoId=InventoryType.GrenadeExplosion)
+        self.player.weaponVolley = (WeaponGlobals.getWeaponVolley(self.player.currentWeaponId), None, 0)
+        self.requestAnimation(EnemySkills.GRENADE_CHARGE)
+        self.player.weaponVolley = (0, None, 0)
+        self.requestAnimation(EnemySkills.STAFF_SOULFLAY_CHARGE)
+        self.player.currentWeaponId = InventoryType.WandWeaponL1
+        self.requestAnimation(EnemySkills.STAFF_SOULFLAY_CHARGE)
+        self.requestAnimation(EnemySkills.GRENADE_CHARGE)
+        self.player.sendUpdate.assert_not_called()
+
+    def test_animation_cannot_be_requested_on_another_avatar(self):
+        other = self.makePlayer(doId=101, weaponId=InventoryType.WandWeaponL1)
+        for animation in (EnemySkills.GRENADE_CHARGE, EnemySkills.STAFF_SOULFLAY_CHARGE,
+                EnemySkills.STAFF_FIZZLE):
+            with self.subTest(animation=animation):
+                other.requestTargetedSkill(animation, 0, WeaponGlobals.RESULT_HIT, 0, [], 0, [0, 0, 0], 0)
+        other.sendUpdate.assert_not_called()
+
+
+@unittest.skipUnless(HAVE_RESOURCES, 'the game resources are required')
 class ComboChainTests(BattleFixture):
 
     def setUp(self):

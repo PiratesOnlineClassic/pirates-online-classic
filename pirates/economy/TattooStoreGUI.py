@@ -526,53 +526,16 @@ class TattooStoreGUI(DirectFrame):
         camera.setHpr(self.initialCamHpr)
         equips = []
         gender = localAvatar.style.getGender()
-        offsetIndex = 5
-        if gender == 'm':
-            offsetIndex = 5
-        else:
-            offsetIndex = 6
         for type in list(self.equipRequests.keys()):
             equip = self.equipRequests.get(type)
             if equip is not None:
                 zone = equip[0]
                 uid = equip[1]
-                tattooId = equip[2]
-                tattoo = TattooGlobals.tattoos.get(uid)
-                if tattoo is not None:
-                    equips.append([
-                        zone,
-                        uid])
-                    offsetx = tattoo[offsetIndex][0]
-                    offsety = tattoo[offsetIndex][1]
-                    scale = tattoo[offsetIndex][2]
-                    rotate = tattoo[offsetIndex][3]
-                    tattooId = tattoo[1]
-                    color = 0
-                else:
-                    equips.append([
-                        zone,
-                        -1])
-                    offsetx = 0
-                    offsety = 0
-                    scale = 1.0
-                    rotate = 0
-                    color = 0
-                    tattooId = 0
-                S = Vec2(1 / float(scale), 1 / float(scale))
-                Iv = Vec2(offsetx, offsety)
-                Vm = Vec2(sin(rotate * pi / 180.0), cos(rotate * pi / 180.0))
-                Vms = Vec2(Vm[0] * S[0], Vm[1] * S[1])
-                Vn = Vec2(Vm[1], -Vm[0])
-                Vns = Vec2(Vn[0] * S[0], Vn[1] * S[1])
-                F = Vec2(-Vns.dot(Iv) + 0.5, -Vms.dot(Iv) + 0.5)
-                if zone == TattooGlobals.ZONE1:
-                    localAvatar.style.setTattooChest(tattooId, F[0], F[1], S[0], rotate, color)
-                elif zone == TattooGlobals.ZONE2:
-                    localAvatar.style.setTattooZone2(tattooId, F[0], F[1], S[0], rotate, color)
-                elif zone == TattooGlobals.ZONE3:
-                    localAvatar.style.setTattooZone3(tattooId, F[0], F[1], S[0], rotate, color)
-                elif zone == TattooGlobals.ZONE4:
-                    localAvatar.style.setTattooZone4(tattooId, F[0], F[1], S[0], rotate, color)
+                uid = uid if uid in TattooGlobals.tattoos else -1
+                equips.append([zone, uid])
+                fieldName = TattooGlobals.TattooZoneFields.get(zone)
+                if fieldName:
+                    getattr(localAvatar.style, 'set' + fieldName)(*TattooGlobals.getTattooDNA(gender, uid))
 
         if len(equips) > 0:
             self.npc.sendRequestTattooEquip(equips)

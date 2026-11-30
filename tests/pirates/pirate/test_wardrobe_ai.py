@@ -6,10 +6,10 @@ from panda3d.direct import DCFile, DCPacker
 
 from tests import REPO_ROOT
 from tests.pirates.pirate.test_player_pirate_ai import makePlayer
-from tests.pirates.economy.test_accessories_shop_ai import storeClothing, storeJewelry
+from tests.pirates.economy.test_accessories_shop_ai import storeClothing, storeJewelry, storeTattoos, SHOP_ID
 from pirates.economy.AvatarAccessoriesManagerAI import AvatarAccessoriesManagerAI, packClothing
 from pirates.economy.DistributedShopKeeperAI import DistributedShopKeeperAI
-from pirates.makeapirate import ClothingGlobals, JewelryGlobals
+from pirates.makeapirate import ClothingGlobals, JewelryGlobals, TattooGlobals
 from pirates.pirate import AvatarTypes
 from pirates.pirate.HumanDNAAI import HumanDNAAI
 
@@ -44,6 +44,119 @@ class WardrobeTests(unittest.TestCase):
     def respondJewelry(self, items):
         context = self.manager.sendUpdate.call_args[0][1][0]
         self.manager.responseJewelryList(context, items)
+
+    def respondTattoos(self, items):
+        context = self.manager.sendUpdate.call_args.args[1][0]
+        self.manager.responseTattooList(context, items)
+
+    def test_tattoo_list_and_equip_protocol_round_trip(self):
+        uid, = storeTattoos(SHOP_ID, TattooGlobals.ZONE2)
+        self.player.requestWardrobeTattoos()
+        self.respondTattoos([uid])
+        self.player.sendUpdateToAvatarId.assert_called_once_with(
+            self.player.doId, 'responseWardrobeTattoos', [[uid]])
+        dc = DCFile()
+        root = os.path.join(str(REPO_ROOT), 'astron', 'dclass')
+        self.assertTrue(dc.read(os.path.join(root, 'otp.dc')))
+        self.assertTrue(dc.read(os.path.join(root, 'pirates.dc')))
+        dclass = dc.getClassByName('DistributedPlayerPirate')
+        for fieldName, values in [
+                ('requestWardrobeTattoos', []),
+                ('responseWardrobeTattoos', [[uid]]),
+                ('responseWardrobeTattoos', [[]]),
+                ('requestWardrobeTattoo', [TattooGlobals.ZONE2, uid]),
+                ('requestWardrobeTattoo', [TattooGlobals.ZONE2, -1])]:
+            field = dclass.getFieldByName(fieldName)
+            if fieldName == 'responseWardrobeTattoos':
+                self.assertTrue(field.isOwnrecv())
+            else:
+                self.assertTrue(field.isOwnsend())
+                self.assertTrue(field.isAirecv())
+            self.assertFalse(field.isBroadcast())
+            packer = DCPacker()
+            packer.beginPack(field)
+            field.packArgs(packer, values)
+            self.assertTrue(packer.endPack(), fieldName)
+            unpacker = DCPacker()
+            unpacker.setUnpackData(packer.getBytes())
+            unpacker.beginUnpack(field)
+            self.assertEqual(list(field.unpackArgs(unpacker)), values)
+            self.assertTrue(unpacker.endUnpack())
+
+    def test_owned_tattoos_equip_and_remove_each_slot_for_both_genders(self):
+        for gender in ('m', 'f'):
+            self.player.setGender(gender)
+            for zone, fieldName in TattooGlobals.TattooZoneFields.items():
+                uid, = storeTattoos(SHOP_ID, zone)
+                self.player.requestWardrobeTattoo(zone, uid)
+                self.respondTattoos([uid])
+                self.assertEqual(list(getattr(self.player, 'get' + fieldName)()),
+                    TattooGlobals.getTattooDNA(gender, uid))
+                fields = [call.args[0] for call in self.player.sendUpdate.call_args_list]
+                self.assertIn('set' + fieldName, fields)
+                self.assertIn('setTattoos', fields)
+                self.player.requestWardrobeTattoo(zone, -1)
+                self.respondTattoos([uid])
+                self.assertEqual(list(getattr(self.player, 'get' + fieldName)()),
+                    TattooGlobals.getTattooDNA(gender, -1))
+                self.assertEqual(self.manager.tattoos[self.player.doId], [uid])
+        self.player.air.systemMessage.assert_not_called()
+
+    def test_tattoo_rejects_other_sender_wrong_slot_and_unowned_item(self):
+        uid, = storeTattoos(SHOP_ID, TattooGlobals.ZONE2)
+        self.player.air.getAvatarIdFromSender.return_value += 1
+        self.player.requestWardrobeTattoos()
+        self.player.requestWardrobeTattoo(TattooGlobals.ZONE2, uid)
+        self.manager.sendUpdate.assert_not_called()
+        self.player.air.getAvatarIdFromSender.return_value = self.player.doId
+        self.player.requestWardrobeTattoo(TattooGlobals.ZONE3, uid)
+        self.player.requestWardrobeTattoo(255, -1)
+        self.manager.sendUpdate.assert_not_called()
+        self.player.requestWardrobeTattoo(TattooGlobals.ZONE2, uid)
+        self.respondTattoos([])
+        self.player.sendUpdate.assert_not_called()
+        self.assertEqual(self.player.air.systemMessage.call_count, 3)
+        self.player.air.writeServerEvent.assert_called_once()
+
+    def test_pending_failed_tattoo_purchase_does_not_authorize_wardrobe_equip(self):
+        uid, = storeTattoos(SHOP_ID, TattooGlobals.ZONE2)
+        self.manager.addTattoo(self.player.doId, uid)
+        context = self.manager.sendUpdate.call_args.args[1][0]
+        self.player.requestWardrobeTattoo(TattooGlobals.ZONE2, uid)
+        self.assertEqual(self.manager.sendUpdate.call_count, 1)
+        self.manager.responseTattooAddDB(context, 0, self.player.doId, uid)
+        self.assertEqual(self.manager.sendUpdate.call_args.args[0], 'requestTattooListDB')
+        self.respondTattoos([])
+        self.player.sendUpdate.assert_not_called()
+        self.player.air.writeServerEvent.assert_called_once()
+
+    def test_newer_tattoo_removal_wins_over_delayed_equip(self):
+        uid, = storeTattoos(SHOP_ID, TattooGlobals.ZONE2)
+        self.player.requestWardrobeTattoo(TattooGlobals.ZONE2, uid)
+        first = self.manager.sendUpdate.call_args.args[1][0]
+        self.player.requestWardrobeTattoo(TattooGlobals.ZONE2, -1)
+        self.respondTattoos([uid])
+        self.manager.responseTattooList(first, [uid])
+        self.assertEqual(self.player.getTattooZone2()[0], 0)
+        self.assertEqual(sum(call.args[0] == 'setTattoos'
+            for call in self.player.sendUpdate.call_args_list), 1)
+
+    def test_tattoo_load_rechecks_state_and_disconnect(self):
+        uid, = storeTattoos(SHOP_ID, TattooGlobals.ZONE2)
+        self.player.gameFSM.getCurrentOrNextState.return_value = 'NPCInteract'
+        self.player.requestWardrobeTattoo(TattooGlobals.ZONE2, uid)
+        self.manager.sendUpdate.assert_not_called()
+        self.player.gameFSM.getCurrentOrNextState.return_value = 'LandRoam'
+        self.player.requestWardrobeTattoo(TattooGlobals.ZONE2, uid)
+        self.player.gameFSM.getCurrentOrNextState.return_value = 'Death'
+        self.respondTattoos([uid])
+        self.player.sendUpdate.assert_not_called()
+        self.assertEqual(self.player.air.systemMessage.call_count, 2)
+        self.player.gameFSM.getCurrentOrNextState.return_value = 'LandRoam'
+        self.player.requestWardrobeTattoo(TattooGlobals.ZONE2, uid)
+        self.player.air.doId2do.pop(self.player.doId)
+        self.respondTattoos([uid])
+        self.player.sendUpdate.assert_not_called()
 
     def test_lists_and_protocol_pack(self):
         self.player.requestWardrobe()

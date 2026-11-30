@@ -27,16 +27,18 @@ open the Quests page in your sea chest and make the quest active.
 
 Train weapon skills from the Skills page in your sea chest. When you use a
 learned pistol Take Aim skill, nearby players can see the aiming animation;
-aiming does not itself fire a shot. Switching cannon ammunition starts a reload
-before the next shot.
+aiming does not itself fire a shot. Grenade charging and wand spell charging
+and fizzles are also visible to nearby players. Switching cannon ammunition
+starts a reload before the next shot.
 
-## Garb and trinkets
+## Garb, trinkets and tattoos
 
 Open the sea chest with `Tab`, then choose the clothing icon on its side tray.
 The Garb page lists owned hats, shirts, vests, coats, pants, belts and shoes by
 slot; select an item and choose **Wear**. The Trinkets page lists owned jewelry
-for brow, ear, nose, mouth and hand slots. The center preview shows your pirate;
-the slot buttons flank it, and the selected slot's owned items appear below.
+for brow, ear, nose, mouth and hand slots. The Tattoos page lists owned tattoos
+for the chest, arms and face. The center preview shows your pirate; the slot
+buttons flank it, and the selected slot's owned items appear below.
 **Remove** clears a removable slot; pants and a female pirate's starting shirt
 cannot be removed. Wearing or removing an item updates the pirate's appearance.
 
