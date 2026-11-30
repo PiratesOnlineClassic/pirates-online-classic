@@ -29,6 +29,7 @@ class TeleportOperationFSM(FSM):
 
         self.teleportZone = None
         self.teleportHandler = None
+        self.completed = False
 
         # just incase the avatar disconnects before we can complete the teleport
         # process, handle cleanup appropriately...
