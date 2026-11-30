@@ -494,11 +494,14 @@ class DistributedShipAI(PosHprBroadcasterAI, DistributedMovingObjectAI, Distribu
         avatar.b_setCrewShipId(0)
         self.air.worldGridManager.clearAvatarInterest(self.getParentObj(), avatar)
 
-        # properly handle disabling the ship when no players remain on it:
+        # properly handle disabling the ship when no players remain on it.
+        # The ship must keep a parent: Astron silently drops the AI of an object
+        # moved to (0, 0), so the AI would never hear the ship being deleted and
+        # would later reuse a stale ship without its cannons, wheel or sails...
         if len(self.crew) == 0 and self.PutAwayWhenEmpty:
             self.b_setGameState('PutAway', 0)
             self.b_setDeploy(0)
-            self.b_setLocation(0, 0)
+            self.b_setLocation(self.parentId, 0)
 
     def handleChildArrive(self, childObj, zoneId):
         if isinstance(childObj, DistributedPlayerPirateAI):
