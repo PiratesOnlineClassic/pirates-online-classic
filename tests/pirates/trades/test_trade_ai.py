@@ -4,6 +4,7 @@ from unittest.mock import Mock
 
 from otp.uberdog.RejectCode import RejectCode
 from pirates.economy.EconomyGlobals import ItemId
+from pirates.piratesbase import PLocalizer
 from pirates.trades.TradeAI import LocalTrade, TradeAI
 from pirates.trades.TradeManagerAI import TradeManagerAI
 from pirates.uberdog.UberDogGlobals import InventoryType
@@ -78,11 +79,50 @@ class TradeAITests(unittest.TestCase):
 
     def test_giving_more_than_owned_or_untradable_is_rejected(self):
         self.sendAs(1, 'requestChangeGiving', [[InventoryType.GoldInPocket, 101]])
-        self.trade.sendUpdateToAvatarId.assert_called_with(1, 'rejectChangeGiving', [RejectCode.HAS_NONE_OF_THAT_TYPE])
+        self.trade.sendUpdateToAvatarId.assert_any_call(1, 'rejectChangeGiving', [RejectCode.HAS_NONE_OF_THAT_TYPE])
+        self.assertEqual(self.air.systemMessage.call_count, 1)
+        self.air.systemMessage.assert_called_with(
+            PLocalizer.TradeOfferNotOwned, self.trade.GetPuppetConnectionChannel(1))
 
         self.sendAs(1, 'requestChangeGiving', [[InventoryType.CutlassRep, 1]])
-        self.trade.sendUpdateToAvatarId.assert_called_with(1, 'rejectChangeGiving', [RejectCode.CONTENT_TYPE_NOT_ALLOWED])
+        self.trade.sendUpdateToAvatarId.assert_any_call(1, 'rejectChangeGiving', [RejectCode.CONTENT_TYPE_NOT_ALLOWED])
+        self.air.systemMessage.assert_called_with(
+            PLocalizer.TradeOfferNotTradable, self.trade.GetPuppetConnectionChannel(1))
         self.assertEqual(self.trade.firstAvatarGiving, [])
+
+    def test_rejected_offer_restores_the_senders_authoritative_offer(self):
+        gold = InventoryType.GoldInPocket
+        self.trade.firstAvatarGiving = [[gold, 20]]
+        self.sendAs(1, 'requestChangeGiving', [[gold, 101]])
+
+        self.trade.sendUpdateToAvatarId.assert_any_call(1, 'setFirstAvatarGiving', [[[gold, 20]]])
+        self.assertEqual(self.trade.firstAvatarGiving, [[gold, 20]])
+        self.assertEqual(self.trade.secondAvatarGiving, [])
+
+        self.trade.secondAvatarGiving = [[ItemId.POTION_1, 1]]
+        self.sendAs(2, 'requestChangeGiving', [[ItemId.POTION_1, 3]])
+        self.trade.sendUpdateToAvatarId.assert_any_call(
+            2, 'setSecondAvatarGiving', [[[ItemId.POTION_1, 1]]])
+        self.assertEqual(self.trade.secondAvatarGiving, [[ItemId.POTION_1, 1]])
+
+    def test_finished_trade_rejects_status_with_actionable_feedback(self):
+        self.trade.finished = True
+        self.sendAs(2, 'requestChangeStatus', 1)
+
+        self.trade.sendUpdateToAvatarId.assert_called_once_with(
+            2, 'rejectChangeStatus', [RejectCode.TRADE_NOT_ACTIVE])
+        self.assertEqual(self.air.systemMessage.call_count, 1)
+        self.air.systemMessage.assert_called_with(
+            PLocalizer.TradeNotActive, self.trade.GetPuppetConnectionChannel(2))
+
+    def test_offer_rejected_when_inventory_is_unavailable(self):
+        self.air.doId2do[1] = makeAvatar(1, None)
+        self.sendAs(1, 'requestChangeGiving', [[InventoryType.GoldInPocket, 1]])
+
+        self.trade.sendUpdateToAvatarId.assert_any_call(
+            1, 'rejectChangeGiving', [RejectCode.NO_INVENTORY])
+        self.air.systemMessage.assert_called_once_with(
+            PLocalizer.TradeOfferNoInventory, self.trade.GetPuppetConnectionChannel(1))
 
     def test_pouches_can_not_be_traded(self):
         self.assertFalse(self.trade.isTradableType(InventoryType.PistolPouchL1))
@@ -107,6 +147,7 @@ class TradeAITests(unittest.TestCase):
         self.trade.sendUpdateToAvatarId.assert_any_call(1, 'tradeCompleted', [])
         self.trade.sendUpdateToAvatarId.assert_any_call(2, 'tradeCompleted', [])
         self.air.tradeMgr.removeTrade.assert_called_once_with(500)
+        self.air.systemMessage.assert_not_called()
 
     def test_trade_fails_if_receiver_cannot_hold_items(self):
         self.firstInventory.stacks[ItemId.POTION_1] = 3
@@ -116,7 +157,75 @@ class TradeAITests(unittest.TestCase):
 
         self.assertEqual(self.secondInventory.stacks[ItemId.POTION_1], 2)
         self.trade.sendUpdateToAvatarId.assert_any_call(1, 'tradeFailed', [])
+        self.trade.sendUpdateToAvatarId.assert_any_call(2, 'tradeFailed', [])
+        self.assertEqual(self.air.systemMessage.call_count, 2)
+        self.air.systemMessage.assert_any_call(
+            PLocalizer.TradeFailedFullSelf, self.trade.GetPuppetConnectionChannel(1))
+        self.air.systemMessage.assert_any_call(
+            PLocalizer.TradeFailedFullOther, self.trade.GetPuppetConnectionChannel(2))
         self.air.tradeMgr.removeTrade.assert_called_once_with(500)
+
+    def test_trade_reports_full_inventory_from_the_other_side(self):
+        gold = InventoryType.GoldInPocket
+        self.secondInventory.stacks[gold] = 65000
+        self.sendAs(1, 'requestChangeGiving', [[gold, 1]])
+        self.sendAs(1, 'requestChangeStatus', 1)
+        self.sendAs(2, 'requestChangeStatus', 1)
+
+        self.assertEqual(self.firstInventory.stacks[gold], 100)
+        self.assertEqual(self.secondInventory.stacks[gold], 65000)
+        self.air.systemMessage.assert_any_call(
+            PLocalizer.TradeFailedFullOther, self.trade.GetPuppetConnectionChannel(1))
+        self.air.systemMessage.assert_any_call(
+            PLocalizer.TradeFailedFullSelf, self.trade.GetPuppetConnectionChannel(2))
+
+    def test_outgoing_items_make_room_for_incoming_items(self):
+        self.firstInventory.stacks[ItemId.POTION_1] = 3
+        self.sendAs(1, 'requestChangeGiving', [[ItemId.POTION_1, 1]])
+        self.sendAs(2, 'requestChangeGiving', [[ItemId.POTION_1, 1]])
+        self.sendAs(1, 'requestChangeStatus', 1)
+        self.sendAs(2, 'requestChangeStatus', 1)
+
+        self.assertEqual(self.firstInventory.stacks[ItemId.POTION_1], 3)
+        self.assertEqual(self.secondInventory.stacks[ItemId.POTION_1], 2)
+        self.trade.sendUpdateToAvatarId.assert_any_call(1, 'tradeCompleted', [])
+        self.air.systemMessage.assert_not_called()
+
+    def test_completion_revalidates_offers_and_reports_whose_items_changed(self):
+        self.sendAs(1, 'requestChangeGiving', [[InventoryType.GoldInPocket, 40]])
+        self.firstInventory.stacks[InventoryType.GoldInPocket] = 5
+        self.sendAs(1, 'requestChangeStatus', 1)
+        self.sendAs(2, 'requestChangeStatus', 1)
+
+        self.assertEqual(self.firstInventory.stacks[InventoryType.GoldInPocket], 5)
+        self.assertEqual(self.secondInventory.stacks[InventoryType.GoldInPocket], 10)
+        self.assertEqual(self.air.systemMessage.call_count, 2)
+        self.air.systemMessage.assert_any_call(
+            PLocalizer.TradeFailedMissingSelf, self.trade.GetPuppetConnectionChannel(1))
+        self.air.systemMessage.assert_any_call(
+            PLocalizer.TradeFailedMissingOther, self.trade.GetPuppetConnectionChannel(2))
+        self.trade.sendUpdateToAvatarId.assert_any_call(1, 'tradeFailed', [])
+        self.trade.sendUpdateToAvatarId.assert_any_call(2, 'tradeFailed', [])
+
+    def test_completion_with_missing_partner_notifies_only_present_pirate(self):
+        del self.air.doId2do[2]
+        self.trade.completeTrade()
+
+        self.assertEqual(self.air.systemMessage.call_count, 1)
+        self.air.systemMessage.assert_called_with(
+            PLocalizer.TradeFailedPartnerGone, self.trade.GetPuppetConnectionChannel(1))
+        self.trade.sendUpdateToAvatarId.assert_called_once_with(1, 'tradeFailed', [])
+
+    def test_completion_reports_unavailable_partner_inventory(self):
+        self.air.doId2do[2] = makeAvatar(2, None)
+        self.trade.completeTrade()
+
+        self.air.systemMessage.assert_any_call(
+            PLocalizer.TradeFailedInventoryOther, self.trade.GetPuppetConnectionChannel(1))
+        self.air.systemMessage.assert_any_call(
+            PLocalizer.TradeFailedInventorySelf, self.trade.GetPuppetConnectionChannel(2))
+        self.trade.sendUpdateToAvatarId.assert_any_call(1, 'tradeFailed', [])
+        self.trade.sendUpdateToAvatarId.assert_any_call(2, 'tradeFailed', [])
 
     def test_remove_trade_cancels(self):
         self.sendAs(2, 'requestRemoveTrade')
@@ -126,6 +235,16 @@ class TradeAITests(unittest.TestCase):
         # a second request is ignored once the trade is finished
         self.sendAs(1, 'requestRemoveTrade')
         self.air.tradeMgr.removeTrade.assert_called_once_with(500)
+
+    def test_nonparticipant_cannot_cancel_trade_and_receives_reason(self):
+        self.sendAs(3, 'requestRemoveTrade')
+
+        self.trade.sendUpdateToAvatarId.assert_called_once_with(
+            3, 'rejectRemoveTrade', [RejectCode.NOT_YOUR_TRADE])
+        self.air.systemMessage.assert_called_once_with(
+            PLocalizer.TradeRemoveNotYours, self.trade.GetPuppetConnectionChannel(3))
+        self.air.tradeMgr.removeTrade.assert_not_called()
+        self.assertFalse(self.trade.finished)
 
 
 class TradeManagerAITests(unittest.TestCase):

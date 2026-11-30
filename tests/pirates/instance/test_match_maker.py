@@ -15,7 +15,7 @@ if not hasattr(builtins, 'base'):
 # WeaponGlobals needs game resources which are not available to the tests...
 sys.modules.setdefault('pirates.battle.WeaponGlobals', MagicMock())
 
-from pirates.piratesbase import PiratesGlobals
+from pirates.piratesbase import PLocalizer, PiratesGlobals
 from pirates.world import GameTypeGlobals
 from pirates.instance import DistributedMatchMakerUD as udModule
 from pirates.instance.DistributedMatchMakerUD import DistributedMatchMakerUD
@@ -45,7 +45,7 @@ class MatchMakerUDTests(unittest.TestCase):
 
     def setUp(self):
         self.air = SimpleNamespace(netMessenger=Mock(), getAvatarIdFromSender=Mock(return_value=0),
-            dclassesByName=MagicMock())
+            dclassesByName=MagicMock(), systemMessage=Mock())
         self.mm = DistributedMatchMakerUD(self.air)
         self.mm.MinPlayersOverride = 0
         self.mm.WantCrossDistrict = True
@@ -75,16 +75,31 @@ class MatchMakerUDTests(unittest.TestCase):
         self.assertIn(1, self.mm.requests)
         self.assertEqual(self.sentTo(1, 'requestActivityAccepted'), [[]])
         self.assertEqual(self.mm.matches, {})
+        self.air.systemMessage.assert_not_called()
 
     def test_unsupported_activity_fails(self):
         self.request(1, gameCategory=PiratesGlobals.GAME_TYPE_HSA)
         self.assertNotIn(1, self.mm.requests)
         self.assertEqual(self.sentTo(1, 'lookoutMatchFailed'), [[False]])
+        self.assertEqual(self.air.systemMessage.call_count, 1)
+        self.air.systemMessage.assert_called_with(
+            PLocalizer.LookoutUnsupportedActivity, self.mm.GetPuppetConnectionChannel(1))
+
+    def test_unsupported_mode_fails_with_reason(self):
+        self.request(1, gameType=999)
+        self.assertNotIn(1, self.mm.requests)
+        self.assertEqual(self.sentTo(1, 'lookoutMatchFailed'), [[False]])
+        self.assertEqual(self.air.systemMessage.call_count, 1)
+        self.air.systemMessage.assert_called_with(
+            PLocalizer.LookoutUnsupportedMode, self.mm.GetPuppetConnectionChannel(1))
 
     def test_free_player_cannot_request_paid_game(self):
         self.mm.requestActivity(1, TEAM_BATTLE, PVP, [], [], SHARD_A, 1)
         self.assertNotIn(1, self.mm.requests)
         self.assertEqual(self.sentTo(1, 'lookoutMatchFailed'), [[False]])
+        self.assertEqual(self.air.systemMessage.call_count, 1)
+        self.air.systemMessage.assert_called_with(
+            PLocalizer.LookoutAccessDenied, self.mm.GetPuppetConnectionChannel(1))
 
     def test_battle_match_found_joined_and_created(self):
         self.request(1)
@@ -109,6 +124,7 @@ class MatchMakerUDTests(unittest.TestCase):
 
         self.mm.instanceRemoved(match.matchId, SHARD_A, 5000)
         self.assertEqual(self.mm.matches, {})
+        self.air.systemMessage.assert_not_called()
 
     def test_stale_match_id_is_ignored(self):
         self.request(1)
@@ -139,6 +155,8 @@ class MatchMakerUDTests(unittest.TestCase):
         self.assertIn(2, self.mm.requests)
         self.assertEqual(self.mm.requests[1].matchId, 0)
         self.assertGreater(self.mm.requests[1].skipUntil, 0)
+        self.air.systemMessage.assert_called_once_with(
+            PLocalizer.LookoutTooFewPlayers, self.mm.GetPuppetConnectionChannel(2))
 
     def test_skip_with_clear_removes_request(self):
         self.request(1)
@@ -162,6 +180,8 @@ class MatchMakerUDTests(unittest.TestCase):
 
         match._LookoutMatch__joinTimedOut(None)
         self.assertEqual(self.sentTo(3, 'lookoutMatchFailed'), [[False]])
+        self.air.systemMessage.assert_any_call(
+            PLocalizer.LookoutJoinTimeout, self.mm.GetPuppetConnectionChannel(3))
         self.assertNotIn(3, self.mm.requests)
 
         # avatar 2 wanted at least 3 players, the others go back to searching...
@@ -194,12 +214,32 @@ class MatchMakerUDTests(unittest.TestCase):
         self.mm.instanceCreated(match.matchId, SHARD_A, 0)
         self.assertEqual(self.sentTo(1, 'lookoutMatchFailed'), [[True]])
         self.assertEqual(self.mm.requests[1].matchId, 0)
+        self.assertEqual(self.air.systemMessage.call_count, 2)
+        self.air.systemMessage.assert_any_call(
+            PLocalizer.LookoutCreateFailed, self.mm.GetPuppetConnectionChannel(1))
+
+    def test_creation_timeout_reports_reason_and_requeues(self):
+        self.request(1)
+        self.request(2)
+        match = self.getOnlyMatch()
+        for avatarId in (1, 2):
+            self.fromAvatar(avatarId)
+            self.mm.requestJoin(match.matchId)
+
+        match._LookoutMatch__createTimedOut(None)
+        self.assertEqual(self.sentTo(1, 'lookoutMatchFailed'), [[True]])
+        self.assertEqual(self.mm.requests[1].matchId, 0)
+        self.assertEqual(self.air.systemMessage.call_count, 2)
+        self.air.systemMessage.assert_any_call(
+            PLocalizer.LookoutCreateTimeout, self.mm.GetPuppetConnectionChannel(1))
 
     def test_cancel_request(self):
         self.request(1)
         self.fromAvatar(1)
         self.mm.cancelRequest(0)
         self.assertNotIn(1, self.mm.requests)
+        self.air.systemMessage.assert_not_called()
+        self.assertEqual(self.sentTo(1, 'lookoutMatchFailed'), [])
 
     def test_avatar_left_district(self):
         self.request(1)
@@ -263,6 +303,19 @@ class MatchMakerUDTests(unittest.TestCase):
         self.request(1, gameType=PiratesGlobals.GAME_STYLE_TM_BLACK_PEARL, gameCategory=TM)
         self.assertNotIn(1, self.mm.requests)
         self.assertEqual(self.sentTo(1, 'lookoutMatchFailed'), [[False]])
+        self.air.systemMessage.assert_called_once_with(
+            PLocalizer.LookoutPartyRequired, self.mm.GetPuppetConnectionChannel(1))
+
+    def test_missing_party_leader_timeout_reports_reason(self):
+        vip = option(GameTypeGlobals.GAME_OPTION_VIP_PASS, 99)
+        self.request(1, options=[vip])
+        self.mm.requests[1].timestamp -= self.mm.PartyTimeout + 1
+        self.mm.findMatches()
+
+        self.assertNotIn(1, self.mm.requests)
+        self.assertEqual(self.sentTo(1, 'lookoutMatchFailed'), [[False]])
+        self.air.systemMessage.assert_called_once_with(
+            PLocalizer.LookoutPartyLeaderTimeout, self.mm.GetPuppetConnectionChannel(1))
 
     def test_treasure_map_party_hosted_by_leader(self):
         vip = option(GameTypeGlobals.GAME_OPTION_VIP_PASS, 1)
@@ -322,6 +375,20 @@ class LookoutInviteClientTests(unittest.TestCase):
         page.updateMode.assert_not_called()
         page.guiMgr.messageStack.addTextMessage.assert_called_once()
 
+    def test_failed_match_with_restart_returns_to_search(self):
+        prompt = Mock()
+        page = SimpleNamespace(currMode=PiratesGuiGlobals.REQUEST_JOIN_MODE,
+            searchParams={'cat': 'PvP'}, setSearchActive=Mock(), updateMode=Mock(),
+            guiMgr=SimpleNamespace(messageStack=Mock()), confirmMsg=prompt, invitedTimedOut=Mock())
+        with patch.object(builtins, 'localAvatar', Mock(), create=True):
+            LookoutRequestLVL1.matchFailed(page, True)
+        page.setSearchActive.assert_not_called()
+        page.updateMode.assert_called_once_with(PiratesGuiGlobals.SEARCH_MODE)
+        page.guiMgr.messageStack.addTextMessage.assert_called_once_with(
+            PLocalizer.LookoutFailedMsg, icon=('lookout', None))
+        prompt.messageDone.assert_called_once_with()
+        self.assertIsNone(page.confirmMsg)
+
     def test_invited_player_without_map_receives_no_map_options(self):
         def style(category, gameType, callback):
             callback({999: {'options': {'other': 'value'}}})
@@ -378,6 +445,7 @@ class MatchMakerAITests(unittest.TestCase):
             pvpManager=Mock(),
             bandManager=Mock(),
             setAI=Mock(),
+            systemMessage=Mock(),
             dclassesByName=MagicMock())
         self.air.pvpManager.isAvatarInPVP.return_value = False
         self.air.bandManager.doId = 111
@@ -413,6 +481,20 @@ class MatchMakerAITests(unittest.TestCase):
         self.mm.requestActivity(avatar, BATTLE, PVP, [], [])
         self.mm.sendUpdate.assert_not_called()
         avatar.d_lookoutMatchFailed.assert_called_once_with(False)
+        self.assertEqual(self.air.systemMessage.call_count, 1)
+        self.air.systemMessage.assert_called_with(
+            PLocalizer.LookoutRequestBusy, self.mm.GetPuppetConnectionChannel(1))
+
+    def test_request_invites_refused_while_teleporting(self):
+        avatar = self.addAvatar(1)
+        self.air.teleportMgr.avatar2fsm[1] = object()
+        self.mm.requestInvites(avatar, [PiratesGlobals.LOOKOUT_INVITE_CREW], PVP, BATTLE, [], [])
+
+        avatar.d_requestInvitesResp.assert_called_once_with([], 1)
+        self.air.systemMessage.assert_called_once_with(
+            PLocalizer.LookoutRequestBusy, self.mm.GetPuppetConnectionChannel(1))
+        self.air.netMessenger.send.assert_not_called()
+        self.assertEqual(self.mm.pendingInvites, {})
 
     def test_request_invites_crew(self):
         avatar = self.addAvatar(1, name='Jack')
@@ -483,8 +565,15 @@ class MatchMakerAITests(unittest.TestCase):
         self.mm.requestInvites(avatar, [PiratesGlobals.LOOKOUT_INVITE_NONE], PVP, BATTLE, [], [3])
         self.mm.handleInviteRoster(SHARD_A, 1, 1, [2], 0)
         avatar.d_requestInvitesResp.assert_not_called()
+        self.air.systemMessage.assert_not_called()
         self.mm._DistributedMatchMakerAI__inviteLookupTimedOut(2)
         avatar.d_requestInvitesResp.assert_called_once_with([], 1)
+        self.assertEqual(self.air.systemMessage.call_count, 1)
+        self.air.systemMessage.assert_called_with(
+            PLocalizer.LookoutInviteLookupTimeout, self.mm.GetPuppetConnectionChannel(1))
+        self.mm.handleInviteRoster(SHARD_A, 2, 1, [3], 0)
+        avatar.d_requestInvitesResp.assert_called_once_with([], 1)
+        self.air.systemMessage.assert_called_once()
 
     def test_cancel_pending_invitation_ignores_late_roster(self):
         avatar = self.addAvatar(1)
@@ -493,6 +582,7 @@ class MatchMakerAITests(unittest.TestCase):
         self.mm.handleInviteRoster(SHARD_A, 1, 1, [2], 0)
         avatar.d_requestInvitesResp.assert_not_called()
         self.mm.sendUpdateToAvatar.assert_not_called()
+        self.air.systemMessage.assert_not_called()
 
     def test_remote_crew_invites_through_registered_network_messages(self):
         names = []

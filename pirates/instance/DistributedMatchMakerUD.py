@@ -5,7 +5,7 @@ from direct.task import Task
 
 from otp.otpbase import OTPGlobals
 
-from pirates.piratesbase import PiratesGlobals
+from pirates.piratesbase import PLocalizer, PiratesGlobals
 from pirates.world import GameTypeGlobals
 
 
@@ -224,7 +224,7 @@ class LookoutMatch(FSM):
             self.notify.debug('Avatar %d did not join match %d in time.' % (request.avatarId, self.matchId))
             self.requests.remove(request)
             self.mgr.removeRequest(request.avatarId, removeFromMatch=False)
-            self.mgr.d_lookoutMatchFailed(request.avatarId, False)
+            self.mgr.d_lookoutMatchFailed(request.avatarId, False, PLocalizer.LookoutJoinTimeout)
 
         self.checkJoined()
         return Task.done
@@ -244,7 +244,7 @@ class LookoutMatch(FSM):
             return
 
         if not self.isViable():
-            self.mgr.matchFailed(self, restartRequest=True)
+            self.mgr.matchFailed(self, restartRequest=True, message=PLocalizer.LookoutTooFewPlayers)
             return
 
         if len(self.joined) == len(self.requests):
@@ -266,7 +266,7 @@ class LookoutMatch(FSM):
 
     def __createTimedOut(self, task):
         self.notify.warning('District %d never created match %d!' % (self.hostShardId, self.matchId))
-        self.mgr.matchFailed(self, restartRequest=True)
+        self.mgr.matchFailed(self, restartRequest=True, message=PLocalizer.LookoutCreateTimeout)
         return Task.done
 
     def enterPlaying(self):
@@ -413,19 +413,19 @@ class DistributedMatchMakerUD(DistributedObjectGlobalUD):
             self.notify.warning('Avatar %d requested unsupported lookout activity %d!' % (
                 avatarId, gameCategory))
 
-            self.d_lookoutMatchFailed(avatarId, False)
+            self.d_lookoutMatchFailed(avatarId, False, PLocalizer.LookoutUnsupportedActivity)
             return
 
         if gameType != PiratesGlobals.GAME_STYLE_ANY and gameType not in self.getGameTypes(gameCategory):
             self.notify.warning('Avatar %d requested unsupported game type %d for activity %d!' % (
                 avatarId, gameType, gameCategory))
 
-            self.d_lookoutMatchFailed(avatarId, False)
+            self.d_lookoutMatchFailed(avatarId, False, PLocalizer.LookoutUnsupportedMode)
             return
 
         if not self.isGameTypeAccessible(gameCategory, gameType, gameAccess):
             self.notify.debug('Avatar %d does not have access to game type %d.' % (avatarId, gameType))
-            self.d_lookoutMatchFailed(avatarId, False)
+            self.d_lookoutMatchFailed(avatarId, False, PLocalizer.LookoutAccessDenied)
             return
 
         # a new request replaces whatever the avatar was looking for before...
@@ -579,7 +579,7 @@ class DistributedMatchMakerUD(DistributedObjectGlobalUD):
                     # the party leader never made it onto the lookout...
                     for request in partyRequests:
                         self.removeRequest(request.avatarId)
-                        self.d_lookoutMatchFailed(request.avatarId, False)
+                        self.d_lookoutMatchFailed(request.avatarId, False, PLocalizer.LookoutPartyLeaderTimeout)
 
                 continue
 
@@ -611,7 +611,7 @@ class DistributedMatchMakerUD(DistributedObjectGlobalUD):
 
                     for request in block:
                         self.removeRequest(request.avatarId)
-                        self.d_lookoutMatchFailed(request.avatarId, False)
+                        self.d_lookoutMatchFailed(request.avatarId, False, PLocalizer.LookoutPartyRequired)
             else:
                 while candidates:
                     matchRequests = self.gatherMatch(gameCategory, gameType, candidates)
@@ -661,7 +661,7 @@ class DistributedMatchMakerUD(DistributedObjectGlobalUD):
         match.request('Joining')
         return match
 
-    def matchFailed(self, match, restartRequest=True):
+    def matchFailed(self, match, restartRequest=True, message=None):
         self.notify.debug('Match %d failed (restart=%s).' % (match.matchId, restartRequest))
         for request in list(match.requests):
             request.matchId = 0
@@ -671,7 +671,7 @@ class DistributedMatchMakerUD(DistributedObjectGlobalUD):
             else:
                 self.requests.pop(request.avatarId, None)
 
-            self.d_lookoutMatchFailed(request.avatarId, restartRequest)
+            self.d_lookoutMatchFailed(request.avatarId, restartRequest, message)
 
         self.removeMatch(match)
 
@@ -723,7 +723,7 @@ class DistributedMatchMakerUD(DistributedObjectGlobalUD):
 
         if not instanceDoId:
             self.notify.warning('District %d failed to create match %d!' % (shardId, matchId))
-            self.matchFailed(match, restartRequest=True)
+            self.matchFailed(match, restartRequest=True, message=PLocalizer.LookoutCreateFailed)
             return
 
         match.instanceDoId = instanceDoId
@@ -768,8 +768,11 @@ class DistributedMatchMakerUD(DistributedObjectGlobalUD):
     def d_lookoutMatchFound(self, avatarId, timeToJoin, matchId):
         self.sendUpdateToAvatar(avatarId, 'lookoutMatchFound', [timeToJoin, matchId])
 
-    def d_lookoutMatchFailed(self, avatarId, restartRequest):
+    def d_lookoutMatchFailed(self, avatarId, restartRequest, message=None):
         self.sendUpdateToAvatar(avatarId, 'lookoutMatchFailed', [restartRequest])
+        if message:
+            # The existing failure field contains only the restart flag.
+            self.air.systemMessage(message, self.GetPuppetConnectionChannel(avatarId))
 
     def d_lookoutFeedback(self, avatarId, matchChance):
         self.sendUpdateToAvatar(avatarId, 'lookoutFeedback', [matchChance])

@@ -4,6 +4,7 @@ from direct.directnotify import DirectNotifyGlobal
 from otp.uberdog.RejectCode import RejectCode
 from pirates.economy import EconomyGlobals
 from pirates.economy.EconomyGlobals import ItemType
+from pirates.trades import TradeFeedback
 from pirates.uberdog.UberDogGlobals import InventoryType, InventoryCategory, InventoryId
 
 
@@ -349,6 +350,11 @@ class TradeAI(DistributedObjectAI, TradeBase):
         reason = self.validateGiving(self.air.doId2do.get(avatarId), giving)
         if reason:
             self.d_rejectChangeGiving(avatarId, reason)
+            # Older clients optimistically mutate their cached offer before sending it.
+            if avatarId == self.firstAvatarId:
+                self.sendUpdateToAvatarId(avatarId, 'setFirstAvatarGiving', [self.firstAvatarGiving])
+            else:
+                self.sendUpdateToAvatarId(avatarId, 'setSecondAvatarGiving', [self.secondAvatarGiving])
             return
 
         if avatarId == self.firstAvatarId:
@@ -361,6 +367,7 @@ class TradeAI(DistributedObjectAI, TradeBase):
         self.b_setSecondAvatarStatus(self.STATUS_NOT_READY)
 
     def d_rejectChangeGiving(self, avatarId, reason):
+        self.sendFeedbackToAvatar(avatarId, TradeFeedback.offerRejectionMessage(reason))
         self.sendUpdateToAvatarId(avatarId, 'rejectChangeGiving', [reason])
 
     def requestChangeStatus(self, status):
@@ -387,6 +394,7 @@ class TradeAI(DistributedObjectAI, TradeBase):
             self.completeTrade()
 
     def d_rejectChangeStatus(self, avatarId, reason):
+        self.sendFeedbackToAvatar(avatarId, TradeFeedback.statusRejectionMessage(reason))
         self.sendUpdateToAvatarId(avatarId, 'rejectChangeStatus', [reason])
 
     def requestRemoveTrade(self):
@@ -398,6 +406,7 @@ class TradeAI(DistributedObjectAI, TradeBase):
         self.cancelTrade()
 
     def d_rejectRemoveTrade(self, avatarId, reason):
+        self.sendFeedbackToAvatar(avatarId, TradeFeedback.removeRejectionMessage(reason))
         self.sendUpdateToAvatarId(avatarId, 'rejectRemoveTrade', [reason])
 
     def handleAvatarExit(self, avatarId):
@@ -408,6 +417,10 @@ class TradeAI(DistributedObjectAI, TradeBase):
         for avatarId in (self.firstAvatarId, self.secondAvatarId):
             if avatarId in self.air.doId2do:
                 self.sendUpdateToAvatarId(avatarId, fieldName, [])
+
+    def sendFeedbackToAvatar(self, avatarId, message):
+        # Released clients ignore trade rejection events, but display system messages.
+        self.air.systemMessage(message, self.GetPuppetConnectionChannel(avatarId))
 
     def d_tradeCanceled(self):
         self.sendToAvatars('tradeCanceled')
@@ -426,11 +439,16 @@ class TradeAI(DistributedObjectAI, TradeBase):
         self.d_tradeCanceled()
         self.air.tradeMgr.removeTrade(self.doId)
 
-    def failTrade(self):
+    def failTrade(self, reason=None, affectedAvatarId=0):
         if self.finished:
             return
 
         self.finished = True
+        affectedMessage, otherMessage = TradeFeedback.completionMessages(reason)
+        for avatarId in (self.firstAvatarId, self.secondAvatarId):
+            if avatarId in self.air.doId2do:
+                message = affectedMessage if avatarId == affectedAvatarId else otherMessage
+                self.sendFeedbackToAvatar(avatarId, message)
         self.d_tradeFailed()
         self.air.tradeMgr.removeTrade(self.doId)
 
@@ -438,18 +456,24 @@ class TradeAI(DistributedObjectAI, TradeBase):
         firstAvatar = self.air.doId2do.get(self.firstAvatarId)
         secondAvatar = self.air.doId2do.get(self.secondAvatarId)
         if not firstAvatar or not secondAvatar:
-            self.failTrade()
+            missingAvatarId = self.firstAvatarId if not firstAvatar else self.secondAvatarId
+            self.failTrade(RejectCode.AVATAR_NOT_HERE, missingAvatarId)
             return
 
         # validate both offers once more, the inventories may have changed
         # since the items were offered...
-        if (self.validateGiving(firstAvatar, self.firstAvatarGiving) or
-                self.validateGiving(secondAvatar, self.secondAvatarGiving) or
-                self.validateReceiving(firstAvatar, self.secondAvatarGiving, self.firstAvatarGiving) or
-                self.validateReceiving(secondAvatar, self.firstAvatarGiving, self.secondAvatarGiving)):
-            self.notify.debug('Trade %d failed validation upon completion!' % self.doId)
-            self.failTrade()
-            return
+        checks = (
+            (self.firstAvatarId, self.validateGiving, (firstAvatar, self.firstAvatarGiving)),
+            (self.secondAvatarId, self.validateGiving, (secondAvatar, self.secondAvatarGiving)),
+            (self.firstAvatarId, self.validateReceiving, (firstAvatar, self.secondAvatarGiving, self.firstAvatarGiving)),
+            (self.secondAvatarId, self.validateReceiving, (secondAvatar, self.firstAvatarGiving, self.secondAvatarGiving)),
+        )
+        for avatarId, validate, args in checks:
+            reason = validate(*args)
+            if reason:
+                self.notify.debug('Trade %d failed validation upon completion!' % self.doId)
+                self.failTrade(reason, avatarId)
+                return
 
         firstInventory = firstAvatar.getInventory()
         secondInventory = secondAvatar.getInventory()

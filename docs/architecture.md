@@ -93,6 +93,14 @@ band manager; the matchmaker UberDOG resolves online friends and guildmates and
 limits the party to the activity's capacity. The lookout keeps accepted
 invitees together until the party is ready or the invitation window expires.
 
+Trade and lookout failure details use targeted system messages, with text from
+the server's `PLocalizer` language (currently only English is shipped). The
+existing trade rejection fields and the lookout failure's restart flag are
+unchanged, so released clients keep processing state updates while displaying
+the new notices. On a rejected offer, the AI also resends the authoritative
+offer to its owner to undo older clients' optimistic edits. A rebuilt client
+handles trade rejection events locally and avoids mutating that cached offer.
+
 ## The AI
 
 `pirates/ai/PiratesAIRepository.py` starts the district and its managers. The
