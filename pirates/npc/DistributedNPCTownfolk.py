@@ -1128,9 +1128,7 @@ class DistributedNPCTownfolk(DistributedBattleNPC.DistributedBattleNPC, Distribu
             InteractGlobals.RESPEC_CANNON: InventoryType.CannonRep}
 
     def respecTransaction(self, weaponOpt):
-        weaponRep = self.getIGToITMap()[weaponOpt]
-        if self.hasEnoughRespecMoney(self.respecWeapon):
-            localAvatar.guiMgr.skillPage.respec(weaponRep)
+        if self.hasEnoughRespecMoney(weaponOpt):
             self.b_selectOption(weaponOpt)
     
     def hasEnoughRespecMoney(self, weaponOpt):

@@ -33,6 +33,31 @@ class TownfolkRespecTests(unittest.TestCase):
         npc.selectOption(InteractGlobals.CANCEL)
         npc.handleRespec.assert_not_called()
 
+    def test_failed_respec_notifies_the_requesting_avatar(self):
+        avatar = SimpleNamespace(doId=42, GetPuppetConnectionChannel=lambda doId: doId + 1000)
+        inventory = Mock()
+        npc = DistributedNPCTownfolkAI.__new__(DistributedNPCTownfolkAI)
+        npc.air = SimpleNamespace(doId2do={42: avatar}, getAvatarIdFromSender=lambda: 42,
+            inventoryManager=SimpleNamespace(getInventory=lambda avatarId: inventory),
+            systemMessage=Mock())
+        npc.handleRespec = Mock(return_value=False)
+
+        npc.selectOption(InteractGlobals.RESPEC_DOLL)
+
+        npc.air.systemMessage.assert_called_once()
+        message, channel = npc.air.systemMessage.call_args.args
+        self.assertIn('retrain', message)
+        self.assertEqual(channel, 1042)
+
+        npc.air.systemMessage.reset_mock()
+        npc.handleRespec.return_value = True
+        npc.selectOption(InteractGlobals.RESPEC_DOLL)
+        npc.air.systemMessage.assert_not_called()
+
+        npc.air.inventoryManager.getInventory = Mock(return_value=None)
+        npc.selectOption(InteractGlobals.RESPEC_DOLL)
+        npc.air.systemMessage.assert_called_once()
+
 
 if __name__ == '__main__':
     unittest.main()

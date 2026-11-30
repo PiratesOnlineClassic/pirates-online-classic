@@ -2,7 +2,13 @@ import builtins
 from types import MethodType, SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
+from direct.showbase.DirectObject import DirectObject
+from panda3d.core import TextNode
 from tests.pirates.pirate.test_player_pirate_ai import makePlayer  # noqa: F401
+
+with patch.object(builtins.loader, 'loadModel', Mock()), \
+        patch.object(builtins.loader, 'loadFont', Mock(return_value=TextNode.getDefaultFont())):
+    from pirates.pirate.LocalPirate import LocalPirate
 from pirates.piratesgui import SkillPage as skill_page_module
 from pirates.piratesgui.SkillButton import SkillButton
 from pirates.uberdog.UberDogGlobals import InventoryType
@@ -69,3 +75,18 @@ def test_confirmed_skill_update_releases_optimistic_rank(monkeypatch):
     inventory.getStackQuantity.return_value = 3
     skill_page_module.SkillPage.updateSkillUnlock(page, skill)
     assert skill not in page.localMods
+
+
+def test_grenade_skill_inventory_events_refresh_the_gui():
+    avatar = DirectObject()
+    avatar.getInventoryId = lambda: 42
+    avatar.guiMgr = SimpleNamespace(updateSkillUnlock=Mock(return_value=None))
+    try:
+        LocalPirate.listenSkillUpdates(avatar)
+        for skill in (InventoryType.begin_WeaponSkillGrenade,
+                      InventoryType.end_WeaponSkillGrenade - 1):
+            builtins.messenger.send('inventoryQuantity-42-%s' % skill, [2])
+            avatar.guiMgr.updateSkillUnlock.assert_called_with(skill, 2)
+        assert avatar.guiMgr.updateSkillUnlock.call_count == 2
+    finally:
+        avatar.ignoreAll()

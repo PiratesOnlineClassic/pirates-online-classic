@@ -118,6 +118,8 @@ class DistributedNPCTownfolkAI(DistributedBattleNPCAI, DistributedShopKeeperAI):
 
         inventory = self.air.inventoryManager.getInventory(avatar.doId)
         if not inventory:
+            if self.isRespecOption(option):
+                self.rejectRespec(avatar)
             return
 
         if option == InteractGlobals.HEAL_HP:
@@ -153,7 +155,13 @@ class DistributedNPCTownfolkAI(DistributedBattleNPCAI, DistributedShopKeeperAI):
         elif option == InteractGlobals.BACK:
             pass
         elif self.isRespecOption(option):
-            self.handleRespec(avatar, inventory, option)
+            if not self.handleRespec(avatar, inventory, option):
+                self.rejectRespec(avatar)
+
+    def rejectRespec(self, avatar):
+        self.air.systemMessage(
+            'Unable to retrain those skills. Check your gold and trained skills, then try again.',
+            avatar.GetPuppetConnectionChannel(avatar.doId))
 
     def offerQuests(self, avatar):
         # check to see if the avatar is in the middle of a quest choice
