@@ -90,6 +90,10 @@ in the database. On avatar exit, their live ship objects are unloaded without
 deleting the owned ships from the database. Pending ship activations are
 cancelled on logout or disconnect, and late replies cannot recreate those
 objects after cleanup. Activation requests for offline avatars are rejected.
+Freshly activated ships start in the bottled `Off` state before their owner
+view is generated; an empty default state would incorrectly mark a ship as
+already at sea and block launching other ships. Already-active ships keep
+their current state.
 
 For lookout invitations, districts resolve remote crews through their owning
 band manager; the matchmaker UberDOG resolves online friends and guildmates and
