@@ -2,6 +2,7 @@ from direct.distributed.DistributedObjectGlobalAI import DistributedObjectGlobal
 from direct.directnotify import DirectNotifyGlobal
 from direct.fsm.FSM import FSM
 
+from pirates.piratesbase import PiratesGlobals
 from pirates.ship import ShipGlobals
 
 
@@ -118,11 +119,14 @@ class ActivateShipFSM(ShipLoaderOperationFSM):
 class DistributedShipLoaderAI(DistributedObjectGlobalAI):
     notify = DirectNotifyGlobal.directNotify.newCategory('DistributedShipLoaderAI')
 
+    SHIP_LOAD_TIMEOUT = 15.0
+
     def __init__(self, air):
         DistributedObjectGlobalAI.__init__(self, air)
 
         self.avatar2fsm = {}
         self.avatar2pendingShips = {}
+        self.shipLoads = {}
 
     def announceGenerate(self):
         DistributedObjectGlobalAI.announceGenerate(self)
@@ -232,6 +236,73 @@ class DistributedShipLoaderAI(DistributedObjectGlobalAI):
             return
 
         self.activateShip(avatar, shipId)
+
+    def loadShip(self, shipId, callback):
+        # An activated ship only has an AI once something parents it under one
+        # (deploying it does), so a ship that hasn't sailed since its owner logged
+        # in isn't here. Bring it and its main parts in, put away in the ocean as
+        # a ship whose crew left it is (see DistributedShipAI._playerDeparted).
+        # The callback gets the ship, or None if it never arrived.
+        ship = self.air.doId2do.get(shipId)
+        if ship is not None:
+            callback(ship)
+            return
+
+        if shipId in self.shipLoads:
+            self.shipLoads[shipId]['callbacks'].append(callback)
+            return
+
+        world = getattr(self.air.shipManager, 'world', None)
+        oceanGrid = getattr(world, 'oceanGrid', None)
+        if oceanGrid is None:
+            self.notify.warning('Cannot load ship %d, there is no ocean to put it in!' % shipId)
+            callback(None)
+            return
+
+        self.shipLoads[shipId] = {'callbacks': [callback], 'events': ['generate-%d' % shipId]}
+        self.acceptOnce('generate-%d' % shipId, lambda ship: self._loadedShipArrived(shipId, ship))
+        taskMgr.doMethodLater(self.SHIP_LOAD_TIMEOUT, self._shipLoadTimedOut,
+            'loadShip-%d' % shipId, extraArgs=[shipId])
+        self.air.sendSetObjectLocation(shipId, oceanGrid.doId, 0)
+
+    def _loadedShipArrived(self, shipId, ship):
+        inventory = self.air.doId2do.get(getattr(ship, 'inventoryId', 0))
+        partIds = [doId for doId in (inventory.getShipMainpartsDoIdList() if inventory else [])
+                   if doId not in self.air.doId2do]
+        if not partIds:
+            self._finishShipLoad(shipId)
+            return
+
+        pending = set(partIds)
+        load = self.shipLoads[shipId]
+
+        def partArrived(doId):
+            pending.discard(doId)
+            if not pending:
+                self._finishShipLoad(shipId)
+
+        for doId in partIds:
+            event = 'generate-%d' % doId
+            load['events'].append(event)
+            self.acceptOnce(event, lambda part, doId=doId: partArrived(doId))
+            self.air.sendSetObjectLocation(doId, shipId, PiratesGlobals.ShipZoneSilhouette)
+
+    def _shipLoadTimedOut(self, shipId):
+        self.notify.warning('Timed out loading ship %d!' % shipId)
+        self._finishShipLoad(shipId)
+
+    def _finishShipLoad(self, shipId):
+        load = self.shipLoads.pop(shipId, None)
+        if load is None:
+            return
+
+        taskMgr.remove('loadShip-%d' % shipId)
+        for event in load['events']:
+            self.ignore(event)
+
+        ship = self.air.doId2do.get(shipId)
+        for callback in load['callbacks']:
+            callback(ship)
 
     def sendActivateShip(self, avatarId, shipId):
         self.air.netMessenger.send('activateShip', [avatarId, shipId])

@@ -371,6 +371,37 @@ class ShopKeeperAITests(unittest.TestCase):
         self.assertEqual(self.inventory.getGoldInPocket(), 1400)
         ship.requestDelete.assert_called_once_with()
 
+    def test_ship_not_on_the_ai_is_loaded_before_a_sale_or_repair(self):
+        # a ship that hasn't sailed since its owner logged in only exists on the
+        # state server, the shipwright has to bring it onto the AI first...
+        self.inventory.setShipDoIdList = Mock()
+        ship = self.makeShip()
+        del self.air.doId2do[5000]
+
+        self.shop.requestPurchaseRepair(5000)
+        self.shop.requestSellShip(5000)
+        self.shop.sendUpdateToAvatarId.assert_not_called()
+        loads = self.air.shipLoader.loadShip.call_args_list
+        self.assertEqual([c[0][0] for c in loads], [5000, 5000])
+
+        self.air.doId2do[5000] = ship
+        for load in loads:
+            load[0][1](ship)
+
+        ship.repairShip.assert_called_once_with()
+        ship.requestDelete.assert_called_once_with()
+        self.inventory.setShipDoIdList.assert_called_once_with([])
+
+    def test_ship_that_cannot_be_loaded_fails_the_trade(self):
+        self.makeShip()
+        del self.air.doId2do[5000]
+
+        self.shop.requestSellShip(5000)
+        self.air.shipLoader.loadShip.call_args[0][1](None)
+
+        self.assertEqual(self.lastResponse(), (1000, 'makeSaleResponse', [RejectCode.TIMEOUT]))
+        self.assertEqual(self.inventory.getGoldInPocket(), 1000)
+
     def test_bartender_has_no_store(self):
         self.shop.avatarType = AvatarTypes.Bartender
         self.assertEqual(self.shop.getShopInventory(), [])

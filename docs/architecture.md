@@ -95,6 +95,12 @@ view is generated; an empty default state would incorrectly mark a ship as
 already at sea and block launching other ships. Already-active ships keep
 their current state.
 
+Activated ships have no AI until something parents them under one. Deploying
+moves a ship into the ocean grid. A shipwright selling, repairing or
+overhauling a ship that hasn't sailed since login first calls
+`DistributedShipLoaderAI.loadShip`. That puts the ship away in zone 0 of the
+ocean grid, together with its main parts.
+
 For lookout invitations, districts resolve remote crews through their owning
 band manager; the matchmaker UberDOG resolves online friends and guildmates and
 limits the party to the activity's capacity. The lookout keeps accepted
