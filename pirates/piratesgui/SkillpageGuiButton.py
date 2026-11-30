@@ -9,6 +9,7 @@ from pirates.piratesbase import PiratesGlobals
 from pirates.battle import WeaponGlobals
 from pirates.uberdog.UberDogGlobals import InventoryType
 from pirates.piratesgui import RadialMenu
+from pirates.piratesgui.SkillButton import formatSkillDescription
 SkillEffectDescriptions = {
     WeaponGlobals.C_POISON: [
         PLocalizer.PoisonDesc,
@@ -185,8 +186,8 @@ class SkillpageGuiButton(DirectButton):
             description += ' ' + PLocalizer.DealsMpDamage
         
         effectId = WeaponGlobals.getSkillEffectFlag(self.skillId)
-        if effectId:
-            description += ' ' + SkillEffectDescriptions.get(effectId)[0]
+        if effectId in SkillEffectDescriptions:
+            description += ' ' + SkillEffectDescriptions[effectId][0]
         
         if (self.skillId == InventoryType.SailBroadsideLeft or self.skillId == InventoryType.SailBroadsideRight) and damageMod > 0:
             description += ' ' + PLocalizer.BroadsideDesc
@@ -216,8 +217,8 @@ class SkillpageGuiButton(DirectButton):
                     if mpDamage < 0:
                         upgradeInfo += ' ' + PLocalizer.UpgradesMpDamage
                     
-                    if effectId:
-                        entry = SkillEffectDescriptions.get(effectId)
+                    if effectId in SkillEffectDescriptions:
+                        entry = SkillEffectDescriptions[effectId]
                         if len(entry) > 1:
                             if not damage:
                                 upgradeInfo += PLocalizer.UpgradesDuration
@@ -227,7 +228,7 @@ class SkillpageGuiButton(DirectButton):
 
                     upgradeInfo += '!'
                 
-            elif len(upgradeInfo) >= 4:
+            elif len(skillInfo) >= 4:
                 upgradeInfo = skillInfo[3]
             else:
                 upgradeInfo = PLocalizer.ClickToLearn
@@ -296,7 +297,7 @@ class SkillpageGuiButton(DirectButton):
         if self.skillRank:
             self.rankText = DirectFrame(parent = self, relief = None, text = ('\x01gold\x01\x01smallCaps\x01' + PLocalizer.Rank + ' %d' + '\x02\x02') % self.skillRank, text_align = TextNode.ARight, text_scale = PiratesGuiGlobals.TextScaleSmall, text_fg = PiratesGuiGlobals.TextFG2, text_wordwrap = 15, text_shadow = (0, 0, 0, 1), pos = (0.45, 0, 0), textMayChange = 1, sortOrder = 92, state = DGG.DISABLED)
         
-        self.helpText = DirectFrame(parent = self, relief = None, text = skillDesc % stats, text_align = TextNode.ALeft, text_scale = PiratesGuiGlobals.TextScaleSmall, text_fg = PiratesGuiGlobals.TextFG2, text_wordwrap = 15, text_shadow = (0, 0, 0, 1), textMayChange = 1, sortOrder = 91, state = DGG.DISABLED)
+        self.helpText = DirectFrame(parent = self, relief = None, text = formatSkillDescription(skillDesc, stats), text_align = TextNode.ALeft, text_scale = PiratesGuiGlobals.TextScaleSmall, text_fg = PiratesGuiGlobals.TextFG2, text_wordwrap = 15, text_shadow = (0, 0, 0, 1), textMayChange = 1, sortOrder = 91, state = DGG.DISABLED)
         height = -(self.helpText.getHeight() + 0.01)
         self.helpBox = BorderFrame(parent = self, frameSize = (-0.04, 0.5, height, 0.05), pos = (0, 0, -0.12), sortOrder = 90, state = DGG.DISABLED)
         self.helpBox.setBin('gui-popup', 0)
