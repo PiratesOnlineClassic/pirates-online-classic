@@ -205,6 +205,16 @@ page.show()
 assert base.localAvatar.updates == [('requestWardrobe', [])]
 assert page.previewModel is not None and previewBuffers[-1].enabled
 assert page.previewBuffer.camera.node().getScene() == page.previewScene
+page.rotateLeftButton.commandFunc(None)
+assert page.previewModel.getH() % 360 == 315
+previousPreview = page.previewModel
+base.messenger.send('accessoriesUpdate')
+assert previousPreview.isEmpty()
+assert page.previewModel.getH() % 360 == 315
+page.rotateRightButton.commandFunc(None)
+assert page.previewModel.getH() % 360 == 0
+page.rotateRightButton.commandFunc(None)
+assert page.previewModel.getH() % 360 == 45
 page.searchEntry.enterText('shirt')
 page.searchEntry.commandFunc(None)
 assert page.itemRows[0]['text'] == PLocalizer.WardrobeLoading
@@ -213,6 +223,8 @@ page.searchEntry['focus'] = 1
 page.hide()
 assert not previewBuffers[-1].enabled
 assert not page.searchEntry['focus']
+page.show()
+assert page.previewModel.getH() % 360 == 45
 shirt = next(uid for uid, item in ClothingGlobals.UNIQUE_ID.items() if item[0] == ClothingGlobals.SHIRT)
 page.setWardrobe([[shirt, 2, 0], [shirt, 3, 0]], [80000])
 assert page.wardrobeLoaded
@@ -351,12 +363,24 @@ for _ in range(6):
 image = PNMImage()
 assert base.win.getScreenshot(image)
 greenPixels = 0
-for x in range(320, 480):
+for x in range(340, 460):
     for y in range(160, 400):
         pixel = image.getXel(x, y)
         if pixel[1] > pixel[0] * 1.5 and pixel[1] > pixel[2] * 1.5:
             greenPixels += 1
 assert greenPixels > 100
+page.rotateRightButton.commandFunc(None)
+page.rotateRightButton.commandFunc(None)
+for _ in range(6):
+    base.graphicsEngine.renderFrame()
+assert base.win.getScreenshot(image)
+rotatedGreenPixels = 0
+for x in range(340, 460):
+    for y in range(160, 400):
+        pixel = image.getXel(x, y)
+        if pixel[1] > pixel[0] * 1.5 and pixel[1] > pixel[2] * 1.5:
+            rotatedGreenPixels += 1
+assert rotatedGreenPixels < greenPixels * 0.1
 page.hide()
 assert not buffer.isActive()
 page.show()

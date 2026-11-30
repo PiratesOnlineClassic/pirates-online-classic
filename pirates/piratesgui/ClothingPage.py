@@ -55,6 +55,7 @@ class ClothingPage(InventoryPage.InventoryPage):
         self.previewBuffer = None
         self.previewModel = None
         self.previewCard = None
+        self.previewHeading = 0
         self.destroyed = False
         self.createGui()
         self.accept(localAvatar.uniqueName('accessoriesUpdate'), self.handleAppearanceUpdate)
@@ -85,6 +86,16 @@ class ClothingPage(InventoryPage.InventoryPage):
                                         frameColor=(0.16, 0.15, 0.13, 1),
                                         frameSize=(-0.23, 0.23, -0.35, 0.35),
                                         pos=(0.54, 0, 0.77))
+        self.rotateLeftButton = DirectButton(
+            parent=self, relief=DGG.GROOVE, frameColor=(0.26, 0.24, 0.21, 0.9),
+            frameSize=(-0.04, 0.04, -0.025, 0.025), text='<',
+            text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.035, text_pos=(0, -0.012),
+            pos=(0.45, 0, 0.46), sortOrder=5, command=self.rotatePreview, extraArgs=[-45])
+        self.rotateRightButton = DirectButton(
+            parent=self, relief=DGG.GROOVE, frameColor=(0.26, 0.24, 0.21, 0.9),
+            frameSize=(-0.04, 0.04, -0.025, 0.025), text='>',
+            text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.035, text_pos=(0, -0.012),
+            pos=(0.63, 0, 0.46), sortOrder=5, command=self.rotatePreview, extraArgs=[45])
         self.slotHeading = DirectLabel(parent=self, relief=None,
                                        text=PLocalizer.WardrobeTitle,
                                        text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.032,
@@ -249,6 +260,7 @@ class ClothingPage(InventoryPage.InventoryPage):
             row.destroy()
         widgets = list(self.slotButtons) + list(self.modeButtons.values()) + [
             self.previewFrame, self.slotHeading, self.itemHeading, self.itemFrame,
+            self.rotateLeftButton, self.rotateRightButton,
             self.searchLabel, self.searchEntry, self.clearSearchButton,
             self.status, self.equipButton, self.removeButton]
         for widget in widgets:
@@ -304,8 +316,13 @@ class ClothingPage(InventoryPage.InventoryPage):
             self.previewModel.removeNode()
         self.previewModel = base.localAvatar.copyTo(self.previewScene)
         self.previewModel.setPos(0, 0, 0)
-        self.previewModel.setHpr(0, 0, 0)
+        self.previewModel.setHpr(self.previewHeading, 0, 0)
         self.previewModel.setScale(1)
+
+    def rotatePreview(self, degrees):
+        self.previewHeading = (self.previewHeading + degrees) % 360
+        if self.previewModel:
+            self.previewModel.setH(self.previewHeading)
 
     def handleAppearanceUpdate(self, *args):
         if getattr(self, 'destroyed', False):
