@@ -131,6 +131,7 @@ Run it after adding a dc class or a dynamic import.
 dist/nuitka/PiratesOnlineClassic-windows/
   game/                          working directory of the client
     PiratesOnlineClassic.exe     + DLLs, python3xx.dll, panda3d/ (plugins)
+    PiratesOnlineClassic.ico     window icon (icon-filename in release.prc)
   resources/                     phase_2.mf .. phase_5.mf (with --resources-dir), else a README
   PiratesOnlineClassic.bat       starts game\PiratesOnlineClassic.exe (.sh on Linux)
   BUILD-INFO.txt                 git revision and the Nuitka command
@@ -366,10 +367,14 @@ modules pick their resource path under `if __debug__`, and the magic words and
   (`NameError: Point3`): a broken test island, and harmless unless loaded.
 - `importlib.reload(CutsceneData)` (cutscene dev path) can't reload a
   compiled module from source.
-- **No icon in the repo.** `general.prc` asks for
-  `phase_3/etc/Pirates_Adds.ico`, which isn't in resources, and the only
-  image is the wide `.github/logo.png`. Put a square icon in
-  `build/icons/PiratesOnlineClassic.ico` / `.icns` / `.png`, or pass `--icon`.
+- **Icons** are in `build/icons/` (`PiratesOnlineClassic.ico` for the
+  Windows executable, `.icns` for the macOS app, `.png` for a Linux
+  onefile), the same skull and crossbones as the launcher. They are made by
+  the launcher repository's `tools/make_icons.py build --game-dir <this repo>`
+  from the skull in `.github/logo.png`; regenerate them there rather than
+  editing them. `--icon` overrides the executable icon. The window icon is
+  `icon-filename` in `general.prc` (the `.ico` in `build/icons/`) and, in a
+  release, in `release.prc` (the copy the layout step puts in `game/`).
 - **Windows SmartScreen and antivirus** flag unsigned Nuitka executables,
   onefile ones especially. Sign the `.exe` and prefer the folder build.
 - **macOS Gatekeeper**: an ad-hoc-signed app has to be opened with

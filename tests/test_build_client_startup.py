@@ -11,6 +11,17 @@ from tests import REPO_ROOT
 
 
 class ClientStartupTests(unittest.TestCase):
+    def test_release_layout_includes_the_game_window_icon(self):
+        sys.path.insert(0, str(REPO_ROOT / 'build'))
+        self.addCleanup(sys.path.remove, str(REPO_ROOT / 'build'))
+        import nuitka_build
+
+        with tempfile.TemporaryDirectory() as root:
+            nuitka_build.lay_out_game_dir(root, None)
+            with open(os.path.join(root, 'PiratesOnlineClassic.ico'), 'rb') as icon:
+                self.assertEqual(icon.read(),
+                    (REPO_ROOT / 'build/icons/PiratesOnlineClassic.ico').read_bytes())
+
     def test_resource_multifiles_preserve_paths_without_loose_phase_directories(self):
         script = r'''
 import os

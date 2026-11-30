@@ -1,6 +1,6 @@
 # Window:
 window-title Pirates Online Classic
-icon-filename phase_3/etc/Pirates_Adds.ico
+icon-filename $THIS_PRC_DIR/../build/icons/PiratesOnlineClassic.ico
 win-size 800 600
 fullscreen #f
 

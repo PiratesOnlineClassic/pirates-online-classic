@@ -91,6 +91,9 @@ EXCLUDED_DLLS = ['panda3d/libp3assimp.*', 'libp3assimp.*']
 RESOURCE_IGNORE = ('.git', '.gitignore', '.gitattributes', '.DS_Store', 'Thumbs.db',
                    '*.sample', '__pycache__', '*.psd', '*.blend', '*.blend1')
 
+# Window icon (icon-filename in build/release.prc), copied into the game folder.
+WINDOW_ICON = 'build/icons/%s.ico' % APP_NAME
+
 ICON_CANDIDATES = {
     'windows': ['build/icons/%s.ico' % APP_NAME, 'build/icons/%s.png' % APP_NAME],
     'macos': ['build/icons/%s.icns' % APP_NAME, 'build/icons/%s.png' % APP_NAME],
@@ -411,6 +414,12 @@ def lay_out_game_dir(game_dir, dist_dir):
             for name in filenames:
                 if name in PANDA_PRC_FILES:
                     os.remove(os.path.join(dirpath, name))
+
+    window_icon = os.path.join(REPO_ROOT, WINDOW_ICON)
+    if os.path.isfile(window_icon):
+        shutil.copy2(window_icon, os.path.join(game_dir, os.path.basename(window_icon)))
+    else:
+        warn('no %s; the game window gets the default icon' % WINDOW_ICON)
 
 
 def strip_executable(path, os_name):

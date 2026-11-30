@@ -12,6 +12,11 @@
 # current astron config, and it turns on teleport-all,
 # ignore-teleport-requirements and disable-blockers).
 
+# Window icon: build/nuitka_build.py copies build/icons/PiratesOnlineClassic.ico
+# into the game folder (the window icon has to be a real file, not one served
+# from memory).
+icon-filename $THIS_PRC_DIR/../PiratesOnlineClassic.ico
+
 # Development: off.
 want-dev #f
 want-dev-access #f
