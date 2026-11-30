@@ -50,6 +50,7 @@ from pirates.battle.DistributedBattleNPCAI import DistributedBattleNPCAI
 from pirates.battle.DistributedEnemySpawnerAI import SpawnNodeBase, DistributedEnemySpawnerAI
 from pirates.pirate.BattleNPCGameFSMAI import BattleNPCGameFSMAI
 from pirates.pirate.DistributedPlayerPirateAI import DistributedPlayerPirateAI
+from pirates.piratesbase import PiratesGlobals
 from pirates.uberdog.UberDogGlobals import InventoryType
 
 
@@ -453,6 +454,37 @@ class NPCPositionBroadcastTests(unittest.TestCase):
 
         interval.start.assert_called_once_with()
         avatar.kickPosHprBroadcast.assert_called_once_with()
+
+
+class BattleNPCInteractionTests(unittest.TestCase):
+    def requestInteraction(self, interactType, hp=100, team=PiratesGlobals.NAVY_TEAM):
+        avatar = SimpleNamespace(doId=2000, getTeam=lambda: PiratesGlobals.PLAYER_TEAM,
+            isUndead=lambda: False, uniqueName=lambda name: '%s-2000' % name)
+        npc = DistributedBattleNPCAI.__new__(DistributedBattleNPCAI)
+        npc.doId = 1000
+        npc.hp = hp
+        npc.userId = 0
+        npc.getTeam = lambda: team
+        npc.air = SimpleNamespace(doId2do={avatar.doId: avatar}, getAvatarIdFromSender=lambda: avatar.doId)
+        npc.sendUpdateToAvatarId = Mock()
+        npc.b_setUserId = Mock()
+        npc.requestInteraction(avatar.doId, interactType, 0)
+        return [call.args[1] for call in npc.sendUpdateToAvatarId.call_args_list], npc
+
+    def test_hostile_interaction_with_an_enemy_is_accepted(self):
+        sent, npc = self.requestInteraction(PiratesGlobals.INTERACT_TYPE_HOSTILE)
+        self.assertIn('acceptInteraction', sent)
+        self.assertNotIn('rejectInteraction', sent)
+        # other players fighting the same enemy are not displaced...
+        npc.b_setUserId.assert_not_called()
+
+    def test_dead_friendly_or_non_hostile_interactions_are_rejected(self):
+        for kwargs in ({'hp': 0}, {'team': PiratesGlobals.PLAYER_TEAM}):
+            sent, _ = self.requestInteraction(PiratesGlobals.INTERACT_TYPE_HOSTILE, **kwargs)
+            self.assertEqual(sent, ['rejectInteraction'])
+
+        sent, _ = self.requestInteraction(PiratesGlobals.INTERACT_TYPE_FRIENDLY)
+        self.assertEqual(sent, ['rejectInteraction'])
 
 
 if __name__ == '__main__':

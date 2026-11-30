@@ -6,12 +6,17 @@ from pirates.battle.DistributedBattleAvatarAI import DistributedBattleAvatarAI
 from pirates.movement.PosHprBroadcasterAI import PosHprBroadcasterAI
 from pirates.pirate.BattleNPCGameFSMAI import BattleNPCGameFSMAI
 from pirates.piratesbase import PLocalizer
+from pirates.piratesbase import PiratesGlobals
+from pirates.piratesbase import TeamUtils
 from pirates.pirate import AvatarTypes
 from pirates.battle import EnemyGlobals
 
 
 class DistributedBattleNPCAI(PosHprBroadcasterAI, DistributedBattleAvatarAI):
     notify = DirectNotifyGlobal.directNotify.newCategory('DistributedBattleNPCAI')
+
+    # any number of players may fight the same enemy at once...
+    MULTIUSE = True
 
     def __init__(self, air):
         DistributedBattleAvatarAI.__init__(self, air)
@@ -33,6 +38,18 @@ class DistributedBattleNPCAI(PosHprBroadcasterAI, DistributedBattleAvatarAI):
     def generate(self):
         DistributedBattleAvatarAI.generate(self)
         self.air.targetMgr.addTarget(self)
+
+    def handleRequestInteraction(self, avatar, interactType, instant):
+        # the client targets an enemy with a hostile interaction request and
+        # shows the red target disk while it is in use, denying the request
+        # drops the enemy out of use and hides the disk mid fight...
+        if interactType != PiratesGlobals.INTERACT_TYPE_HOSTILE:
+            return self.DENY
+
+        if self.hp <= 0 or not TeamUtils.damageAllowed(self, avatar):
+            return self.DENY
+
+        return self.ACCEPT
 
     def getMonsterDmg(self):
         return EnemyGlobals.getMonsterDmg(self.level)
