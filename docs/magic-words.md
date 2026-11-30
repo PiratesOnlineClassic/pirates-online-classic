@@ -44,7 +44,7 @@ the event log in `astron/logs/`.
 | See your active quests | `~quests` |
 | Level a weapon or notoriety | `~level <repType> <level>`, `~rep <repType> <amount>` |
 | Get every weapon | `~maxWeapons`, then `~maxSP` for skill points |
-| Fight something | `~spawn <spawnable>`, `~spawnShip <shipClass>` |
+| Fight something | `~spawn <spawnable>`, `~spawnShip <shipClass>`, `~spawnFleet <fleetType>` |
 | Ship trouble | `~repairShip`, `~sinkShip`, `~kraken` |
 | Time of day | `~tod <state>` |
 | Frame rate meter | `~fps` |
@@ -191,6 +191,7 @@ This list was generated from the `@magicWord` declarations in the code.
 | `~sinkShip` |  | server | Sinks the ship the invoker is aboard |
 | `~skipQuest` | `questId` | server | Force-completes the given quest (defaults to the active quest) |
 | `~spawn` | `spawnable` | server | Spawns a non respawning enemy at the invoker's location, see `AvatarTypes.NPC_SPAWNABLES` |
+| `~spawnFleet` | `fleetType` | server | Spawns an NPC fleet (`expedition` or `treasure`) sailing in formation, ahead of the invoker's ship if aboard one |
 | `~spawnShip` | `shipClass` | server | Spawns an enemy ship of the given ShipGlobals ship class on the ocean |
 | `~startHoliday` | `holidayId` `duration` | server | Starts a holiday by id, optionally for a duration |
 | `~stayTuned` | `questId` | client | Displays the Stay Tuned popup dialog |

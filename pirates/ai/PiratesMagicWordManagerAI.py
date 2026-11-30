@@ -531,6 +531,35 @@ def spawnShip(shipClass):
     return 'Spawned %s (%d) in zone %d.' % (ship.getName(), ship.doId, ship.zoneId)
 
 
+@magicWord(category=CATEGORY_SYSTEM_ADMIN, types=[str])
+def spawnFleet(fleetType='expedition'):
+    """
+    Spawns an NPC fleet (expedition or treasure) sailing in formation, at the invoker's ship if aboard one
+    """
+
+    from pirates.ship import FleetGlobals
+
+    fleetType = fleetType.lower()
+    if fleetType not in FleetGlobals.FleetDefs:
+        return 'Unknown fleet %s, try one of: %s' % (fleetType, ', '.join(FleetGlobals.FLEET_TYPES))
+
+    shipManager = spellbook.getManager().air.shipManager
+    if not shipManager.world:
+        return 'The ship manager has no world to spawn fleets in!'
+
+    # the fleet spawns a little way off the invoker's bow:
+    ship = _getInvokerShip()
+    pos = None
+    if ship and ship.getParentObj() is shipManager.world.oceanGrid:
+        pos = ship.getPos(shipManager.world.oceanGrid) + ship.getQuat(shipManager.world.oceanGrid).getForward() * 2000
+
+    formation = shipManager.spawnFleet(fleetType, pos=pos)
+    if not formation:
+        return 'Failed to spawn a %s fleet!' % fleetType
+
+    return 'Spawned a %s fleet of %d ships (%d).' % (fleetType, len(formation.getShips()), formation.doId)
+
+
 def _getInvokerShip():
     invoker = spellbook.getInvoker()
     air = spellbook.getManager().air

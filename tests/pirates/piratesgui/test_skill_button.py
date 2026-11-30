@@ -15,6 +15,7 @@ if not hasattr(builtins, 'base'):
     ShowBase(windowType='none')
 
 from pirates.piratesgui import SkillButton
+from pirates.piratesgui import RadialMenu
 from pirates.uberdog.UberDogGlobals import InventoryType
 
 
@@ -25,6 +26,24 @@ class FormatSkillDescriptionTests(unittest.TestCase):
 
     def test_missing_stats_are_zero(self):
         self.assertEqual(SkillButton.formatSkillDescription('%d to %d', (3,)), '3 to 0')
+
+
+@unittest.skipUnless(HAVE_RESOURCES, 'the game resources are required')
+class CannonSkillTrayTests(unittest.TestCase):
+
+    def test_grapple_is_available_without_a_learned_skill(self):
+        inventory = SimpleNamespace(getStackQuantity=lambda skillId: {
+            InventoryType.CannonRoundShot: 2,
+        }.get(skillId, 0))
+        avatar = SimpleNamespace(getInventory=lambda: inventory, getDoId=lambda: 1)
+        with patch.object(builtins.base, 'localAvatar', avatar, create=True), \
+             patch.object(RadialMenu.Freebooter, 'getPaidStatus', return_value=False):
+            skills = dict((skill, (available, locked)) for skill, available, locked
+                in RadialMenu.getAllSkills(InventoryType.CannonRep, 2))
+
+        self.assertEqual(skills[InventoryType.CannonGrappleHook], (True, False))
+        self.assertEqual(skills[InventoryType.CannonRoundShot], (True, False))
+        self.assertFalse(skills[InventoryType.CannonChainShot][0])
 
 
 @unittest.skipUnless(HAVE_RESOURCES, 'the game resources are required')

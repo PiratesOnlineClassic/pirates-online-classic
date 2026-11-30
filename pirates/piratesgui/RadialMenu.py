@@ -331,7 +331,7 @@ def getAllSkills(repId, skilltrack):
                 if not Freebooter.getPaidStatus(base.localAvatar.getDoId()):
                     locked = not WeaponGlobals.canFreeUse(skillId)
 
-                if inv.getStackQuantity(skillId) >= minlvl:
+                if skillId == InventoryType.CannonGrappleHook or inv.getStackQuantity(skillId) >= minlvl:
                     skill = (skillId, True, locked)
                 else:
                     skill = (skillId, False, locked)

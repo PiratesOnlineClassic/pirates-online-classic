@@ -722,16 +722,34 @@ class GameFSMShipAI(FSM.FSM):
         self.targetShip = None
         self.targetDoId = 0
         self.ship.setSailAnimState('Idle')
-        self._startMovementTo(self._getRandomPatrolPos(), self._getShipSpeed())
+        self._startMovementTo(*self._getPatrolCourse())
         self._startThinking(self.__patrolThink)
 
+    def _getPatrolCourse(self):
+        formation = getattr(self.ship, 'formation', None)
+        if not formation:
+            return self._getRandomPatrolPos(), self._getShipSpeed()
+
+        destination, speed = formation.getPatrolCourse(self.ship)
+        if destination is None:
+            destination = self._currentDestination if self._isMoving() else self._getRandomPatrolPos()
+
+        return destination, speed
+
     def __patrolThink(self, task):
-        target = self._getHuntTarget() or self._selectBestTarget() or self._findNearestEnemy()
+        # fleets leave passing ships alone, they only fight back once attacked:
+        formation = getattr(self.ship, 'formation', None)
+        target = self._getHuntTarget() or self._selectBestTarget()
+        if not target:
+            target = formation.getFleetTarget(self.ship) if formation else self._findNearestEnemy()
+
         if target:
             self.engageTarget(target)
             return Task.done
 
-        if not self._isMoving():
+        if formation:
+            self._startMovementTo(*self._getPatrolCourse())
+        elif not self._isMoving():
             self._startMovementTo(self._getRandomPatrolPos(), self._getShipSpeed())
 
         return Task.again
@@ -770,6 +788,10 @@ class GameFSMShipAI(FSM.FSM):
     def enterSinking(self):
         self._stopAllTasks()
         self.targetShip = None
+        formation = getattr(self.ship, 'formation', None)
+        if formation:
+            formation.removeShip(self.ship)
+
         self._sinkingTask = taskMgr.doMethodLater(self.ship.getSinkDuration(), self.__shipSunk,
             self.ship.uniqueName('shipSunk'))
 

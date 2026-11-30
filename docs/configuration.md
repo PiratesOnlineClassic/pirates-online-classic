@@ -72,6 +72,7 @@ defaults to five seconds.
 | `want-townfolk` / `want-enemies` / `want-animals` | `#t` | Spawn that kind of NPC. Turn them off for a faster AI start while you work on something else. |
 | `want-random-bosses` | `#f` in `dev.prc` | Let ordinary spawns occasionally roll a boss. |
 | `want-island-barriers` | `#t` | The invisible walls around islands. |
+| `want-npc-fleets` / `npc-fleet-pop-max` / `npc-fleet-spawn-delay` | `#t` / `2` / `300` | NPC fleets sailing in formation: whether they spawn, how many are kept at sea, and roughly how many seconds pass between checks to replace sunk fleets. |
 | `disable-blockers` | `#t` in `dev.prc` | Turn off the quest blockers that fence off areas until you reach that point in the story. |
 | `teleport-all` | `#f` | Client: teleport to any island from the map, even before Tia Dalma's compass. |
 | `want-rpc-server` / `rpc-port` | `#t` / `6484` | The UberDOG's local RPC endpoint. |

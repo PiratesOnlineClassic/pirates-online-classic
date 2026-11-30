@@ -117,6 +117,15 @@ trying again.
   each shot against the target's hull collision model; changing course can
   make a shot miss. Ship rocking and other obstacles are not simulated by
   these server-side collision checks.
+- To board a flagship, cripple it and fire the cannon's grapple hook at its
+  green targets. Grapple hooks are available without buying a cannon skill.
+- Two NPC fleets sail the open sea. An EITC expedition fleet is a Juggernaut
+  with four Warlords trailing it in a V. A treasure fleet is a Behemoth
+  galleon surrounded by Navy Dreadnoughts and EITC Warlords. Fleets leave
+  passing ships alone. Attack any ship in a fleet and the whole fleet breaks
+  formation to come after you. It forms up again once the fight is over. The
+  Behemoth's plunder is the same as a flagship's. The game has no Ship of the
+  Line or War Frigate hulls, so the heaviest warships stand in for them.
 - Boarding waits for the deck and ocean interests to finish loading, even if
   the ship changes ocean cells while loading.
 - Player ships are put away when their last crew member leaves or disconnects.

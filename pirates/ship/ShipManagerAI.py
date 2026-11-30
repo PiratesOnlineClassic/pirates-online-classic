@@ -1,3 +1,4 @@
+import math
 import random
 
 from direct.directnotify import DirectNotifyGlobal
@@ -7,8 +8,10 @@ from pirates.ship.DistributedShipAI import DistributedShipAI
 from pirates.ship.PlayerShipAI import PlayerShipAI
 from pirates.ship.NPCShipAI import NPCShipAI
 from pirates.ship.GameFSMShipAI import getIslandAvoidSpheres
+from pirates.ship.DistributedFormationAI import DistributedFormationAI, getSlotOffset
 from pirates.ship import ShipGlobals
 from pirates.ship import FlagshipGlobals
+from pirates.ship import FleetGlobals
 from pirates.world import OceanZone
 from pirates.world import WorldGlobals
 from pirates.leveleditor import WorldDataGlobals
@@ -19,6 +22,10 @@ NPCSHIP_POP_UPKEEP_DELAY = config.GetFloat('npcship-pop-upkeep-delay', 10.0)
 NPCSHIP_POP_MAX = config.GetInt('npcship-pop-max', 96)
 FLAGSHIP_POP_MAX = config.GetInt('flagship-pop-max', 24)
 FLAGSHIP_SPAWN_DELAY = config.GetFloat('flagship-spawn-delay', 120.0)
+WANT_NPC_FLEETS = config.GetBool('want-npc-fleets', True)
+NPC_FLEET_POP_MAX = config.GetInt('npc-fleet-pop-max', 2)
+NPC_FLEET_SPAWN_DELAY = config.GetFloat('npc-fleet-spawn-delay', 300.0)
+NPC_FLEET_ROUTE_POINTS = 4
 
 
 # Regular NPC ship classes (non-flagship)
@@ -69,9 +76,11 @@ class ShipManagerAI:
         self.playerShips = set()
         self.npcShips = set()
         self.flagships = set()  # Track flagships separately
+        self.fleets = []
 
         self.NPCShipUpkeepTask = None
         self.FlagshipUpkeepTask = None
+        self.FleetUpkeepTask = None
 
         # the world's ship spawn nodes, and the ship each one has out at sea:
         self.shipSpawnNodes = None
@@ -282,7 +291,8 @@ class ShipManagerAI:
     # Ship Spawning
     # =========================================================================
 
-    def _spawnEnemyShip(self, shipClass, isFlagship=False, spawnNearIsland=None, pos=None, patrolRoute=None):
+    def _spawnEnemyShip(self, shipClass, isFlagship=False, spawnNearIsland=None, pos=None, patrolRoute=None,
+                        heading=0, joinFleet=None):
         """
         Spawn an NPC enemy ship.
         
@@ -290,6 +300,7 @@ class ShipManagerAI:
             shipClass: The ship class from ShipGlobals
             isFlagship: Whether this ship should be marked as a flagship
             spawnNearIsland: Optional island to spawn near for patrol ships
+            joinFleet: Optional callable that adds the ship to a fleet before it sets sail
         """
         # Get ship configuration - use shipClass for all lookups
         shipConfig = ShipGlobals.getShipConfig(shipClass)
@@ -344,13 +355,16 @@ class ShipManagerAI:
             zoneId = oceanGrid.getZoneFromXYZ((sx, sy, 0))
 
         oceanGrid.generateChildWithRequired(ship, zoneId)
-        ship.setPos(oceanGrid, sx, sy, 0)
+        ship.setPosHpr(oceanGrid, sx, sy, 0, heading, 0, 0)
         oceanGrid.addObjectToOceanGrid(ship)
 
         ship.sendCurrentPosition()
         ship.startPosHprBroadcast()
         if patrolRoute:
             ship.gameFSM.setPatrolRoute(patrolRoute)
+
+        if joinFleet:
+            joinFleet(ship)
 
         ship.b_setGameState('Patrol', 0)
         
@@ -396,8 +410,9 @@ class ShipManagerAI:
         self.npcShips = {s for s in self.npcShips if not s.isEmpty()}
         self.flagships = {s for s in self.flagships if not s.isEmpty()}
 
-        # upkeep the NPC ship population (excluding flagships):
-        regularShipCount = len(self.npcShips) - len(self.flagships)
+        # upkeep the NPC ship population (excluding flagships and fleets):
+        regularShipCount = len([ship for ship in self.npcShips
+            if ship not in self.flagships and not getattr(ship, 'formation', None)])
         for _ in range(NPCSHIP_POP_MAX - regularShipCount):
             self._spawnEnemyShip(random.choice(REGULAR_NPC_SHIPS))
 
@@ -499,6 +514,90 @@ class ShipManagerAI:
 
         return task.again
 
+    # =========================================================================
+    # Fleets
+    # =========================================================================
+
+    def _getFleetSlotPositions(self, fleetDef, x, y, heading):
+        escorts = fleetDef['escorts']
+        angle = math.radians(heading)
+        forward = (-math.sin(angle), math.cos(angle))
+        right = (math.cos(angle), math.sin(angle))
+        positions = []
+        for index in range(len(escorts)):
+            offsetX, offsetY = getSlotOffset(fleetDef['layout'], index, len(escorts), DistributedFormationAI.Spacing)
+            positions.append((x + right[0] * offsetX + forward[0] * offsetY,
+                y + right[1] * offsetX + forward[1] * offsetY))
+
+        return positions
+
+    def _getFleetRoute(self, fleetDef, pos=None):
+        """
+        A route out in open water for the fleet to sail back and forth along, starting
+        from somewhere with room for the whole fleet. Returns (route, heading).
+        """
+        oceanGrid = self.world.oceanGrid
+        world = oceanGrid.getParentObj()
+        for _ in range(20):
+            start = tuple(pos[:2]) if pos is not None else self._getValidSpawnPosition(oceanGrid, world)
+            route = [start] + [self._getValidSpawnPosition(oceanGrid, world)
+                for _ in range(NPC_FLEET_ROUTE_POINTS - 1)]
+            heading = -math.degrees(math.atan2(route[1][0] - start[0], route[1][1] - start[1]))
+            slots = self._getFleetSlotPositions(fleetDef, start[0], start[1], heading)
+            if all(self._isValidSpawnPosition(sx, sy) for sx, sy in slots):
+                return route, heading
+
+        return route, heading
+
+    def spawnFleet(self, fleetType, pos=None):
+        """
+        Spawns one of the FleetGlobals fleets, it's leader and escorts sailing in formation.
+        """
+        fleetDef = FleetGlobals.FleetDefs.get(fleetType)
+        if fleetDef is None or not self.world:
+            return None
+
+        oceanGrid = self.world.oceanGrid
+        route, heading = self._getFleetRoute(fleetDef, pos)
+        x, y = route[0]
+
+        formation = DistributedFormationAI(self.air, fleetType)
+        oceanGrid.generateChildWithRequired(formation, oceanGrid.getZoneFromXYZ((x, y, 0)))
+        formation.setPosHpr(oceanGrid, x, y, 0, heading, 0, 0)
+        oceanGrid.addObjectToOceanGrid(formation)
+        formation.startPosHprBroadcast()
+        formation.setRoute(route)
+
+        leader = self._spawnEnemyShip(fleetDef['leader'], pos=(x, y), heading=heading,
+            joinFleet=formation.setLeader)
+        if not leader:
+            formation.requestDelete()
+            return None
+
+        leader.carriesTreasure = fleetDef['treasure']
+        for shipClass, slotPos in zip(fleetDef['escorts'], self._getFleetSlotPositions(fleetDef, x, y, heading)):
+            self._spawnEnemyShip(shipClass, pos=slotPos, heading=heading, joinFleet=formation.addEscort)
+
+        formation.start()
+        self.notify.info('Spawned %s fleet of %d ships (doId=%d)' % (
+            fleetType, len(formation.getShips()), formation.doId))
+        return formation
+
+    def _upkeepFleetPop(self, task):
+        task.delayTime = random.random() * 30.0 + NPC_FLEET_SPAWN_DELAY
+
+        # keep the fleets out at sea, as many of each type of fleet as there's room for:
+        self.fleets = [fleet for fleet in self.fleets if not fleet.isDisbanded()]
+        fleetTypes = [fleet.fleetType for fleet in self.fleets]
+        for _ in range(NPC_FLEET_POP_MAX - len(self.fleets)):
+            fleetType = min(FleetGlobals.FLEET_TYPES, key=fleetTypes.count)
+            fleet = self.spawnFleet(fleetType)
+            if fleet:
+                self.fleets.append(fleet)
+                fleetTypes.append(fleetType)
+
+        return task.again
+
     def startSpawnEnemyShips(self, world):
         self.world = world
         assert(world is not None)
@@ -512,6 +611,9 @@ class ShipManagerAI:
 
         if self.FlagshipUpkeepTask is not None:
             taskMgr.remove(self.FlagshipUpkeepTask)
+
+        if self.FleetUpkeepTask is not None:
+            taskMgr.remove(self.FleetUpkeepTask)
 
         # the kraken hunts player ships out in open water:
         if config.GetBool('want-kraken-attacks', False):
@@ -529,3 +631,8 @@ class ShipManagerAI:
             30.0,  # Wait 30 seconds before spawning flagships
             self._upkeepFlagshipPop, 
             'ShipManagerAI-FlagshipUpkeepPop')
+
+        # the NPC fleets set sail once the world is up:
+        if WANT_NPC_FLEETS:
+            self.FleetUpkeepTask = taskMgr.doMethodLater(60.0, self._upkeepFleetPop,
+                'ShipManagerAI-FleetUpkeepPop')
