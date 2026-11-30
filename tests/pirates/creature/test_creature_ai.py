@@ -147,6 +147,17 @@ class CreatureFSMTests(unittest.TestCase):
         npc.useTargetedSkill.assert_not_called()
         task.setDelay.assert_called_with(WeaponGlobals.SHORT_DELAY)
 
+    def test_stunned_stationary_creature_waits_before_attacking(self):
+        npc = makeCreature(DistributedCreatureAI, AvatarTypes.FlyTrap)
+        npc.currentTarget = Mock(doId=5)
+        npc.getSkillEffectIds = Mock(return_value=[WeaponGlobals.C_STUN])
+        npc.useTargetedSkill = Mock()
+        task = Mock()
+        npc.gameFSM._chooseNextAttack(task)
+        npc.useTargetedSkill.assert_not_called()
+        task.setDelay.assert_called_once_with(npc.gameFSM.StunnedAttackDelay)
+        npc.air.battleMgr.getTargetInRange.assert_not_called()
+
     def test_creatures_do_not_send_empty_chat(self):
         npc = makeCreature(DistributedCreatureAI, AvatarTypes.Crab)
         npc.d_setChat('')

@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
-from panda3d.core import Filename, NodePath, VirtualFileSystem, loadPrcFile, loadPrcFileData
+from panda3d.core import ClockObject, Filename, NodePath, Point3, VirtualFileSystem, loadPrcFile, loadPrcFileData
 
 loadPrcFile('config/dev.prc')
 loadPrcFileData('', 'audio-library-name null')
@@ -44,7 +44,7 @@ with patch.object(builtins.loader, 'loadFont', Mock()):
     from pirates.battle import BattleManagerAI as battle_manager_module
     from pirates.battle.BattleManagerAI import BattleManagerAI
 
-from pirates.battle import EnemyGlobals
+from pirates.battle import EnemyGlobals, WeaponGlobals
 from pirates.battle.DistributedBattleAvatarAI import DistributedBattleAvatarAI
 from pirates.battle.DistributedBattleNPCAI import DistributedBattleNPCAI
 from pirates.battle.DistributedEnemySpawnerAI import SpawnNodeBase, DistributedEnemySpawnerAI
@@ -401,6 +401,41 @@ class EnemySkillSelectionTests(unittest.TestCase):
 
         fsm.avatar.useTargetedSkill.assert_not_called()
 
+    def test_mobile_enemy_uses_an_in_range_skill_instead_of_waiting(self):
+        fsm = self.makeFSM(BattleNPCGameFSMAI, AvatarTypes.Cadet, InventoryType.CutlassWeaponL1)
+        longSkill, shortSkill = fsm.getUsableSkills()
+        self.assertGreater(WeaponGlobals.getAttackRange(longSkill, 0), 8)
+        self.assertLess(WeaponGlobals.getAttackRange(shortSkill, 0), 8)
+        fsm.air.battleMgr.getTargetInRange.side_effect = lambda avatar, target, skill, ammo: \
+            WeaponGlobals.getAttackRange(skill, ammo) >= 8
+        fsm.getAttackDelayModdifier = Mock(return_value=0)
+        task = SimpleNamespace(again='again', setDelay=Mock())
+
+        # If both skills are offered, pick the short one to expose the old failure.
+        with patch('pirates.pirate.BattleNPCGameFSMAI.random.choice', side_effect=lambda skills: skills[-1]):
+            self.assertEqual(fsm._chooseNextAttack(task), 'again')
+
+        fsm.avatar.useTargetedSkill.assert_called_once()
+        self.assertEqual(fsm.avatar.useTargetedSkill.call_args.args[2], longSkill)
+        self.assertEqual(fsm.avatar.useTargetedSkill.call_args.args[4], [])
+        task.setDelay.assert_called_once_with(WeaponGlobals.getAttackDelay(longSkill) +
+            WeaponGlobals.getAttackDuration(longSkill))
+
+    def test_stun_blocks_attack_but_hold_does_not(self):
+        fsm = self.makeFSM(BattleNPCGameFSMAI, AvatarTypes.Cadet, InventoryType.CutlassWeaponL1)
+        effects = [WeaponGlobals.C_STUN]
+        fsm.avatar.getSkillEffectIds = lambda: list(effects)
+        task = SimpleNamespace(again='again', setDelay=Mock())
+
+        fsm._chooseNextAttack(task)
+        fsm.avatar.useTargetedSkill.assert_not_called()
+        task.setDelay.assert_called_once_with(fsm.StunnedAttackDelay)
+        fsm.air.battleMgr.getTargetInRange.assert_not_called()
+
+        effects[:] = [WeaponGlobals.C_HOLD]
+        fsm._chooseNextAttack(task)
+        fsm.avatar.useTargetedSkill.assert_called_once()
+
     def test_bosses_choose_attacks_like_every_other_enemy(self):
         from pirates.npc.BossNPCGameFSMAI import BossNPCGameFSMAI
 
@@ -434,7 +469,8 @@ class HeldEnemyMovementTests(unittest.TestCase):
 
         fsm = BattleNPCGameFSMAI.__new__(BattleNPCGameFSMAI)
         fsm.avatar = SimpleNamespace(doId=1000, getSkillEffectIds=lambda: list(effects),
-            uniqueName=lambda name: '%s-1000' % name)
+            uniqueName=lambda name: '%s-1000' % name, isTargetValid=lambda target: bool(target))
+        fsm.getCurrentOrNextState = lambda: 'AttackChase'
         fsm.walkToPoint = Mock()
         return fsm, WeaponGlobals
 
@@ -444,6 +480,7 @@ class HeldEnemyMovementTests(unittest.TestCase):
         for effectId in (WeaponGlobals.C_STUN, WeaponGlobals.C_HOLD):
             fsm, _ = self.makeFSM([effectId])
             target = Mock()
+            fsm.avatar.currentTarget = target
             with patch.object(builtins, 'taskMgr', Mock()) as fakeTaskMgr:
                 fsm._walkToPoint(target)
 
@@ -455,10 +492,354 @@ class HeldEnemyMovementTests(unittest.TestCase):
         # not onto the very spot it is standing on...
         fsm, _ = self.makeFSM([])
         target = Mock()
+        fsm.avatar.currentTarget = target
         fsm.getChasePoint = Mock(return_value='chase-point')
         fsm._walkToPoint(target)
         fsm.getChasePoint.assert_called_once_with(target)
         fsm.walkToPoint.assert_called_once_with('chase-point', target.getParent())
+
+
+class ChaseRecoveryTests(unittest.TestCase):
+    def makeFSM(self, effects=None):
+        effects = effects if effects is not None else []
+        target = Mock(doId=45)
+        target.alive = True
+        target.getParent.return_value = NodePath('target-parent')
+        fsm = BattleNPCGameFSMAI.__new__(BattleNPCGameFSMAI)
+        fsm.avatar = SimpleNamespace(doId=987654, currentTarget=target, avatarType=AvatarTypes.Cadet,
+            isTargetValid=lambda candidate: bool(candidate and candidate.alive),
+            getSkillEffectIds=lambda: list(effects), getDistance=lambda other: 20,
+            uniqueName=lambda name: '%s-987654' % name)
+        fsm.getCurrentOrNextState = Mock(return_value='AttackChase')
+        fsm.getDistFromSpawnNode = Mock(return_value=0)
+        fsm.shouldFollowTarget = Mock(return_value=True)
+        fsm.getChasePoint = Mock(return_value=Point3(15, 0, 0))
+        fsm.walkToPoint = Mock()
+        fsm.request = Mock()
+        fsm.demand = Mock()
+        fsm.ignore = Mock()
+        fsm._BattleNPCGameFSMAI__movementInterval = None
+        fsm._BattleNPCGameFSMAI__pausedTask = None
+        fsm._BattleNPCGameFSMAI__attackChaseTask = None
+        return fsm, target
+
+    def test_repeated_updates_leave_only_one_pending_chase_and_cancel_it(self):
+        fsm, target = self.makeFSM()
+        name = fsm.getWalkToPointChaseName()
+        self.addCleanup(builtins.taskMgr.remove, name)
+        for _ in range(5):
+            fsm.findNextWalkToPoint()
+
+        self.assertEqual(len(builtins.taskMgr.getTasksNamed(name)), 1)
+        fsm._stopMovement()
+        self.assertEqual(len(builtins.taskMgr.getTasksNamed(name)), 0)
+
+    def test_an_active_chase_interval_is_not_replaced_each_frame(self):
+        fsm, target = self.makeFSM()
+        fsm._BattleNPCGameFSMAI__movementInterval = Mock()
+        with patch.object(builtins, 'taskMgr', Mock()) as manager:
+            for _ in range(5):
+                fsm.findNextWalkToPoint()
+
+        manager.doMethodLater.assert_not_called()
+
+    def test_chase_still_breaks_combat_only_beyond_the_existing_leash(self):
+        fsm, target = self.makeFSM()
+        fsm.getDistFromSpawnNode.return_value = EnemyGlobals.AGGRO_RADIUS_TOLERANCE
+        with patch.object(builtins, 'taskMgr', Mock()) as manager:
+            fsm.findNextWalkToPoint()
+            manager.doMethodLater.assert_called_once()
+            fsm.getDistFromSpawnNode.return_value += 1
+            fsm.findNextWalkToPoint()
+        fsm.request.assert_called_once_with('BreakCombat')
+
+    def test_stationary_and_passive_roles_are_not_scheduled_to_chase(self):
+        task = SimpleNamespace(cont='cont', done='done')
+        for avatarType in (AvatarTypes.FlyTrap, AvatarTypes.Monkey):
+            with self.subTest(avatarType=avatarType):
+                fsm, target = self.makeFSM()
+                fsm.avatar.avatarType = avatarType
+                with patch.object(builtins, 'taskMgr', Mock()) as manager:
+                    fsm._BattleNPCGameFSMAI__updateBattleState(task)
+                manager.doMethodLater.assert_not_called()
+
+    def test_chase_finishes_its_approach_before_entering_battle(self):
+        fsm, target = self.makeFSM()
+        fsm.shouldFollowTarget.return_value = False
+        fsm._BattleNPCGameFSMAI__movementInterval = Mock()
+        task = SimpleNamespace(cont='cont', done='done')
+        fsm._BattleNPCGameFSMAI__updateBattleState(task)
+        fsm.request.assert_not_called()
+
+        fsm._walkToPointDone()
+        fsm.request.assert_called_once_with('Battle')
+
+    def test_hold_or_stun_applied_during_chase_stops_and_recovers(self):
+        for effectId in (WeaponGlobals.C_HOLD, WeaponGlobals.C_STUN):
+            with self.subTest(effectId=effectId):
+                effects = [effectId]
+                fsm, target = self.makeFSM(effects)
+                interval = Mock()
+                fsm._BattleNPCGameFSMAI__movementInterval = interval
+                task = SimpleNamespace(cont='cont', done='done')
+                with patch.object(builtins, 'taskMgr', Mock()) as manager:
+                    self.assertEqual(fsm._BattleNPCGameFSMAI__updateBattleState(task), 'cont')
+                    interval.pause.assert_called_once_with()
+                    self.assertIsNone(fsm._BattleNPCGameFSMAI__movementInterval)
+                    self.assertEqual(manager.doMethodLater.call_count, 1)
+
+                    fsm._BattleNPCGameFSMAI__updateBattleState(task)
+                    self.assertEqual(manager.doMethodLater.call_count, 1)
+                    fsm._walkToPoint(target)
+                    fsm.walkToPoint.assert_not_called()
+                    self.assertEqual(manager.doMethodLater.call_args.args[0], fsm.StunnedAttackDelay)
+
+                    effects.clear()
+                    fsm._walkToPoint(target)
+                    fsm.walkToPoint.assert_called_once_with(Point3(15, 0, 0), target.getParent())
+
+    def test_retargeting_cancels_the_old_chase_before_following_the_new_target(self):
+        fsm, oldTarget = self.makeFSM()
+        oldTarget.alive = False
+        newTarget = Mock(doId=46, alive=True)
+        interval = Mock()
+        fsm._BattleNPCGameFSMAI__movementInterval = interval
+        fsm.findNewAttackTarget = Mock(side_effect=lambda: setattr(fsm.avatar, 'currentTarget', newTarget) or newTarget)
+        task = SimpleNamespace(cont='cont', done='done')
+        with patch.object(builtins, 'taskMgr', Mock()) as manager:
+            self.assertEqual(fsm._BattleNPCGameFSMAI__updateBattleState(task), 'cont')
+            interval.pause.assert_called_once_with()
+            self.assertEqual(manager.doMethodLater.call_args.kwargs['extraArgs'], [newTarget])
+
+    def test_stale_chase_callback_does_not_move_after_state_or_target_changes(self):
+        fsm, oldTarget = self.makeFSM()
+        fsm.getCurrentOrNextState.return_value = 'BreakCombat'
+        fsm._walkToPoint(oldTarget)
+        fsm.walkToPoint.assert_not_called()
+
+        newTarget = Mock(doId=46, alive=True)
+        fsm.getCurrentOrNextState.return_value = 'AttackChase'
+        fsm.avatar.currentTarget = newTarget
+        with patch.object(builtins, 'taskMgr', Mock()) as manager:
+            fsm._walkToPoint(oldTarget)
+        fsm.walkToPoint.assert_not_called()
+        self.assertEqual(manager.doMethodLater.call_args.kwargs['extraArgs'], [newTarget])
+
+    def test_hold_stops_and_resumes_a_real_chase_interval(self):
+        area = NodePath('area')
+        target = area.attachNewNode('target')
+        target.setX(40)
+        effects = []
+
+        class NPC(NodePath):
+            def __init__(self):
+                NodePath.__init__(self, 'npc')
+                self.reparentTo(area)
+                self.doId = 987656
+                self.avatarType = AvatarTypes.Cadet
+                self.currentWeaponId = InventoryType.CutlassWeaponL1
+                self.currentTarget = target
+                for name in ('d_setGameState', 'kickPosHprBroadcast', 'startLookAt',
+                             'stopLookAt', 'd_setChat'):
+                    setattr(self, name, Mock())
+
+            def getParentObj(self):
+                return area
+
+            def getSpawnNode(self):
+                return SimpleNamespace(objectData={})
+
+            def getSpawnPos(self):
+                return (0, 0, 0)
+
+            def uniqueName(self, name):
+                return '%s-%s' % (name, self.doId)
+
+            taskName = uniqueName
+
+            def getSkillEffectIds(self):
+                return list(effects)
+
+            def isTargetValid(self, candidate):
+                return candidate == target
+
+            def getTauntPhrase(self):
+                return ''
+
+        npc = NPC()
+        fsm = BattleNPCGameFSMAI(SimpleNamespace(targetMgr=Mock(), battleMgr=Mock(), doId2do={}), npc)
+        fsm.getAttackRange = lambda: 6
+        fsm.beginAttackingTarget = Mock()
+        clock = ClockObject.getGlobalClock()
+        oldMode, oldDt = clock.getMode(), clock.getDt()
+        clock.setMode(ClockObject.MNonRealTime)
+        clock.setDt(0.1)
+        try:
+            fsm.demand('AttackChase')
+            for _ in range(10):
+                builtins.taskMgr.step()
+                if npc.getX() > 2:
+                    break
+            self.assertGreater(npc.getX(), 2)
+
+            effects.append(WeaponGlobals.C_HOLD)
+            builtins.taskMgr.step()
+            heldPos = Point3(npc.getPos())
+            for _ in range(8):
+                builtins.taskMgr.step()
+                self.assertAlmostEqual((npc.getPos() - heldPos).length(), 0)
+                self.assertLessEqual(len(builtins.taskMgr.getTasksNamed(fsm.getWalkToPointChaseName())), 1)
+
+            effects.clear()
+            for _ in range(12):
+                builtins.taskMgr.step()
+                if npc.getX() > heldPos.x + 2:
+                    break
+            self.assertGreater(npc.getX(), heldPos.x + 2)
+        finally:
+            fsm.destroy()
+            npc.removeNode()
+            area.removeNode()
+            clock.setMode(oldMode)
+            clock.setDt(oldDt)
+
+
+class BattleRangeCoordinatesTests(unittest.TestCase):
+    class Avatar(NodePath):
+        def __init__(self, doId, area, cell=None):
+            NodePath.__init__(self, 'avatar-%d' % doId)
+            self.doId = doId
+            self.isNpc = True
+            self.area = area
+            if cell is not None:
+                self.reparentTo(cell)
+
+        def getParentObj(self):
+            return self.area
+
+    def test_ranges_across_island_cells_use_area_positions(self):
+        from pirates.battle.WeaponBaseAI import WeaponBaseAI
+
+        area = NodePath('island')
+        area.setPos(1000, 2000, 0)
+        area.setH(30)
+        firstCell = area.attachNewNode('first-cell')
+        secondCell = area.attachNewNode('second-cell')
+        secondCell.setX(100)
+        attacker = self.Avatar(1, area, firstCell)
+        target = self.Avatar(2, area, secondCell)
+        manager = BattleManagerAI.__new__(BattleManagerAI)
+        attacker.isNpc = False
+        attacker.getInventory = lambda: None
+        weapon = WeaponBaseAI(SimpleNamespace(battleMgr=manager))
+
+        attacker.setX(49)
+        target.setX(-49)
+        self.assertAlmostEqual(manager.getRelativePosition(attacker, target), 2, places=3)
+        self.assertTrue(manager.getTargetInRange(attacker, target, InventoryType.CutlassHack, 0))
+        self.assertTrue(weapon.isTargetInAttackRange(attacker, target, InventoryType.CutlassHack, 0))
+
+        attacker.setX(0)
+        target.setX(0)
+        self.assertAlmostEqual(manager.getRelativePosition(attacker, target), 100, places=3)
+        self.assertFalse(manager.getTargetInRange(attacker, target, InventoryType.CutlassHack, 0))
+        self.assertFalse(weapon.isTargetInAttackRange(attacker, target, InventoryType.CutlassHack, 0))
+
+    def test_unparented_ship_deck_positions_keep_their_existing_frame(self):
+        ship = NodePath('ship')
+        ship.setPos(1000, 2000, 0)
+        attacker = self.Avatar(1, ship)
+        target = self.Avatar(2, ship)
+        attacker.setPos(1, 2, 0)
+        target.setPos(4, 6, 0)
+        manager = BattleManagerAI.__new__(BattleManagerAI)
+        self.assertAlmostEqual(manager.getRelativePosition(attacker, target), 5, places=3)
+        attacker.getSpawnPos = lambda: (1, 2, 0)
+        fsm = BattleNPCGameFSMAI.__new__(BattleNPCGameFSMAI)
+        fsm.avatar = attacker
+        fsm._BattleNPCGameFSMAI__routeOrigin = None
+        self.assertAlmostEqual(fsm.getDistFromSpawnNode(), 0)
+
+    def test_mobile_enemy_selects_reachable_skill_across_a_cell_boundary(self):
+        area = NodePath('island')
+        firstCell = area.attachNewNode('first')
+        secondCell = area.attachNewNode('second')
+        secondCell.setX(100)
+        npc = self.Avatar(1, area, firstCell)
+        target = self.Avatar(2, area, secondCell)
+        npc.setX(49)
+        target.setX(-43)
+        npc.currentTarget = target
+        npc.avatarType = AvatarTypes.Cadet
+        npc.currentWeaponId = InventoryType.CutlassWeaponL1
+        npc.isTargetValid = lambda candidate: candidate is target
+        npc.getSkillEffectIds = lambda: []
+        npc.useTargetedSkill = Mock()
+        fsm = BattleNPCGameFSMAI.__new__(BattleNPCGameFSMAI)
+        fsm.avatar = npc
+        fsm.air = SimpleNamespace(battleMgr=BattleManagerAI.__new__(BattleManagerAI))
+        fsm.getAttackDelayModdifier = lambda: 0
+        longSkill, shortSkill = fsm.getUsableSkills()
+        self.assertTrue(fsm.air.battleMgr.getTargetInRange(npc, target, longSkill, 0))
+        self.assertFalse(fsm.air.battleMgr.getTargetInRange(npc, target, shortSkill, 0))
+        task = SimpleNamespace(again='again', setDelay=Mock())
+        with patch('pirates.pirate.BattleNPCGameFSMAI.random.choice', side_effect=lambda skills: skills[-1]):
+            fsm._chooseNextAttack(task)
+        npc.useTargetedSkill.assert_called_once()
+        self.assertEqual(npc.useTargetedSkill.call_args.args[2], longSkill)
+
+    def test_patrol_leash_is_measured_in_the_area_not_the_world_frame(self):
+        area = NodePath('translated-area')
+        area.setPos(1000, 2000, 0)
+        cell = area.attachNewNode('cell')
+        cell.setX(100)
+        npc = self.Avatar(1, area, cell)
+        npc.setX(3)
+        npc.getSpawnPos = lambda: (103, 0, 0)
+        fsm = BattleNPCGameFSMAI.__new__(BattleNPCGameFSMAI)
+        fsm.avatar = npc
+        fsm._BattleNPCGameFSMAI__routeOrigin = None
+
+        self.assertAlmostEqual(fsm.getDistFromSpawnNode(), 0)
+        npc.setX(3 + EnemyGlobals.AGGRO_RADIUS_TOLERANCE + 1)
+        self.assertAlmostEqual(fsm.getDistFromSpawnNode(), EnemyGlobals.AGGRO_RADIUS_TOLERANCE + 1)
+
+    def test_guard_does_not_pursue_an_unreachable_target_and_attacks_on_return(self):
+        area = NodePath('deck')
+        npc = self.Avatar(1, area, area)
+        target = self.Avatar(2, area, area)
+        npc.setX(3)
+        target.setX(50)
+        npc.currentTarget = target
+        npc.getSpawnPos = lambda: (0, 0, 0)
+        npc.getSpawnNode = lambda: SimpleNamespace(objectData={'Guard Radius': 3})
+        npc.isTargetValid = lambda candidate: candidate is target
+        npc.getSkillEffectIds = lambda: []
+        npc.useTargetedSkill = Mock()
+        fsm = BattleNPCGameFSMAI.__new__(BattleNPCGameFSMAI)
+        fsm.avatar = npc
+        fsm.air = SimpleNamespace(battleMgr=BattleManagerAI.__new__(BattleManagerAI))
+        fsm.getAttackRange = lambda: 10
+        fsm.getUsableSkills = lambda: [InventoryType.CutlassHack]
+        fsm.getCurrentOrNextState = lambda: 'AttackChase'
+        fsm.request = Mock()
+        fsm._BattleNPCGameFSMAI__routeOrigin = None
+        fsm._BattleNPCGameFSMAI__attackChaseTask = None
+        fsm._BattleNPCGameFSMAI__movementInterval = None
+
+        with patch.object(builtins, 'taskMgr', Mock()) as manager:
+            fsm.findNextWalkToPoint()
+        fsm.request.assert_called_once_with('Battle')
+        manager.doMethodLater.assert_not_called()
+        self.assertEqual(npc.getPos(area), Point3(3, 0, 0))
+
+        task = SimpleNamespace(again='again', setDelay=Mock())
+        fsm._chooseNextAttack(task)
+        npc.useTargetedSkill.assert_not_called()
+        task.setDelay.assert_called_once_with(WeaponGlobals.SHORT_DELAY)
+        target.setX(5)
+        fsm._chooseNextAttack(task)
+        npc.useTargetedSkill.assert_called_once()
 
 
 class NPCPositionBroadcastTests(unittest.TestCase):
@@ -505,6 +886,19 @@ class NPCPositionBroadcastTests(unittest.TestCase):
 
         interval.start.assert_called_once_with()
         avatar.kickPosHprBroadcast.assert_called_once_with()
+
+    def test_slow_still_doubles_the_walk_duration(self):
+        fsm = BattleNPCGameFSMAI.__new__(BattleNPCGameFSMAI)
+        avatar = Mock(doId=1000)
+        avatar.getSkillEffectIds.return_value = []
+        avatar.getParentObj.return_value = NodePath('parent')
+        fsm.avatar = avatar
+        fsm.acceptOnce = Mock()
+        fsm.walkToPoint((10, 0, 0))
+        normalDuration = avatar.posInterval.call_args.args[0]
+        avatar.getSkillEffectIds.return_value = [WeaponGlobals.C_SLOW]
+        fsm.walkToPoint((10, 0, 0))
+        self.assertEqual(avatar.posInterval.call_args.args[0], normalDuration * fsm.SlowedWalkModifier)
 
 
 class BattleNPCInteractionTests(unittest.TestCase):

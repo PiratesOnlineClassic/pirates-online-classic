@@ -115,6 +115,17 @@ most important ones:
 Instances (`pirates/instance/`) are separate world copies for the tutorial,
 treasure maps such as the Black Pearl, jail and parlor games.
 
+Land NPCs follow authored movement-node links and, after combat, return to the
+interrupted point and finish the pending patrol leg. They select attacks from
+their available skills that can reach the target, with grid-cell positions
+compared in the shared area frame. Guards and stationary creatures retain
+their existing movement restrictions.
+
+Patrol legs, wandering and chases still move directly between points. The AI
+world builder records model paths but does not assemble traversable world
+collision geometry for NPC routing, so these moves do not avoid walls, cliffs
+or unreachable destinations. Authored routes are not a general pathfinder.
+
 ## Where to start reading
 
 | To understand | Read |
