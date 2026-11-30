@@ -192,6 +192,8 @@ class SkillPage(InventoryPage.InventoryPage):
             self.skillFrames[skill].setPos(x, 0, y)
             if showIcon and skillPts > 1:
                 self.makeDots(skill, skillPts - 1)
+            else:
+                self.hideDots(skill)
             if not Freebooter.getPaidStatus(base.localAvatar.getDoId()):
                 if not WeaponGlobals.canFreeUse(skill):
                     self.skillFrames[skill].skillButton['command'] = base.localAvatar.guiMgr.showNonPayer
@@ -217,6 +219,8 @@ class SkillPage(InventoryPage.InventoryPage):
             self.skillFrames[skill].setPos(x, 0, y)
             if showIcon and skillPts > 1:
                 self.makeDots(skill, skillPts - 1)
+            else:
+                self.hideDots(skill)
             if not Freebooter.getPaidStatus(base.localAvatar.getDoId()):
                 if not WeaponGlobals.canFreeUse(skill):
                     self.skillFrames[skill].skillButton['command'] = base.localAvatar.guiMgr.showNonPayer
@@ -243,6 +247,8 @@ class SkillPage(InventoryPage.InventoryPage):
             self.skillFrames[skill].setPos(x, 0, y)
             if showIcon and skillPts > 1:
                 self.makeDots(skill, skillPts - 1)
+            else:
+                self.hideDots(skill)
             if not Freebooter.getPaidStatus(base.localAvatar.getDoId()):
                 if not WeaponGlobals.canFreeUse(skill):
                     self.skillFrames[skill].skillButton['command'] = base.localAvatar.guiMgr.showNonPayer
@@ -290,6 +296,10 @@ class SkillPage(InventoryPage.InventoryPage):
                     self.dots[skillId][dotNum].setColorScaleOff()
             elif dotNum in self.dots[skillId]:
                 self.dots[skillId][dotNum].hide()
+
+    def hideDots(self, skillId):
+        for dot in self.dots.get(skillId, {}).values():
+            dot.hide()
 
     def addPoint(self, skillId):
         if skillId == InventoryType.SailPowerRecharge:
@@ -345,12 +355,13 @@ class SkillPage(InventoryPage.InventoryPage):
         localAvatar.spendSkillPoint(skillId)
         self.localMods[skillId] = curAmt
         self.localMods[unSpentId] = unSp - 1
-        self.skillFrames[skillId].skillRank = curAmt - 1
+        self.skillFrames[skillId].setSkillRank(curAmt - 1)
 
     def createFrame(self, skillId, skillPts, upgradeMode=0, freeLock=False, showIcon=True):
         skillRank = max(0, skillPts - 1)
         if skillId in self.skillFrames:
             button = self.skillFrames[skillId]
+            button.setSkillRank(skillRank)
             showUpgrade = upgradeMode and showIcon
             button.setShowUpgrade(showUpgrade)
             button.setShowIcon(showIcon)
@@ -391,6 +402,10 @@ class SkillPage(InventoryPage.InventoryPage):
         self.update(self.currentRep)
 
     def updateSkillUnlock(self, skillId):
+        inventory = localAvatar.getInventory()
+        if inventory and skillId in self.localMods and \
+                inventory.getStackQuantity(skillId) == self.localMods[skillId]:
+            del self.localMods[skillId]
         self.dataChanged = True
         self.update(self.currentRep)
 
@@ -490,7 +505,7 @@ class SkillPage(InventoryPage.InventoryPage):
                 extra += curAmt - resetAmt
                 self.localMods[skillId] = resetAmt
                 if self.tabBar and skillId in self.skillFrames:
-                    self.skillFrames[skillId].skillRank = resetAmt - 1
+                    self.skillFrames[skillId].setSkillRank(resetAmt - 1)
                 if self.tabBar:
                     try:
                         self.makeDots(skillId, resetAmt - 1)

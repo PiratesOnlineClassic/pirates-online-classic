@@ -573,6 +573,14 @@ class SkillButton(DirectFrame):
         self.skillRing.meterFaceHalf1.setColor(color[0], color[1], color[2], color[3], 100)
         self.skillRing.meterFaceHalf2.setColor(color[0], color[1], color[2], color[3], 100)
 
+    def setSkillRank(self, skillRank):
+        if self.skillRank != skillRank:
+            self.skillRank = skillRank
+            if self.helpFrame:
+                self.helpFrame.destroy()
+                self.helpFrame = None
+                self.showDetails(None)
+
     def setShowUpgrade(self, show):
         if self.showUpgrade != show:
             self.showUpgrade = show
