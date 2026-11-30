@@ -1,4 +1,5 @@
 import contextlib
+import http.client
 import io
 import json
 import os
@@ -60,7 +61,7 @@ class CapturingAir:
         self.packets.append(packet)
 
 
-def make_server(air, broadcast_secret, kick_secret):
+def make_server(air, broadcast_secret, kick_secret, require_signatures=False):
     """Use the production handler, dispatcher and automatic service registration."""
     server = PiratesRPCServerUD(air, ('127.0.0.1', 0))
     server.register_introspection_functions()
@@ -70,7 +71,9 @@ def make_server(air, broadcast_secret, kick_secret):
     registrar.server = server
     registrar.instances = []
     with patch.object(AdminRPCServiceUD, '_configured_secret',
-            side_effect=lambda kind: {'broadcast': broadcast_secret, 'kick': kick_secret}[kind]):
+            side_effect=lambda kind: {'broadcast': broadcast_secret, 'kick': kick_secret}[kind]), \
+            patch.object(AdminRPCServiceUD, 'require_signed_admin', return_value=require_signatures), \
+            patch('pirates.uberdog.PiratesUberRepository.require_signed_admin', return_value=require_signatures):
         registrar.registerInstances()
     server.register_function(lambda: json.dumps({'code': 200, 'packets': air.packets}), 'test.snapshot')
     return server
@@ -78,7 +81,8 @@ def make_server(air, broadcast_secret, kick_secret):
 
 def serve_fixture():
     air = CapturingAir()
-    server = make_server(air, os.environ['POC_ADMIN_TEST_SECRET'], os.environ['POC_ADMIN_TEST_KICK_SECRET'])
+    server = make_server(air, os.environ['POC_ADMIN_TEST_SECRET'], os.environ['POC_ADMIN_TEST_KICK_SECRET'],
+        os.environ.get('POC_ADMIN_TEST_REQUIRE_SIGNED') == '1')
     print('ADMIN_RPC_TEST_PORT=%d' % server.server_address[1], flush=True)
     server.serve_forever(poll_interval=0.05)
 
@@ -95,15 +99,11 @@ class AdminRPCServiceTests(unittest.TestCase):
         challenge = json.loads(service.getChallenge())
         self.assertEqual(challenge['code'], 200)
         issued_at, nonce = challenge['issued_at'], challenge['challenge']
-        key = self.secret if action == 'broadcastSystemMessage' else self.kick_secret
+        key = self.kick_secret if action == 'kickChannel' else self.secret
         signature = admin_broadcast.sign(secret or key, action, issued_at, nonce, arguments)
         return (*arguments, issued_at, nonce, signature)
 
-    def test_unsigned_legacy_routes_and_bad_signatures_do_not_send(self):
-        legacy = ClusterService(self.air)
-        self.assertEqual(json.loads(legacy.systemMessage('Hello'))['code'], ResponseCodes.UNAUTHORIZED)
-        self.assertEqual(json.loads(legacy.systemMessageChannel('Hello', 123))['code'], ResponseCodes.UNAUTHORIZED)
-        self.assertEqual(json.loads(legacy.kickChannel(10))['code'], ResponseCodes.UNAUTHORIZED)
+    def test_bad_signatures_do_not_send(self):
         self.assertEqual(json.loads(self.service.broadcastSystemMessage('Hello', '', '', ''))['code'],
             ResponseCodes.UNAUTHORIZED)
         args = self.signed('broadcastSystemMessage', ['Hello'], secret=secrets.token_hex(32))
@@ -121,6 +121,12 @@ class AdminRPCServiceTests(unittest.TestCase):
         self.assertEqual(self.air.events[0][0], ('system-message',))
         self.assertEqual(json.loads(self.service.broadcastSystemMessage(*args))['code'], ResponseCodes.UNAUTHORIZED)
         self.assertEqual(len(self.air.packets), 1)
+
+    def test_already_labelled_messages_are_not_double_prefixed(self):
+        for message in ('[System] Already labelled', '[System]', '[SYSTEM]\u00a0Already labelled'):
+            args = self.signed('broadcastSystemMessage', [message])
+            self.assertEqual(json.loads(self.service.broadcastSystemMessage(*args))['code'], 200)
+            self.assertEqual(self.air.packets[-1]['message'], '[System]' + message[len('[System]'):])
 
     def test_challenges_expire_and_do_not_survive_server_restart(self):
         with patch.object(AdminRPCServiceUD.time, 'monotonic', return_value=100):
@@ -159,6 +165,13 @@ class AdminRPCServiceTests(unittest.TestCase):
             ResponseCodes.UNAUTHORIZED)
         self.assertEqual(json.loads(self.service.broadcastSystemMessage(*args))['code'], 200)
         self.assertEqual(len(self.air.packets), 1)
+
+    def test_updater_authorization_check_cannot_be_replayed_as_a_warning(self):
+        args = self.signed('checkBroadcastAuthorization', [])
+        self.assertEqual(json.loads(self.service.announceUpdate(*args))['code'], ResponseCodes.UNAUTHORIZED)
+        self.assertEqual(json.loads(self.service.checkBroadcastAuthorization(*args))['code'], 200)
+        self.assertEqual(json.loads(self.service.announceUpdate(*args))['code'], ResponseCodes.UNAUTHORIZED)
+        self.assertEqual(self.air.packets, [])
 
     def test_invalid_messages_are_rejected_after_authentication(self):
         for message in ('', '   ', 'x' * 401, 'two\nlines', 'null\x00byte', 'bidirectional\u202etext'):
@@ -210,6 +223,63 @@ class AdminRPCServiceTests(unittest.TestCase):
         self.assertEqual(json.loads(self.service.broadcastSystemMessage(*args))['code'], ResponseCodes.INTERNAL_ERROR)
         self.assertEqual(self.air.packets, [])
 
+    def test_delivery_exceptions_include_details_but_redact_credentials(self):
+        for action, arguments in (('broadcastSystemMessage', ['Hello']), ('kickChannel', [10, 151, 'Bye'])):
+            with self.subTest(action=action):
+                args = self.signed(action, arguments)
+                failure = ValueError('Astron relay failed: %s %s' % (self.secret, self.kick_secret))
+                with patch.object(self.air, 'send', side_effect=failure), patch.object(self.service.notify, 'warning') as log:
+                    response = json.loads(getattr(self.service, action)(*args))
+                self.assertEqual(response['code'], ResponseCodes.INTERNAL_ERROR)
+                details = log.call_args.args[0]
+                self.assertIn('ValueError', details)
+                self.assertIn('Astron relay failed', details)
+                self.assertIn('[REDACTED]', details)
+                self.assertIn('AdminRPCServiceUD.py', details)
+                self.assertNotIn('Traceback (most recent call last)', details)
+                self.assertNotIn(self.secret, details)
+                self.assertNotIn(self.kick_secret, details)
+                self.assertNotIn(self.secret, json.dumps(response))
+
+    def test_signature_policy_defaults_to_legacy_and_invalid_values_fail_closed(self):
+        def setting(value):
+            return type('Variable', (), {'getValue': lambda self: value})()
+        for value, expected in (('#f', False), ('false', False), ('#t', True), ('true', True),
+                                ('misspelled', True), ('', True)):
+            with self.subTest(value=value), patch.object(AdminRPCServiceUD, 'ConfigVariableString',
+                    return_value=setting(value)):
+                self.assertEqual(AdminRPCServiceUD.require_signed_admin(), expected)
+
+    def test_signed_only_blocks_legacy_even_when_secrets_are_missing(self):
+        with patch('pirates.uberdog.PiratesUberRepository.require_signed_admin', return_value=True):
+            legacy = ClusterService(self.air)
+        with patch.object(AdminRPCServiceUD, 'require_signed_admin', return_value=True):
+            signed = AdminRPCServiceUD.AdminRPCService(self.air, '', '')
+        for result in (legacy.systemMessage('Hello'), legacy.systemMessageChannel('Hello', 123),
+                       legacy.kickChannel(10)):
+            self.assertEqual(json.loads(result)['code'], ResponseCodes.UNAUTHORIZED)
+        self.assertTrue(json.loads(signed.getPolicy())['requireSignatures'])
+        self.assertEqual(json.loads(signed.getChallenge())['code'], ResponseCodes.UNAUTHORIZED)
+        self.assertEqual(self.air.packets, [])
+
+    def test_legacy_controls_report_a_disconnected_game(self):
+        with patch('pirates.uberdog.PiratesUberRepository.require_signed_admin', return_value=False):
+            legacy = ClusterService(self.air)
+        self.air.connected = False
+        for result in (legacy.systemMessage('Hello'), legacy.systemMessageChannel('Hello', 123),
+                       legacy.kickChannel(10)):
+            self.assertEqual(json.loads(result)['code'], ResponseCodes.INTERNAL_ERROR)
+        self.assertEqual(self.air.packets, [])
+
+    def test_signed_only_policy_loads_from_real_prc(self):
+        page = loadPrcFileData('admin-mode-test', 'rpc-admin-require-signatures #t\n')
+        try:
+            self.assertTrue(AdminRPCServiceUD.require_signed_admin())
+            self.assertEqual(json.loads(ClusterService(self.air).systemMessage('Hello'))['code'],
+                ResponseCodes.UNAUTHORIZED)
+        finally:
+            unloadPrcFile(page)
+
     def test_missing_secret_fails_closed(self):
         for secret in ('', 'too-short', None):
             with patch.object(AdminRPCServiceUD, '_configured_secret', return_value=''):
@@ -241,7 +311,7 @@ class AdminRPCNetworkTests(unittest.TestCase):
         self.secret = secrets.token_hex(32)
         self.kick_secret = secrets.token_hex(32)
         self.air = CapturingAir()
-        self.server = make_server(self.air, self.secret, self.kick_secret)
+        self.server = make_server(self.air, self.secret, self.kick_secret, require_signatures=True)
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True)
         self.thread.start()
         self.url = 'http://127.0.0.1:%d/PRPC2' % self.server.server_address[1]
@@ -260,12 +330,48 @@ class AdminRPCNetworkTests(unittest.TestCase):
             self.assertEqual(json.loads(client.cluster.systemMessage('Forged'))['code'], ResponseCodes.UNAUTHORIZED)
             self.assertEqual(json.loads(client.cluster.systemMessageChannel('Forged', 10))['code'],
                 ResponseCodes.UNAUTHORIZED)
+            self.assertEqual(json.loads(client.cluster.kickChannel(10))['code'], ResponseCodes.UNAUTHORIZED)
             self.assertEqual(json.loads(client.system.multicall([
                 {'methodName': 'cluster.systemMessage', 'params': ['Forged']}])[0][0])['code'],
                 ResponseCodes.UNAUTHORIZED)
             with self.assertRaises(xmlrpc.client.Fault):
                 client.admin.broadcastSystemMessage('Forged')
         self.assertEqual(len(self.air.packets), 1)
+
+    def test_verification_and_update_warning_use_signed_path_and_verbatim_text(self):
+        self.assertEqual(admin_broadcast.check_broadcast_authorization(self.url, self.secret)['code'], 200)
+        self.assertEqual(self.air.packets, [])
+        self.assertEqual(admin_broadcast.announce_update(self.url, self.secret)['code'], 200)
+        self.assertEqual(self.air.packets[0]['message'], admin_broadcast.UPDATE_RESTART_MESSAGE)
+        with self.assertRaises(RuntimeError):
+            admin_broadcast.check_broadcast_authorization(self.url, secrets.token_hex(32))
+        self.assertEqual(len(self.air.packets), 1)
+
+    def test_no_secret_default_preserves_legacy_network_methods(self):
+        air = CapturingAir()
+        server = make_server(air, '', '')
+        thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True)
+        thread.start()
+        try:
+            url = 'http://127.0.0.1:%d/PRPC2' % server.server_address[1]
+            with xmlrpc.client.ServerProxy(url) as client:
+                self.assertFalse(json.loads(client.admin.getPolicy())['requireSignatures'])
+                self.assertEqual(json.loads(client.cluster.systemMessage('verbatim'))['code'], 200)
+                self.assertEqual(json.loads(client.cluster.systemMessageChannel('targeted', 123))['code'], 200)
+                self.assertEqual(json.loads(client.cluster.kickChannel(10, 151, 'Bye'))['code'], 200)
+            self.assertEqual(air.packets[0]['message'], 'verbatim')
+            self.assertEqual(air.packets[1]['message'], 'targeted')
+            self.assertEqual(air.packets[1]['channel'], ((123 + 1) << 32) | 2)
+            self.assertEqual(air.packets[2]['type'], CLIENTAGENT_EJECT)
+            with patch('pirates.web.PiratesRPCHandler.ConfigVariableList', return_value=[]):
+                with xmlrpc.client.ServerProxy(url) as client:
+                    with self.assertRaises((OSError, http.client.HTTPException, xmlrpc.client.Error)):
+                        client.cluster.systemMessage('not whitelisted')
+            self.assertEqual(len(air.packets), 3)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
 
     def test_wrong_secret_and_outage_are_reported(self):
         with self.assertRaises(RuntimeError):
@@ -283,6 +389,16 @@ class AdminRPCNetworkTests(unittest.TestCase):
             self.assertEqual(admin_broadcast.main(['--rpc-url', self.url, '--secret-file', '/protected/secret',
                 'Maintenance soon.']), 1)
         self.assertEqual(len(self.air.packets), 1)
+
+    def test_cli_check_reports_rejected_credentials_without_sending(self):
+        wrong_secret = secrets.token_hex(32)
+        error = io.StringIO()
+        with patch('builtins.open', mock_open(read_data=wrong_secret)), contextlib.redirect_stderr(error):
+            self.assertEqual(admin_broadcast.main(['--rpc-url', self.url, '--secret-file', '/protected/secret',
+                '--check']), 2)
+        self.assertIn('Authorization check failed', error.getvalue())
+        self.assertNotIn(wrong_secret, error.getvalue())
+        self.assertEqual(self.air.packets, [])
 
 
 if __name__ == '__main__':

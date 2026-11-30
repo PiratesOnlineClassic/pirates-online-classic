@@ -28,6 +28,8 @@ POC_USER="${POC_USER:-}"
 POC_PYTHON="${POC_PYTHON:-python3}"
 POC_SERVICE="${POC_SERVICE:-poc-server.service}"
 POC_UBERDOG_READY_ADDRESS="${POC_UBERDOG_READY_ADDRESS:-127.0.0.1:6484}"
+POC_UPDATE_ANNOUNCEMENT_MODE="${POC_UPDATE_ANNOUNCEMENT_MODE:-legacy}"
+POC_UPDATE_BROADCAST_SECRET_FILE="${POC_UPDATE_BROADCAST_SECRET_FILE:-}"
 POC_UPDATE_BIN="${POC_UPDATE_BIN:-/usr/local/sbin/poc-update}"
 POC_UNIT_DIR="${POC_UNIT_DIR:-/etc/systemd/system}"
 # Set by bootstrap.sh: only bring the checkout up to date; install.sh does the rest.
@@ -94,10 +96,94 @@ refresh_installed() {
     systemctl is-enabled --quiet "$POC_SERVICE" || systemctl enable --quiet "$POC_SERVICE"
 }
 
-restart_server() {
+preflight_update_announcement() {
     [ "$POC_SYNC_ONLY" != 1 ] || return 0
-    if systemctl is-active --quiet "$POC_SERVICE"; then
-        if as_user "$POC_PYTHON" - "$POC_UBERDOG_READY_ADDRESS" <<'PY'
+    as_user "$POC_PYTHON" - "$POC_UBERDOG_READY_ADDRESS" "$POC_UPDATE_ANNOUNCEMENT_MODE" \
+        "$POC_UPDATE_BROADCAST_SECRET_FILE" <<'PY'
+import hashlib
+import hmac
+import http.client
+import json
+import socket
+import sys
+import xmlrpc.client
+
+address, mode, path = sys.argv[1:]
+
+class ConfigurationError(Exception):
+    pass
+
+def result(response):
+    data = json.loads(response) if isinstance(response, str) else response
+    if not isinstance(data, dict) or data.get('code') != 200:
+        raise ConfigurationError('game rejected the administrative authorization check')
+    return data
+
+try:
+    if mode not in ('legacy', 'signed'):
+        raise ConfigurationError('POC_UPDATE_ANNOUNCEMENT_MODE must be legacy or signed')
+    if mode == 'legacy' and path:
+        raise ConfigurationError('a broadcast secret file is set but announcement mode is legacy')
+    if mode == 'signed':
+        if not path:
+            raise ConfigurationError('signed announcements need POC_UPDATE_BROADCAST_SECRET_FILE')
+        try:
+            with open(path, encoding='utf-8') as secret_file:
+                secret = secret_file.read(4097).strip()
+            if not 32 <= len(secret.encode('utf-8')) <= 4096:
+                raise ValueError('invalid length')
+        except (OSError, UnicodeError, ValueError):
+            raise ConfigurationError('the broadcast secret file is unreadable or has an invalid secret')
+    socket.setdefaulttimeout(3)
+    server = xmlrpc.client.ServerProxy('http://%s/PRPC2' % address)
+    try:
+        policy = result(server.admin.getPolicy())
+    except xmlrpc.client.Fault as error:
+        if mode == 'legacy' and 'method "admin.getPolicy" is not supported' in error.faultString:
+            sys.exit(0)  # Older UberDOGs have no administrative policy RPC.
+        if mode == 'legacy':
+            raise ConfigurationError('the running game could not report its administrative policy')
+        raise ConfigurationError('the running game does not support signed update announcements')
+    required = policy.get('requireSignatures')
+    if not isinstance(required, bool):
+        raise ConfigurationError('the game returned an invalid administrative policy')
+    if required and mode != 'signed':
+        raise ConfigurationError('the game requires signed announcements; configure the updater for signed mode')
+    if mode == 'signed':
+        challenge = result(server.admin.getChallenge())
+        issued_at, nonce = challenge.get('issued_at'), challenge.get('challenge')
+        if not isinstance(issued_at, str) or not isinstance(nonce, str):
+            raise ConfigurationError('the game returned an invalid administrative challenge')
+        payload = json.dumps(['poc-admin-v1', 'checkBroadcastAuthorization', issued_at, nonce, []],
+                             ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode('utf-8')
+        signature = hmac.new(secret.encode('utf-8'), payload, hashlib.sha256).hexdigest()
+        try:
+            result(server.admin.checkBroadcastAuthorization(issued_at, nonce, signature))
+        except xmlrpc.client.Fault:
+            raise ConfigurationError('the running game does not support the signed update authorization check')
+except ConfigurationError as error:
+    print('poc-update: announcement configuration error: %s' % error, file=sys.stderr)
+    sys.exit(1)
+except xmlrpc.client.Fault:
+    print('poc-update: announcement configuration error: the running game lacks the required signed RPC.',
+          file=sys.stderr)
+    sys.exit(1)
+except (OSError, http.client.HTTPException, xmlrpc.client.Error) as error:
+    # Keep the existing policy of restarting if a running game is unreachable.
+    print('poc-update: announcement preflight unavailable: %s' % error, file=sys.stderr)
+except (ValueError, TypeError) as error:
+    print('poc-update: announcement configuration error: invalid game response: %s' % error, file=sys.stderr)
+    sys.exit(1)
+PY
+}
+
+send_update_announcement() {
+    if [ "$POC_UPDATE_ANNOUNCEMENT_MODE" = signed ]; then
+        (cd "$ROOT" && as_user "$POC_PYTHON" -m pirates.web.admin_broadcast \
+            --rpc-url "http://$POC_UBERDOG_READY_ADDRESS/PRPC2" \
+            --secret-file "$POC_UPDATE_BROADCAST_SECRET_FILE" --update-warning)
+    else
+        as_user "$POC_PYTHON" - "$POC_UBERDOG_READY_ADDRESS" <<'PY'
 import json
 import socket
 import sys
@@ -114,6 +200,13 @@ except (OSError, ValueError, TypeError, xmlrpc.client.Error) as error:
     print('poc-update: announcement failed: %s' % error, file=sys.stderr)
     sys.exit(1)
 PY
+    fi
+}
+
+restart_server() {
+    [ "$POC_SYNC_ONLY" != 1 ] || return 0
+    if systemctl is-active --quiet "$POC_SERVICE"; then
+        if send_update_announcement
         then
             log "announced the update; restarting in 10 seconds"
             sleep 10
@@ -132,6 +225,7 @@ else
 fi
 
 if [ ! -e "$ROOT/.git" ]; then
+    preflight_update_announcement
     if [ -e "$ROOT" ]; then
         aside="$ROOT.broken-$STAMP"
         log "$ROOT is not a git checkout; moving it to $aside"
@@ -158,6 +252,7 @@ if [ "$current" = "$target" ]; then
     refresh_installed
     exit 0
 fi
+preflight_update_announcement
 branch="$(repo symbolic-ref --quiet --short HEAD || true)"
 log "new commit $(repo log -1 --format='%h %s' "$target")"
 

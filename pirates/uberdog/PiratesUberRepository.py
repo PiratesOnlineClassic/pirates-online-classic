@@ -11,7 +11,7 @@ from pirates.ai.NewsManagerUD import NewsManagerUD
 from pirates.discord.DiscordNotificationsUD import DiscordNotificationsUD
 from pirates.web.PiratesRPCServiceUD import PiratesRPCServiceUD
 from pirates.web.PiratesHTTPRestUD import PiratesHTTPRestUD
-from pirates.web.AdminRPCServiceUD import AdminRPCService
+from pirates.web.AdminRPCServiceUD import AdminRPCService, require_signed_admin
 from pirates.web.RPCGlobals import rpcservice, ResponseCodes
 from pirates.web.RPCServiceUD import RPCServiceUD
 
@@ -87,6 +87,13 @@ class ClusterService(RPCServiceUD):
     Handles all cluster related handlers for the RPC
     """
 
+    def __init__(self, air):
+        super().__init__(air)
+        self.require_signatures = require_signed_admin()
+        if not self.require_signatures:
+            self.notify.warning('Legacy unsigned game controls are enabled for whitelisted RPC hosts; '
+                'restrict network access and enable signed-only mode after clients are upgraded.')
+
     def ping(self, response):
         """
         Summary:
@@ -99,13 +106,37 @@ class ClusterService(RPCServiceUD):
 
         return self._formatResults(response=response)
 
+    def _game_connected(self):
+        connected = getattr(self.air, 'isConnected', None)
+        return not callable(connected) or connected()
+
     def systemMessage(self, message):
-        return self._formatResults(code=ResponseCodes.UNAUTHORIZED,
-            message='Unsigned broadcasts are disabled; use admin.broadcastSystemMessage.')
+        if self.require_signatures:
+            return self._formatResults(code=ResponseCodes.UNAUTHORIZED,
+                message='Signed administration is required; use admin.broadcastSystemMessage.')
+        if not self._game_connected():
+            return self._formatResults(code=ResponseCodes.INTERNAL_ERROR, message='Astron is disconnected.')
+        self.air.systemMessage(message)
+        return self._formatResults()
 
     def systemMessageChannel(self, message, channel):
-        return self._formatResults(code=ResponseCodes.UNAUTHORIZED, message='Unsigned broadcasts are disabled.')
+        if self.require_signatures:
+            return self._formatResults(code=ResponseCodes.UNAUTHORIZED, message='Signed administration is required.')
+        if not self._game_connected():
+            return self._formatResults(code=ResponseCodes.INTERNAL_ERROR, message='Astron is disconnected.')
+        channel = (channel + 1 << 32) | 2
+        self.air.systemMessage(message, channel)
+        return self._formatResults()
 
     def kickChannel(self, channel, reason=1, message=''):
-        return self._formatResults(code=ResponseCodes.UNAUTHORIZED,
-            message='Unsigned kicks are disabled; use admin.kickChannel.')
+        if self.require_signatures:
+            return self._formatResults(code=ResponseCodes.UNAUTHORIZED,
+                message='Signed administration is required; use admin.kickChannel.')
+        if not self._game_connected():
+            return self._formatResults(code=ResponseCodes.INTERNAL_ERROR, message='Astron is disconnected.')
+        try:
+            self.air.kickChannel(channel, reason, message)
+        except Exception as error:
+            return self._formatResults(code=ResponseCodes.INTERNAL_ERROR,
+                message='Failed to kick channel, An unexpected error occured', error=repr(error))
+        return self._formatResults()

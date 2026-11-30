@@ -19,6 +19,8 @@ PROTOCOL = 'poc-admin-v1'
 MESSAGE_MAX_LENGTH = 400
 SECRET_MIN_BYTES = 32
 DEFAULT_RPC_URL = 'http://127.0.0.1:6484/PRPC2'
+SYSTEM_PREFIX = '[System]'
+UPDATE_RESTART_MESSAGE = 'The game server is rebooting for an update.'
 
 
 def validate_message(message, max_length=MESSAGE_MAX_LENGTH):
@@ -31,6 +33,13 @@ def validate_message(message, max_length=MESSAGE_MAX_LENGTH):
     if not message or len(message) > max_length:
         raise ValueError('The message must contain 1 to %d characters.' % max_length)
     return message
+
+
+def format_system_message(message):
+    suffix = message[len(SYSTEM_PREFIX):]
+    if message[:len(SYSTEM_PREFIX)].lower() == SYSTEM_PREFIX.lower() and (not suffix or suffix[0].isspace()):
+        return SYSTEM_PREFIX + suffix
+    return SYSTEM_PREFIX + ' ' + message
 
 
 def valid_secret(secret):
@@ -80,9 +89,7 @@ class _SafeTimeoutTransport(xmlrpc.client.SafeTransport):
         return connection
 
 
-def send_message(rpc_url, secret, message, timeout=3.0):
-    """Submit one message; a successful response does not acknowledge individual clients."""
-    message = validate_message(message)
+def _call_admin(rpc_url, secret, action, arguments, timeout):
     if not valid_secret(secret):
         raise ValueError('The broadcast secret must contain at least 32 bytes.')
     parts = urllib.parse.urlsplit(rpc_url)
@@ -94,8 +101,23 @@ def send_message(rpc_url, secret, message, timeout=3.0):
         nonce, issued_at = challenge.get('challenge'), challenge.get('issued_at')
         if not isinstance(nonce, str) or not isinstance(issued_at, str):
             raise RuntimeError('The game returned an invalid administrative challenge.')
-        signature = sign(secret, 'broadcastSystemMessage', issued_at, nonce, [message])
-        return result(server.admin.broadcastSystemMessage(message, issued_at, nonce, signature))
+        signature = sign(secret, action, issued_at, nonce, arguments)
+        return result(getattr(server.admin, action)(*arguments, issued_at, nonce, signature))
+
+
+def send_message(rpc_url, secret, message, timeout=3.0):
+    """Submit one message; a successful response does not acknowledge individual clients."""
+    return _call_admin(rpc_url, secret, 'broadcastSystemMessage', [validate_message(message)], timeout)
+
+
+def check_broadcast_authorization(rpc_url, secret, timeout=3.0):
+    """Verify a broadcast credential without sending a message."""
+    return _call_admin(rpc_url, secret, 'checkBroadcastAuthorization', [], timeout)
+
+
+def announce_update(rpc_url, secret, timeout=3.0):
+    """Submit the fixed update warning verbatim, as the legacy updater did."""
+    return _call_admin(rpc_url, secret, 'announceUpdate', [], timeout)
 
 
 def main(argv=None):
@@ -103,19 +125,38 @@ def main(argv=None):
     parser.add_argument('--rpc-url', default=DEFAULT_RPC_URL, help='UberDOG XML-RPC URL (default: %(default)s)')
     parser.add_argument('--secret-file', required=True, help='Private UTF-8 file containing the shared secret')
     parser.add_argument('--timeout', type=float, default=3.0, help='RPC timeout in seconds (default: %(default)s)')
-    parser.add_argument('message', help='Single-line message, at most 400 characters')
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument('--check', action='store_true', help='Verify authorization without sending')
+    operation.add_argument('--update-warning', action='store_true', help='Send the standard update warning verbatim')
+    parser.add_argument('message', nargs='?', help='Single-line message, at most 400 characters')
     args = parser.parse_args(argv)
+    if (args.check or args.update_warning) == (args.message is not None):
+        parser.error('Supply a message, --check, or --update-warning.')
     try:
         if not 0 < args.timeout <= 60:
             raise ValueError('The timeout must be greater than zero and at most 60 seconds.')
         with open(args.secret_file, encoding='utf-8') as secret_file:
             secret = secret_file.read(4097).strip()
-        send_message(args.rpc_url, secret, args.message, args.timeout)
-    except (OSError, UnicodeError, ValueError, RuntimeError, http.client.HTTPException, xmlrpc.client.Error) as error:
-        print('Announcement not confirmed: %s. It may have been submitted; check before retrying.' % error,
+        if args.check:
+            check_broadcast_authorization(args.rpc_url, secret, args.timeout)
+        elif args.update_warning:
+            announce_update(args.rpc_url, secret, args.timeout)
+        else:
+            send_message(args.rpc_url, secret, args.message, args.timeout)
+    except (ValueError, RuntimeError, xmlrpc.client.Fault) as error:
+        print('%s: %s' % ('Authorization check failed' if args.check else 'Announcement not confirmed', error),
             file=sys.stderr)
+        if not args.check:
+            print('It may have been submitted; check before retrying.', file=sys.stderr)
+        return 2 if args.check else 1
+    except (OSError, http.client.HTTPException, xmlrpc.client.Error) as error:
+        print('%s: %s' % ('Authorization check unavailable' if args.check else 'Announcement not confirmed', error),
+            file=sys.stderr)
+        if not args.check:
+            print('It may have been submitted; check before retrying.', file=sys.stderr)
         return 1
-    print('Announcement submitted to UberDOG; individual client delivery is not acknowledged.')
+    print('Broadcast authorization verified.' if args.check else
+        'Announcement submitted to UberDOG; individual client delivery is not acknowledged.')
     return 0
 
 

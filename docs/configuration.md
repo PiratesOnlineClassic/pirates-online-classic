@@ -128,59 +128,75 @@ The Linux deploy does this with `config/production.prc`. Restrict the port with 
 Use a VPN/private network or TLS tunnel for RPC, and protect the client-agent
 connection too: the game login carries a bearer token.
 
-### Authenticated game administration
+### Game administration and staged signing
 
-The website's `/staff/admin` and existing `/staff` controls use the same
-UberDOG RPC endpoint. Announcements and kicks are disabled until configured.
-Generate **two different**, cryptographically random secrets of at least
-32 UTF-8 bytes (for example `python3 -c 'import secrets; print(secrets.token_hex(32))'`).
-Do not reuse the account-server secret. Store each secret in a separate private
-UTF-8 file outside the checkout. The game service account must read both;
-only authorized announcement senders should additionally read the broadcast file.
-For the Linux service, add absolute paths to `~/personal.prc`, for example:
+The website's `/staff/admin`, existing `/staff` controls and updater use the
+same UberDOG RPC endpoint. With no new settings, the existing
+`cluster.systemMessage`, `cluster.systemMessageChannel` and
+`cluster.kickChannel` calls remain available to IP-whitelisted hosts. This
+allows website and game updates in either order. **The whitelist is not
+authentication:** any whitelisted host can issue these actions. Use the
+firewall and a private network, VPN or TLS tunnel; do not expose RPC publicly.
+
+Signed administration is an opt-in. Generate **two different** cryptographically
+random secrets of at least 32 UTF-8 bytes (for example,
+`python3 -c 'import secrets; print(secrets.token_hex(32))'`). Do not reuse the
+account-server secret. Store them in separate private UTF-8 files outside the
+checkout, readable by the game service account. Only authorized announcement
+senders should additionally read the broadcast file. For example, add to
+`~/personal.prc`:
 
 ```
 rpc-broadcast-secret-file /home/pirates/broadcast.secret
 rpc-kick-secret-file /home/pirates/kick.secret
 ```
 
-In the website's private `config/local.json`, set `game.broadcast_secret` and
-`game.kick_secret` to the corresponding file contents. Protect the website
-configuration too. The update sender needs only the broadcast file and must
-not receive the kick credential. For non-file configurations,
-`rpc-broadcast-secret` and `rpc-kick-secret` can instead hold the values in a
-private PRC; if a `-file` path is set, it takes precedence and an unreadable
-file fails closed. Empty or short secrets disable the corresponding action.
-Reusing the broadcast secret as the kick secret also disables kicks.
-The default systemd updater runs as root and is not isolated from either file;
-use a separately restricted sender account if operating-system isolation is needed.
-Secrets are loaded at UberDOG startup; restart it and the website after changes.
+In the website's private `config/local.json`, set `game.admin_rpc_mode` to
+`"signed"` and set `game.broadcast_secret` and `game.kick_secret` to the
+corresponding file contents. Restart UberDOG after changing its secrets and
+restart the website after changing its configuration. The signed client never
+falls back to legacy on failures or misconfiguration. For non-file game
+configurations, `rpc-broadcast-secret` and `rpc-kick-secret` can instead hold
+the values in a private PRC; a configured `-file` path takes precedence and an
+unreadable file fails closed. Empty or short secrets disable the corresponding
+signed action. Reusing the broadcast secret as the kick secret disables kicks.
 
-The RPC protocol is `admin.getChallenge()` followed by
+**Setting secrets does not disable unsigned RPC.** After upgrading both
+services, configuring and verifying the signed website *and the signed updater*
+as described in [deployment](deployment.md#local-update-announcements), opt
+into rejecting the three legacy mutation methods by adding:
+
+```
+rpc-admin-require-signatures #t
+```
+
+Restart UberDOG for this setting to take effect. An invalid value also disables
+unsigned calls. Signed actions with missing, invalid or mismatched credentials
+fail explicitly; there is no unsigned fallback. The old channel-targeted
+`cluster.systemMessageChannel` has no signed replacement: migrate any other
+clients that use it before enabling signed-only mode. Other legacy RPC services
+still rely on the IP whitelist, even in signed-only mode.
+
+The signed protocol is `admin.getChallenge()` followed by
 `admin.broadcastSystemMessage(message, issued_at, challenge, signature)` or
 `admin.kickChannel(channel, reason, message, issued_at, challenge, signature)`.
 The challenge is a random, server-issued, one-use token valid for 30 seconds;
-restarting UberDOG invalidates all outstanding tokens. The signature is a
-lowercase HMAC-SHA256 hex digest of the UTF-8 JSON array
+restarting UberDOG invalidates outstanding tokens. The signature is a lowercase
+HMAC-SHA256 hex digest of the UTF-8 JSON array
 `["poc-admin-v1", method, issued_at, challenge, arguments]`, using the relevant
-secret, `ensure_ascii=False` and separators `(',', ':')`. The method is
-`broadcastSystemMessage` or `kickChannel`; `issued_at` is the string returned
-by the server and `arguments` is the array of operation arguments. RPC results
-remain JSON strings with the existing result codes.
+secret, `ensure_ascii=False` and separators `(',', ':')`. The updater also uses
+signed `checkBroadcastAuthorization` (no side effect) and `announceUpdate`
+(fixed verbatim update text), each with an empty arguments array. The
+IP-whitelisted `admin.getPolicy` reports whether signatures are required; it
+does not expose credentials. RPC results remain JSON strings with the existing
+result codes.
 
-Unsigned `cluster.systemMessage`, `cluster.systemMessageChannel` and
-`cluster.kickChannel` are refused even on loopback. `admin_broadcast` provides
-a reusable authenticated sender using the broadcast credential; see
-[`deployment.md`](deployment.md#local-update-announcements). It prefixes
-announcements with `[System]` and uses the existing global client-agent
-system-message datagram. UberDOG logs submitted actions, and the website
-records the acting administrator and outcome. A successful response means
-the datagram was submitted, not that every client received it. A timeout is
-ambiguous and must not be blindly retried.
-
-The IP whitelist remains a network restriction, not authentication.
-Other legacy RPC services still rely on that whitelist, so do not expose the
-RPC port publicly even after configuring the authenticated controls.
+Normal signed announcements use the existing global client-agent system-message
+datagram with a single `[System]` prefix. The website adds the same prefix when
+using legacy RPC; direct legacy calls remain verbatim. UberDOG logs submitted
+actions, and the website records the acting administrator and outcome. A
+successful response means the datagram was submitted, not that every client
+received it. A timeout is ambiguous and must not be blindly retried.
 
 ### Status and live statistics
 
