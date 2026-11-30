@@ -17,8 +17,25 @@ GrassProfiles = {
     'models/props/bilgewater_gameArea_test': 'bilgewaterGrass.dat',
     'models/jungles/jungle_b': 'jungle_b_grass.dat'}
 
+def findGrassSamples(filename):
+    spfSearchPath = DSearchPath()
+    spfSearchPath.appendDirectory(Filename.fromOsSpecific(os.path.expandvars('$PIRATES/src/effects')))
+    spfSearchPath.appendDirectory(Filename.fromOsSpecific(os.path.expandvars('pirates/src/effects')))
+    spfSearchPath.appendDirectory(Filename('.'))
+    pfile = Filename(filename)
+    if not VirtualFileSystem.getGlobalPtr().resolveFilename(pfile, spfSearchPath):
+        return None
+
+    return pfile
+
+
 def HasGrass(modelPath):
-    return GrassProfiles.get(modelPath)
+    # islands whose grass samples were never shipped (bilgewater...) have no grass
+    filename = GrassProfiles.get(modelPath)
+    if filename and findGrassSamples(filename):
+        return filename
+
+    return None
 
 
 class Grass(DirectObject, NodePath):
@@ -108,19 +125,9 @@ class Grass(DirectObject, NodePath):
         self.avatarMoving = 1
     
     def readGrassSamples(self):
-        filename = self.__grassDataFile
-        spfSearchPath = DSearchPath()
-        spfSearchPath.appendDirectory(Filename.fromOsSpecific(os.path.expandvars('$PIRATES/src/effects')))
-        spfSearchPath.appendDirectory(Filename.fromOsSpecific(os.path.expandvars('pirates/src/effects')))
-        spfSearchPath.appendDirectory(Filename('.'))
-        pfile = Filename(filename)
-        if vfs:
-            found = vfs.resolveFilename(pfile, spfSearchPath)
-        else:
-            found = pfile.resolveFilename(spfSearchPath)
-        dataFile = open(pfile.toOsSpecific(), 'rb')
-        grassSamples = pickle.load(dataFile, encoding = 'latin-1')
-        dataFile.close()
+        pfile = findGrassSamples(self.__grassDataFile)
+        data = VirtualFileSystem.getGlobalPtr().readFile(pfile, False)
+        grassSamples = pickle.loads(data, encoding = 'latin-1')
         (self._numDivX, self._numDivY, self._dx, self._dy, self._minX, self._minY, self._grassDensity, self.sampleDict) = grassSamples
         print(self._numDivX, self._numDivY, self._dx, self._dy, self._minX, self._minY)
         self.radius = math.sqrt(self.numClumps / math.pi / self._grassDensity)
