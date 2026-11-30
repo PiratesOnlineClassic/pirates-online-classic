@@ -27,6 +27,15 @@ user's home:
 | `~/venv` | The servers' Python. |
 | `~/personal.prc` | Private settings such as `account-server-secret`, loaded after the checkout's config. Use it instead of `config/personal.prc`, which is lost with the checkout. Set `account-server-secret` to the same value as the website's `game.account_server_secret`; never commit or share the value. |
 
+## Potion loot rollout
+
+Release the updated client and have players restart it before enabling this
+server revision. Older clients treat potion loot IDs as collection IDs and
+raise an error when displaying the loot popup. Rebuild packaged clients for
+each platform; source clients need the updated Python files. Restart the AI to
+load the server changes. No Astron/DC schema, database or resource rebuild is
+needed.
+
 ## Installing
 
 On a new server, or to repair one whose checkout was lost, run this as root:

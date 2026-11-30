@@ -74,6 +74,28 @@ or repeating the lesson does not grant another point.
 Forest, swamp, cave and interior lighting is applied when you enter that area,
 not when nearby areas are loaded. Leaving restores the outdoor lighting.
 
+## Enemy loot and tonics
+
+Each player eligible for an enemy's normal combat rewards independently has a
+10% chance of rolling one potion, in addition to existing gold, cards and
+collection drops. The potion is added to your inventory automatically; there is
+no object to pick up. Before any full-stack loss, the odds are:
+
+| Potion | Share of potion rolls | Chance per rewarded enemy |
+|---|---:|---:|
+| Tonic | 50% | 5% |
+| Remedy | 25% | 2.5% |
+| Holy Water | 15% | 1.5% |
+| Elixir | 8% | 0.8% |
+| Miracle Water | 2% | 0.2% |
+
+These odds do not vary by enemy type or level. Potion stacks normally hold
+three of each kind; if the selected kind is full, it is lost rather than
+rerolled as another kind. Roast pork and ship repair kits do not drop this way.
+Normal reward eligibility still applies (including the Freebooter level cap
+when membership is enabled). Ship cargo, treasure chests and quest rewards are
+unchanged. Use the tonic button or `T` to drink a potion.
+
 ## Ships
 
 - You get your first ship, a light sloop, from Darby Drydock. Finishing his

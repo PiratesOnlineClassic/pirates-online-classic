@@ -13,6 +13,16 @@ COLLECTION_DROP_CHANCE = 0.1
 # the chance a defeated enemy carries a playing card...
 CARD_DROP_CHANCE = 0.2
 
+# the independent chance each rewarded attacker finds one potion...
+POTION_DROP_CHANCE = 0.1
+POTION_DROP_WEIGHTS = (
+    (InventoryType.Potion1, 50),
+    (InventoryType.Potion2, 25),
+    (InventoryType.Potion3, 15),
+    (InventoryType.Potion4, 8),
+    (InventoryType.Potion5, 2),
+)
+
 # the amount of loot plundered from a sunk ship, flagships carry more...
 SHIP_LOOT_RANGE = (1, 3)
 FLAGSHIP_LOOT_BONUS = 2
@@ -72,6 +82,10 @@ def getCollectionDrop(avatarType, inventory):
         return None
 
     return weightedChoice([(partId, getCollectionPartWeight(partId)) for partId in candidates])
+
+
+def getPotionDrop():
+    return weightedChoice(POTION_DROP_WEIGHTS)
 
 
 def getTreasureSenseBonus(rank):
