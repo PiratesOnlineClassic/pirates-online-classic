@@ -48,6 +48,8 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         self.__waypointUid = None
         self.__waypointData = None
         self.__lastWaypointUid = None
+        # A selected waypoint is not reached until its walk completes.
+        self.__pendingWaypoint = None
         self.__walkingRoute = False
 
         # where we left our patrol route to fight, when we were walking one
@@ -97,11 +99,15 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         self.__waypointUid = None
         self.__waypointData = None
         self.__lastWaypointUid = None
+        self.__pendingWaypoint = None
 
     def getNextWaypoint(self):
         spawnNode = self.avatar.getSpawnNode()
         if not spawnNode or not hasattr(spawnNode, 'getLinkedWaypoints'):
             return None
+
+        if self.__pendingWaypoint is not None:
+            return self.__pendingWaypoint[2]
 
         linkedWaypoints = spawnNode.getLinkedWaypoints(self.__waypointUid)
         if not linkedWaypoints:
@@ -110,7 +116,17 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         # don't turn back the way we came unless we've reached a dead end
         choices = [waypoint for waypoint in linkedWaypoints if waypoint[0] != self.__lastWaypointUid]
         waypointUid, waypointData = random.choice(choices or linkedWaypoints)
+        waypointPos = spawnNode.getWaypointPos(waypointUid, waypointData)
+        self.__pendingWaypoint = (waypointUid, waypointData, Point3(*waypointPos))
+        return self.__pendingWaypoint[2]
 
+    def _arriveAtWaypoint(self):
+        if self.__pendingWaypoint is None:
+            return
+
+        waypointUid, waypointData, _ = self.__pendingWaypoint
+        self.__pendingWaypoint = None
+        spawnNode = self.avatar.getSpawnNode()
         previousWaypointUid = self.__waypointUid or spawnNode.objKey
         if waypointUid == spawnNode.objKey:
             self.__waypointUid = None
@@ -120,7 +136,6 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
             self.__waypointData = waypointData
 
         self.__lastWaypointUid = previousWaypointUid
-        return spawnNode.getWaypointPos(waypointUid, waypointData)
 
     # how close an npc walks up to it's target, as a part of it's weapon's reach,
     # so that the npcs fighting someone stand around them rather than on them...
@@ -303,6 +318,11 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
             self.__routeOrigin = self.avatar.getPos(parentObj)
 
     def getDistFromSpawnNode(self):
+        parentObj = self.avatar.getParentObj()
+        if isinstance(parentObj, NodePath) and isinstance(self.avatar, NodePath) and \
+                parentObj.isAncestorOf(self.avatar):
+            return (self.avatar.getPos(parentObj) - self.getPatrolOrigin()).length()
+
         spawnNodeNP = NodePath('spawnNode-%d' % self.avatar.doId)
         spawnNodeNP.setPos(*self.getPatrolOrigin())
         return self.avatar.getDistance(spawnNodeNP)
@@ -336,6 +356,10 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         usableSkills = [skillId for skillId in skillList if WeaponGlobals.isValidSkill(skillId, weaponId, repId)]
         return usableSkills or skillList
 
+    def getSkillsInRange(self, attackTarget, skillList):
+        return [skillId for skillId in skillList
+            if self.air.battleMgr.getTargetInRange(self.avatar, attackTarget, skillId, 0)]
+
     def _chooseNextAttack(self, task):
         # our target may have died or left the district since our last
         # attack, find someone else to fight or give up the battle...
@@ -349,20 +373,14 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
             task.setDelay(self.StunnedAttackDelay)
             return task.again
 
-        # choose a random skill to attack the player with, some enemies
-        # (townsfolk, the mossman...) do not have any skills at all...
-        skillList = self.getUsableSkills()
+        # Choose only skills that can reach the target; a shorter skill must not
+        # prevent another available attack while we wait or chase.
+        skillList = self.getSkillsInRange(self.avatar.currentTarget, self.getUsableSkills())
         if not skillList:
             task.setDelay(WeaponGlobals.SHORT_DELAY)
             return task.again
 
         skillId = random.choice(skillList)
-
-        # wait until our target is within range of the skill, mobile enemies
-        # will be chasing their target meanwhile...
-        if not self.air.battleMgr.getTargetInRange(self.avatar, self.avatar.currentTarget, skillId, 0):
-            task.setDelay(WeaponGlobals.SHORT_DELAY)
-            return task.again
 
         # enemy skills only hit our current target, we must not send our list
         # of attackers here otherwise every client will play hit effects on them
@@ -447,11 +465,18 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
                 self.request('BreakCombat')
                 return
 
+            # One interval or delayed retry owns the chase leg at a time.
+            if self.__movementInterval is not None:
+                return
+
             shouldFollowTarget = self.shouldFollowTarget(currentTarget)
             if not shouldFollowTarget:
                 # we've arrived at the walk point and the attacker hasn't gone
                 # outside our aggro radius, let's begin attacking the avatar...
                 self.request('Battle')
+                return
+
+            if self.__attackChaseTask is not None:
                 return
 
             self.__attackChaseTask = taskMgr.doMethodLater(0.1, self._walkToPoint,
@@ -471,6 +496,14 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         return WeaponGlobals.C_STUN in skillEffectIds or WeaponGlobals.C_HOLD in skillEffectIds
 
     def _walkToPoint(self, currentTarget):
+        self.__attackChaseTask = None
+        if self.getCurrentOrNextState() != 'AttackChase':
+            return
+
+        if currentTarget is not self.avatar.currentTarget or not self.avatar.isTargetValid(currentTarget):
+            self.findNextWalkToPoint()
+            return
+
         if self.isMovementHeld():
             self.__attackChaseTask = taskMgr.doMethodLater(self.StunnedAttackDelay, self._walkToPoint,
                 self.getWalkToPointChaseName(), extraArgs=[currentTarget], appendTask=False)
@@ -478,6 +511,13 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
             return
 
         self.walkToPoint(self.getChasePoint(currentTarget), currentTarget.getParent())
+
+    def _walkToPointDone(self):
+        self.__movementInterval = None
+        if self.getCurrentOrNextState() in ('Patrol', 'Walk', 'Idle') and self.__walkingRoute:
+            self._arriveAtWaypoint()
+
+        self.findNextWalkToPoint()
 
     def walkToPoint(self, walkPoint, parent=None, walkSpeed=None):
         if self.avatar.getParent().isEmpty():
@@ -498,7 +538,7 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
 
         self.avatar.lookAt(walkPointNode)
 
-        self.acceptOnce(self.getWalkToPointDoneName(), self.findNextWalkToPoint)
+        self.acceptOnce(self.getWalkToPointDoneName(), self._walkToPointDone)
 
         # walks along a patrol route take as long as the distance requires,
         # otherwise we're only walking a short distance around our spawn node...
@@ -569,19 +609,23 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         currentTarget = self.avatar.currentTarget
         if not self.avatar.isTargetValid(currentTarget):
             currentTarget = self.findNewAttackTarget()
+            if currentTarget and self.getCurrentOrNextState() == 'AttackChase':
+                self._stopMovement()
 
         if not currentTarget:
             self.demand('BreakCombat')
             return task.done
 
-        shouldFollowTarget = self.shouldFollowTarget(currentTarget)
-        if shouldFollowTarget and (self.avatar.avatarType not in [AvatarTypes.FlyTrap, AvatarTypes.Monkey]):
-            state = self.getCurrentOrNextState()
-            if state == 'Battle':
-                self.request('AttackChase')
-                return task.done
-
-            self.findNextWalkToPoint()
+        state = self.getCurrentOrNextState()
+        if state == 'AttackChase':
+            if self.isMovementHeld() and self.__movementInterval is not None:
+                self._stopMovement()
+            if self.avatar.avatarType not in [AvatarTypes.FlyTrap, AvatarTypes.Monkey]:
+                self.findNextWalkToPoint()
+        elif state == 'Battle' and self.shouldFollowTarget(currentTarget) and \
+                self.avatar.avatarType not in [AvatarTypes.FlyTrap, AvatarTypes.Monkey]:
+            self.request('AttackChase')
+            return task.done
 
         # check to see if the target goes out of range of us,
         # this is mostly useful for fly traps (which don't move).

@@ -31,14 +31,6 @@ class CreatureGameFSMAI(BattleNPCGameFSMAI):
 
         return BattleNPCGameFSMAI.shouldFollowTarget(self, attackTarget)
 
-    def getSkillsInRange(self, attackTarget, skillList):
-        skillsInRange = []
-        for skillId in skillList:
-            if self.air.battleMgr.getTargetInRange(self.avatar, attackTarget, skillId, 0):
-                skillsInRange.append(skillId)
-
-        return skillsInRange
-
     def _chooseNextAttack(self, task):
         if not self.avatar.isStationary():
             return BattleNPCGameFSMAI._chooseNextAttack(self, task)

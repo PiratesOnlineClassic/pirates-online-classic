@@ -5,7 +5,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
-from panda3d.core import Filename, NodePath, Point3, VirtualFileSystem, loadPrcFile, loadPrcFileData
+from panda3d.core import (BitMask32, ClockObject, CollisionBox, CollisionHandlerQueue, CollisionNode,
+    CollisionSegment, CollisionTraverser, Filename, NodePath, Point3, VirtualFileSystem,
+    loadPrcFile, loadPrcFileData)
 
 loadPrcFile('config/dev.prc')
 loadPrcFileData('', 'audio-library-name null')
@@ -49,6 +51,7 @@ from pirates.battle.DistributedEnemySpawnerAI import (DistributedEnemySpawnerAI,
 from pirates.pirate import AvatarTypes
 from pirates.pirate.BattleNPCGameFSMAI import BattleNPCGameFSMAI
 from pirates.piratesbase import PiratesGlobals
+from pirates.uberdog.UberDogGlobals import InventoryType
 from pirates.world.WorldCreatorAI import WorldCreatorAI
 from pirates.world.InteriorAreaBuilderAI import InteriorAreaBuilderAI
 
@@ -212,6 +215,8 @@ class PatrolRouteTests(unittest.TestCase):
 
     def test_patrol_walks_along_the_linked_movement_nodes(self):
         fsm, node = self.makeFSM()
+        fsm.getCurrentOrNextState = lambda: 'Patrol'
+        fsm.findNextWalkToPoint = Mock()
 
         # our spawn node never pauses
         self.assertEqual(fsm.getPauseChance(), 0)
@@ -219,6 +224,8 @@ class PatrolRouteTests(unittest.TestCase):
 
         point = fsm.getPatrolPoint()
         self.assertAlmostEqual((point - Point3(90, 200, 30)).length(), 0, places=3)
+        self.assertEqual(fsm.getPauseChance(), 0)
+        fsm._walkToPointDone()
 
         # the movement node we arrived at always pauses for up to 5 seconds
         self.assertEqual(fsm.getPauseChance(), 100)
@@ -227,6 +234,7 @@ class PatrolRouteTests(unittest.TestCase):
         # we don't walk back the way we came unless we have to
         point = fsm.getPatrolPoint()
         self.assertAlmostEqual((point - Point3(50, 50, 0)).length(), 0, places=3)
+        fsm._walkToPointDone()
 
         # node B is a dead end, as it's link only goes one way...
         self.assertIsNone(fsm.getNextWaypoint())
@@ -240,6 +248,175 @@ class PatrolRouteTests(unittest.TestCase):
         fsm.getPatrolPoint()
         fsm.rememberPatrolOrigin()
         self.assertEqual(fsm.getPatrolOrigin(), Point3(70, 80, 0))
+
+    def test_patrol_backtracks_at_a_dead_end_and_returns_to_spawn(self):
+        area = NodePath('area')
+        points = {'spawn': Point3(0, 0, 0), 'a': Point3(10, 0, 0), 'b': Point3(10, 10, 0)}
+        links = {'spawn': [('a', {})], 'a': [('spawn', {}), ('b', {})], 'b': [('a', {})]}
+        spawn = SimpleNamespace(objKey='spawn', objectData={},
+            getLinkedWaypoints=lambda uid=None: links[uid or 'spawn'],
+            getWaypointPos=lambda uid, data: points[uid])
+        fsm = BattleNPCGameFSMAI.__new__(BattleNPCGameFSMAI)
+        fsm.avatar = SimpleNamespace(spawnNode=spawn, getSpawnNode=lambda: spawn, getParentObj=lambda: area)
+        fsm.getCurrentOrNextState = lambda: 'Patrol'
+        fsm.findNextWalkToPoint = Mock()
+        fsm.resetWaypoint()
+
+        for uid in ('a', 'b', 'a', 'spawn', 'a'):
+            self.assertEqual(fsm.getPatrolPoint(), points[uid])
+            fsm._walkToPointDone()
+
+    def test_interrupted_patrol_resumes_the_unfinished_leg_around_a_wall(self):
+        area = NodePath('area')
+        position = area.attachNewNode('npc')
+        wall = CollisionNode('wall')
+        wall.addSolid(CollisionBox(Point3(7.5, 5, 1), 1, 1, 2))
+        wall.setIntoCollideMask(BitMask32.bit(1))
+        area.attachNewNode(wall)
+
+        def blocked(start, end):
+            segment = CollisionNode('segment')
+            segment.setFromCollideMask(BitMask32.bit(1))
+            segment.setIntoCollideMask(BitMask32.allOff())
+            segment.addSolid(CollisionSegment(*start, *end))
+            segmentPath = area.attachNewNode(segment)
+            queue = CollisionHandlerQueue()
+            traverser = CollisionTraverser()
+            traverser.addCollider(segmentPath, queue)
+            traverser.traverse(area)
+            segmentPath.removeNode()
+            return bool(queue.getNumEntries())
+
+        nodes = {'a': Point3(10, 0, 0), 'b': Point3(10, 10, 0)}
+        links = {'spawn': [('a', {})], 'a': [('b', {})], 'b': []}
+        spawn = SimpleNamespace(objKey='spawn', objectData={'Pause Chance': 0},
+            getLinkedWaypoints=lambda uid=None: links[uid or 'spawn'],
+            getWaypointPos=lambda uid, data: nodes[uid])
+        fsm = BattleNPCGameFSMAI.__new__(BattleNPCGameFSMAI)
+        fsm.avatar = SimpleNamespace(spawnNode=spawn, getSpawnNode=lambda: spawn,
+            getParentObj=lambda: area, getPos=position.getPos, getSpawnPos=lambda: (0, 0, 0))
+        fsm._BattleNPCGameFSMAI__routeOrigin = None
+        fsm.resetWaypoint()
+
+        self.assertEqual(fsm.getPatrolPoint(), nodes['a'])
+        position.setPos(5, 0, 0)
+        fsm.rememberPatrolOrigin()
+        self.assertEqual(fsm.getPatrolOrigin(), Point3(5, 0, 0))
+
+        start = (5, 0, 1)
+        self.assertTrue(blocked(start, (10, 10, 1)))
+        self.assertFalse(blocked(start, (10, 0, 1)))
+        self.assertFalse(blocked((10, 0, 1), (10, 10, 1)))
+
+        # Once the fight has returned us to the route, finish the interrupted leg.
+        fsm._BattleNPCGameFSMAI__routeOrigin = None
+        resumed = fsm.getPatrolPoint()
+        self.assertEqual(resumed, nodes['a'])
+        self.assertFalse(blocked(start, (resumed.x, resumed.y, 1)))
+
+    def test_combat_return_finishes_the_interrupted_leg_with_real_intervals(self):
+        area = NodePath('area')
+        nodes = {'a': Point3(10, 0, 0), 'b': Point3(10, 10, 0)}
+        links = {'spawn': [('a', {'Pause Chance': 0})],
+            'a': [('b', {'Pause Chance': 0})], 'b': []}
+        spawn = SimpleNamespace(objKey='spawn', objectData={'Pause Chance': 0},
+            getLinkedWaypoints=lambda uid=None: links[uid or 'spawn'],
+            getWaypointPos=lambda uid, data: nodes[uid])
+
+        class NPC(NodePath):
+            def __init__(self):
+                NodePath.__init__(self, 'npc')
+                self.reparentTo(area)
+                self.doId = 987655
+                self.avatarType = AvatarTypes.Cadet
+                self.currentWeaponId = InventoryType.CutlassWeaponL1
+                self.isWeaponDrawn = True
+                self.currentTarget = object()
+                self.spawnNode = spawn
+                for name in ('d_setGameState', 'kickPosHprBroadcast', 'startLookAt',
+                             'stopLookAt', 'b_setCurrentWeapon', 'b_setAnimSet',
+                             'd_setChat', 'b_setHp', 'b_setMojo'):
+                    setattr(self, name, Mock())
+
+            def getParentObj(self):
+                return area
+
+            def getSpawnNode(self):
+                return spawn
+
+            def getSpawnPos(self):
+                return (0, 0, 0)
+
+            def getStartState(self):
+                return 'Patrol'
+
+            def uniqueName(self, name):
+                return '%s-%s' % (name, self.doId)
+
+            taskName = uniqueName
+
+            def getSkillEffectIds(self):
+                return []
+
+            def isTargetValid(self, target):
+                return target is not None
+
+            def b_setCurrentTarget(self, doId):
+                self.currentTarget = None
+
+            def getBreakCombatPhrase(self):
+                return ''
+
+            def getMaxHp(self):
+                return 100
+
+            def getMaxMojo(self):
+                return 100
+
+        npc = NPC()
+        fsm = BattleNPCGameFSMAI(SimpleNamespace(targetMgr=Mock(), battleMgr=Mock(), doId2do={}), npc)
+        clock = ClockObject.getGlobalClock()
+        oldMode, oldDt = clock.getMode(), clock.getDt()
+        clock.setMode(ClockObject.MNonRealTime)
+        clock.setDt(0.25)
+        try:
+            fsm.demand('Patrol')
+            for _ in range(20):
+                builtins.taskMgr.step()
+                if 3 < npc.getX(area) < 8:
+                    break
+            self.assertTrue(3 < npc.getX(area) < 8)
+
+            fsm.demand('Battle')
+            origin = Point3(npc.getPos(area))
+            npc.setY(3)
+            fsm.demand('BreakCombat')
+
+            reachedCorner = False
+            startedNextLeg = False
+            for _ in range(30):
+                builtins.taskMgr.step()
+                if fsm.state != 'Patrol':
+                    continue
+                pos = npc.getPos(area)
+                if not reachedCorner:
+                    self.assertAlmostEqual(pos.y, 0)
+                    if pos.x >= 9.99:
+                        reachedCorner = True
+                elif pos.y > 0.5:
+                    self.assertAlmostEqual(pos.x, 10)
+                    startedNextLeg = True
+                    break
+
+            self.assertEqual(fsm.getPatrolOrigin(), Point3(0, 0, 0))
+            self.assertGreater(origin.x, 0)
+            self.assertTrue(reachedCorner and startedNextLeg)
+        finally:
+            fsm.destroy()
+            npc.removeNode()
+            area.removeNode()
+            clock.setMode(oldMode)
+            clock.setDt(oldDt)
 
     def test_patrol_without_route_uses_patrol_radius(self):
         node = SpawnNodeBase(SimpleNamespace(), 'Spawn Node', {'Patrol Radius': '3'}, None, SPAWN_UID)
