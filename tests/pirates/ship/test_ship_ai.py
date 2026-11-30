@@ -683,6 +683,56 @@ class ShipLoaderTests(unittest.TestCase):
         self.assertEqual(loader.avatar2fsm, {})
         self.assertEqual(loader.avatar2pendingShips, {})
 
+    def test_ai_loads_a_put_away_ship_and_its_parts(self):
+        from direct.showbase.MessengerGlobal import messenger
+        loader = loader_ai.DistributedShipLoaderAI.__new__(loader_ai.DistributedShipLoaderAI)
+        loader.shipLoads = {}
+        inventory = SimpleNamespace(getShipMainpartsDoIdList=lambda: [100, 101])
+        air = SimpleNamespace(doId2do={2000: inventory}, sendSetObjectLocation=Mock(),
+            shipManager=SimpleNamespace(world=SimpleNamespace(oceanGrid=SimpleNamespace(doId=300))))
+        loader.air = air
+        first, second = Mock(), Mock()
+        with patch.object(builtins, 'taskMgr', Mock(), create=True) as taskMgr:
+            loader.loadShip(1000, first)
+            loader.loadShip(1000, second)
+            air.sendSetObjectLocation.assert_called_once_with(1000, 300, 0)
+
+            ship = SimpleNamespace(doId=1000, inventoryId=2000)
+            air.doId2do[1000] = ship
+            messenger.send('generate-1000', [ship])
+            air.sendSetObjectLocation.assert_has_calls([
+                call(100, 1000, loader_ai.PiratesGlobals.ShipZoneSilhouette),
+                call(101, 1000, loader_ai.PiratesGlobals.ShipZoneSilhouette)])
+
+            messenger.send('generate-100', [object()])
+            first.assert_not_called()
+            messenger.send('generate-101', [object()])
+
+            taskMgr.remove.assert_called_once_with('loadShip-1000')
+
+        first.assert_called_once_with(ship)
+        second.assert_called_once_with(ship)
+        self.assertEqual(loader.shipLoads, {})
+
+        # a ship already on the AI is handed straight back...
+        third = Mock()
+        loader.loadShip(1000, third)
+        third.assert_called_once_with(ship)
+
+    def test_ai_ship_load_times_out(self):
+        loader = loader_ai.DistributedShipLoaderAI.__new__(loader_ai.DistributedShipLoaderAI)
+        loader.shipLoads = {}
+        loader.air = SimpleNamespace(doId2do={}, sendSetObjectLocation=Mock(),
+            shipManager=SimpleNamespace(world=SimpleNamespace(oceanGrid=SimpleNamespace(doId=300))))
+        callback = Mock()
+        with patch.object(builtins, 'taskMgr', Mock(), create=True) as taskMgr:
+            loader.loadShip(1000, callback)
+            timeout, extraArgs = taskMgr.doMethodLater.call_args[0][1], taskMgr.doMethodLater.call_args[1]['extraArgs']
+            timeout(*extraArgs)
+
+        callback.assert_called_once_with(None)
+        self.assertEqual(loader.shipLoads, {})
+
     def test_ud_activation_without_shipparts_finishes(self):
         fsm = loader_ud.ActivateShipFSM.__new__(loader_ud.ActivateShipFSM)
         fsm.shipId = 1

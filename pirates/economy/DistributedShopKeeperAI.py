@@ -1236,26 +1236,39 @@ class DistributedShopKeeperAI(DistributedObjectAI):
     # and put away once it's crew left it (PutAway)...
     InPortShipStates = ('Off', 'PutAway')
 
-    def __getOwnedShip(self, avatarId, shipId, handlerName, states=InPortShipStates):
+    def __withOwnedShip(self, avatarId, shipId, handlerName, callback, states=InPortShipStates):
         inventory = self.air.inventoryManager.getInventory(avatarId)
-        ship = self.air.doId2do.get(shipId)
         if not inventory:
             reason = 'the avatar has no inventory'
         elif shipId not in inventory.getShipDoIdList():
             reason = 'the avatar does not own it'
-        elif not ship:
-            reason = 'the ship is not loaded'
-        elif ship.getGameState()[0] not in states:
-            reason = 'the ship is %s' % ship.getGameState()[0]
+        elif shipId not in self.air.doId2do:
+            # a ship that hasn't sailed since its owner logged in isn't on the AI yet...
+            self.air.shipLoader.loadShip(shipId,
+                lambda ship: self.__withLoadedShip(avatarId, shipId, handlerName, callback, states, ship))
+            return
         else:
-            return inventory, ship
+            ship = self.air.doId2do[shipId]
+            if ship.getGameState()[0] in states:
+                callback(avatarId, shipId, inventory, ship)
+                return
+
+            reason = 'the ship is %s' % ship.getGameState()[0]
 
         self.notify.warning('Avatar %d requested %s for unavailable ship %d, %s!' %
             (avatarId, handlerName, shipId, reason))
         self.d_makeSaleResponse(avatarId, RejectCode.TIMEOUT)
-        return None, None
 
-        return inventory, ship
+    def __withLoadedShip(self, avatarId, shipId, handlerName, callback, states, ship):
+        if ship is None:
+            self.notify.warning('Avatar %d requested %s for ship %d, which could not be loaded!' %
+                (avatarId, handlerName, shipId))
+            self.d_makeSaleResponse(avatarId, RejectCode.TIMEOUT)
+            return
+
+        # check again, the avatar may have left or sold it while it loaded...
+        if avatarId in self.air.doId2do:
+            self.__withOwnedShip(avatarId, shipId, handlerName, callback, states)
 
     def requestPurchaseRepair(self, shipId):
         avatarId = self.air.getAvatarIdFromSender()
@@ -1268,11 +1281,10 @@ class DistributedShopKeeperAI(DistributedObjectAI):
         # a sunk ship stays sunk until it is repaired, the client offers a
         # repair for any damaged ship (DistributedNPCTownfolk.computeOptions),
         # so a ship waiting at the dock can be repaired too...
-        inventory, ship = self.__getOwnedShip(avatarId, shipId, 'repair',
+        self.__withOwnedShip(avatarId, shipId, 'repair', self.__repairShip,
             states=self.InPortShipStates + ('Sunk', 'Docked'))
-        if not ship:
-            return
 
+    def __repairShip(self, avatarId, shipId, inventory, ship):
         modelClass = ShipGlobals.getModelClass(ship.getShipClass())
         cost = ShipGlobals.calcRepairCost(
             ship.getMaxHp(), ship.getHp(), ship.getMaxSp(), ship.getSp(),
@@ -1309,10 +1321,9 @@ class DistributedShopKeeperAI(DistributedObjectAI):
                 (shipId, avatarId))
             return
 
-        inventory, ship = self.__getOwnedShip(avatarId, shipId, 'overhaul')
-        if not ship:
-            return
+        self.__withOwnedShip(avatarId, shipId, 'overhaul', self.__overhaulShip)
 
+    def __overhaulShip(self, avatarId, shipId, inventory, ship):
         # the client prices an overhaul from the ship class, not the model class,
         # see DistributedShopKeeper.sendRequestOverhaulShip...
         shipPrice = EconomyGlobals.getItemCost(ship.getShipClass())
@@ -1357,10 +1368,9 @@ class DistributedShopKeeperAI(DistributedObjectAI):
                 (shipId, avatarId))
             return
 
-        inventory, ship = self.__getOwnedShip(avatarId, shipId, 'sale')
-        if not ship:
-            return
+        self.__withOwnedShip(avatarId, shipId, 'sale', self.__sellShip)
 
+    def __sellShip(self, avatarId, shipId, inventory, ship):
         modelClass = ShipGlobals.getModelClass(ship.getShipClass())
         shipPrice = EconomyGlobals.getItemCost(modelClass)
         if shipPrice is None:
