@@ -84,6 +84,11 @@ class DistributedSteeringWheelAI(DistributedInteractiveAI, DistributedShippartAI
             self.air.setAllowClientSend(avatarId, self.ship, [])
 
     def handlePostRequestInteraction(self, avatar):
+        # the helmsman's client moves the ship from cell to cell, which only the owner
+        # may do, a ship nobody owns (the Black Pearl) is owned by whoever steers it...
+        if self.ship.PilotOwnsShip:
+            self.ship.setPilotOwner(self.air.getMsgSender())
+
         self.ship.b_setClientController(avatar.doId)
         self.ship.b_setGameState('ClientSteering', avatar.doId)
 

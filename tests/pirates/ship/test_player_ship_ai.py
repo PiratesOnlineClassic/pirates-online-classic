@@ -14,6 +14,8 @@ from pirates.battle.WeaponBaseAI import WeaponBaseAI
 from pirates.economy import EconomyGlobals
 from pirates.economy.EconomyGlobals import ItemId
 from pirates.ship import ShipGlobals
+from pirates.ship.BlackPearlShipAI import BlackPearlShipAI
+from pirates.ship.PlayerShipAI import PlayerShipAI
 from pirates.ship.NPCShipAI import NPCShipAI
 from pirates.shipparts.DistributedSailAI import DistributedSailAI
 from pirates.shipparts.DistributedSteeringWheelAI import DistributedSteeringWheelAI
@@ -83,9 +85,9 @@ class _ClockTestCase(unittest.TestCase):
 
 class SteeringWheelTests(_ClockTestCase):
 
-    def makeWheel(self, gameState='Adrift'):
-        air = makeAir(setAllowClientSend=Mock())
-        self.ship = makeShip(air=air, captainId=42, crew=[42, 43], gameState=[gameState, 0, 0])
+    def makeWheel(self, gameState='Adrift', cls=PlayerShipAI, **kwargs):
+        air = makeAir(setAllowClientSend=Mock(), setOwner=Mock(), getMsgSender=Mock(return_value=0))
+        self.ship = makeShip(cls, air=air, captainId=42, crew=[42, 43], gameState=[gameState, 0, 0], **kwargs)
         trackGameState(self.ship)
         wheel = DistributedSteeringWheelAI.__new__(DistributedSteeringWheelAI)
         NodePath.__init__(wheel, 'wheel')
@@ -114,6 +116,33 @@ class SteeringWheelTests(_ClockTestCase):
         wheel.userId = 0
         wheel.handlePostRequestExit(avatar)
         return True
+
+    def test_black_pearl_is_owned_by_whoever_steers_it(self):
+        # the helmsman's client moves the ship between cells, the server boots
+        # a client that relocates an object it doesn't own...
+        wheel = self.makeWheel(cls=BlackPearlShipAI, npcsOnDeck=[], questInstance=None)
+        self.ship.air.getMsgSender.return_value = 7 << 32 | 43
+        self.assertTrue(self.interact(wheel, self.sailor))
+        self.ship.air.setOwner.assert_called_once_with(self.ship.doId, 7 << 32 | 43)
+
+        self.ship.air.setOwner.reset_mock()
+        self.ship.air.getMsgSender.return_value = 8 << 32 | 42
+        self.assertTrue(self.interact(wheel, self.captain))
+        self.ship.air.setOwner.assert_called_once_with(self.ship.doId, 8 << 32 | 42)
+
+        # the sailor letting go late must not take the ship from the captain:
+        self.ship.air.setOwner.reset_mock()
+        self.ship.releaseWheel(43)
+        self.ship.air.setOwner.assert_not_called()
+
+        self.assertTrue(self.exit(wheel, self.captain))
+        self.ship.air.setOwner.assert_called_once_with(self.ship.doId, 0)
+
+    def test_player_ship_stays_owned_by_its_owner(self):
+        wheel = self.makeWheel()
+        self.assertTrue(self.interact(wheel, self.sailor))
+        self.assertTrue(self.exit(wheel, self.sailor))
+        self.ship.air.setOwner.assert_not_called()
 
     def test_only_crew_may_take_the_wheel(self):
         wheel = self.makeWheel()

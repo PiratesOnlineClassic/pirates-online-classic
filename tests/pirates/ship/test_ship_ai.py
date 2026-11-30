@@ -105,7 +105,7 @@ def makeShip(cls=PlayerShipAI, doId=1000, air=None, **kwargs):
         inventoryId=0, npcShip=0, isBoardable=0, isExitable=0, shipInfoId=0, isFlagship=0,
         maxHp=1000, hp=1000, maxSp=500, sp=500, hullCondition=0, maxCargo=0, cargo=[],
         maxCrew=4, crew=[], gameState=['Adrift', 0, 0], badge=[0, 0], isInBoardingPosition=0,
-        landedGrapples=[], wishName='', wishNameState='', clientControllerDoId=0, captainId=0,
+        landedGrapples=[], wishName='', wishNameState='', clientControllerDoId=0, pilotOwner=0, captainId=0,
         deployState=0, skillEffects=[], _skillEffectTasks={}, sinkTimer=[0, 0], repairCount=0,
         flagDNAString=b'', bandId=[0, 0], guildId=0, boardableShipId=0,
         respectDeployBarriers=[False, 0], parentingRules=['', ''], lastAttackerShipId=0,

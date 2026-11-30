@@ -33,6 +33,8 @@ class DistributedShipAI(PosHprBroadcasterAI, DistributedMovingObjectAI, Distribu
 
     SinkDuration = 60.0
     PutAwayWhenEmpty = True
+    # ships without a persistent owner hand ownership to whoever is at the wheel:
+    PilotOwnsShip = False
     MaxRamDistance = 1000.0
 
     # the client starts recharging a ship skill once it has been used locally,
@@ -76,6 +78,7 @@ class DistributedShipAI(PosHprBroadcasterAI, DistributedMovingObjectAI, Distribu
         self.wishName = ''
         self.wishNameState = ''
         self.clientControllerDoId = 0
+        self.pilotOwner = 0
         self.pendingGridZoneId = 0
         self.captainId = 0
         self.deployState = 0
@@ -1528,6 +1531,13 @@ class DistributedShipAI(PosHprBroadcasterAI, DistributedMovingObjectAI, Distribu
     def canTakeWheel(self, avatar):
         return True
 
+    def setPilotOwner(self, channel):
+        if channel == self.pilotOwner:
+            return
+
+        self.pilotOwner = channel
+        self.air.setOwner(self.doId, channel)
+
     def releaseWheel(self, avatarId):
         if self.steeringWheel is not None and self.steeringWheel.userId == avatarId:
             self.steeringWheel.b_setUserId(0)
@@ -1536,6 +1546,8 @@ class DistributedShipAI(PosHprBroadcasterAI, DistributedMovingObjectAI, Distribu
             return
 
         self.b_setClientController(0)
+        if self.PilotOwnsShip:
+            self.setPilotOwner(0)
 
         # only a ship that was being steered drifts once the helmsman lets go,
         # a sinking or grappled ship has to stay in it's current state...

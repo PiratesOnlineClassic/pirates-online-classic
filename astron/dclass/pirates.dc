@@ -12,7 +12,7 @@ from pirates.ship import DistributedShip/AI/UD
 from pirates.ship import NPCShip/AI
 from pirates.ship import PlayerShip/AI/UD/OV
 from pirates.ship import TutorialShip/AI
-from pirates.ship import BlackPearlShip/AI
+from pirates.ship import BlackPearlShip/AI/OV
 from pirates.ship import DistributedFormation/AI
 from pirates.battle import WeaponBase/AI
 from pirates.battle import DistributedWeapon/AI/UD
