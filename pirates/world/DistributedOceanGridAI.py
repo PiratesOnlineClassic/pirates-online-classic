@@ -26,6 +26,15 @@ class DistributedOceanGridAI(DistributedCartesianGridAI, OceanGridBase):
         assert(av is not None)
         self.removeObjectFromGrid(av)
 
+    def handleAvatarZoneChange(self, av, useZoneId=-1):
+        # a ship steered by a client follows it's own position from cell to cell, the
+        # position we have for it lags behind the helmsman's, so it would only be
+        # dragged back into the cell the helmsman just moved it out of...
+        if useZoneId == -1 and getattr(av, 'clientControllerDoId', 0):
+            return
+
+        DistributedCartesianGridAI.handleAvatarZoneChange(self, av, useZoneId)
+
     def handleChildArrive(self, childObj, zoneId):
         if isinstance(childObj, DistributedMovingObjectAI):
             self.addObjectToOceanGrid(childObj)
