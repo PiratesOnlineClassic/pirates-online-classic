@@ -2,6 +2,7 @@ import builtins
 import importlib
 import importlib.util
 import os
+import struct
 import sys
 import types
 import unittest
@@ -11,8 +12,12 @@ from unittest.mock import Mock, patch
 from panda3d.core import ConfigVariableBool, ConfigVariableInt
 from panda3d.core import ConfigVariableString, Filename
 from panda3d.direct import DCFile
+from direct.distributed.PyDatagramIterator import PyDatagramIterator
 
+from otp.distributed.MsgTypes import (CLIENTAGENT_ADD_SESSION_OBJECT,
+    CLIENTAGENT_REMOVE_SESSION_OBJECT, STATESERVER_OBJECT_DELETE_RAM)
 from pirates.piratesbase import PiratesGlobals
+from tests import test_astron_chat_relay as astronHarness
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -310,6 +315,67 @@ class RemoveUnfinishedAvatarTests(unittest.TestCase):
         self.assertEqual(accountAvatars(self.mgr), [0, 0, 0, 0])
         self.mgr.sendUpdateToAccountId.assert_called_once_with(ACCOUNT_ID, 'setAvatars', [[]])
         self.assertEqual(self.mgr.account2fsm, {})
+
+    def test_logout_removes_session_object_before_deleting_avatar(self):
+        addAccount(self.mgr, [AV_FINISHED, 0, 0, 0])
+        self.db.add(AV_FINISHED, 'DistributedPlayerPirate', finishedPirate())
+        self.mgr.activeAvatars[AV_FINISHED] = ACCOUNT_ID
+        self.mgr.runAccountFSM(csm.UnloadAvatarFSM, AV_FINISHED)
+
+        messages = []
+        for call in self.mgr.air.send.call_args_list:
+            reader = PyDatagramIterator(call.args[0])
+            self.assertEqual(reader.getUint8(), 1)
+            channel = reader.getUint64()
+            reader.getUint64()
+            msgType = reader.getUint16()
+            messages.append((msgType, channel, reader))
+
+        remove = next((i for i, message in enumerate(messages)
+            if message[0] == CLIENTAGENT_REMOVE_SESSION_OBJECT), None)
+        delete = next(i for i, message in enumerate(messages)
+            if message[0] == STATESERVER_OBJECT_DELETE_RAM)
+        self.assertIsNotNone(remove)
+        self.assertLess(remove, delete)
+        self.assertEqual(messages[remove][1], self.mgr.GetAccountConnectionChannel(ACCOUNT_ID))
+        self.assertEqual(messages[remove][2].getUint32(), AV_FINISHED)
+
+
+@unittest.skipUnless(astronHarness.findAstrond(), 'astrond is not available')
+class LogoutAstronTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cluster = astronHarness.AstronChatRelayTests
+        cls.cluster.setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.cluster.tearDownClass()
+
+    def test_logout_keeps_client_connected(self):
+        cluster = self.cluster
+        avatarId = astronHarness.AvatarId
+        channel = astronHarness.AccountChannel
+        cluster.md.sendTo(channel, CLIENTAGENT_ADD_SESSION_OBJECT, struct.pack('<I', avatarId))
+        cluster.md.receive()
+
+        mgr = makeManager()
+        addAccount(mgr, [avatarId, 0, 0, 0])
+        mgr.air.dbInterface.add(avatarId, 'DistributedPlayerPirate', finishedPirate())
+        mgr.activeAvatars[avatarId] = ACCOUNT_ID
+        mgr.GetAccountConnectionChannel = lambda accountId: channel
+        mgr.air.send = lambda datagram: cluster.md.send(bytes(datagram.getMessage()))
+        mgr.runAccountFSM(csm.UnloadAvatarFSM, avatarId)
+
+        self.assertNotIn(4, [struct.unpack('<H', message[:2])[0]
+            for message in cluster.chatter.receive(1.0)])
+        hello = cluster.dcFile.getClassByName('HarnessUD').getFieldByName('hello')
+        cluster.chatter.send(struct.pack('<HIHI', astronHarness.CLIENT_OBJECT_SET_FIELD,
+            astronHarness.UberDogId, hello.getNumber(), 42))
+        updates = cluster.md.receiveUpdates(1.0)
+        self.assertTrue(any(doId == astronHarness.UberDogId and fieldId == hello.getNumber()
+            and struct.unpack('<I', data)[0] == 42 for sender, doId, fieldId, data in updates))
 
 
 class AvatarListTests(unittest.TestCase):

@@ -1326,6 +1326,14 @@ class UnloadAvatarFSM(OperationFSM):
     def enterUnloadAvatar(self):
         channel = self.csm.GetAccountConnectionChannel(self.target)
 
+        datagram = PyDatagram()
+        datagram.addServerHeader(
+            channel,
+            self.csm.air.ourChannel,
+            CLIENTAGENT_REMOVE_SESSION_OBJECT)
+        datagram.addUint32(self.avId)
+        self.csm.air.send(datagram)
+
         # Clear off POSTREMOVE:
         datagram = PyDatagram()
         datagram.addServerHeader(

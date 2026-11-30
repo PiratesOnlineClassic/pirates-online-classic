@@ -32,6 +32,12 @@ class NPCShipAI(DistributedShipAI):
         (-15, 30, 8), (15, 30, 8), (-20, 0, 8), (20, 0, 8), (0, 5, 8),
         (-15, -25, 8), (15, -25, 8), (0, -40, 12), (-10, 50, 8), (10, -10, 8)]
 
+    # the fleet (DistributedFormationAI) the ship sails in, if any:
+    formation = None
+
+    # a treasure fleet's leader is plundered for the same loot as a flagship:
+    carriesTreasure = False
+
     def __init__(self, air):
         DistributedShipAI.__init__(self, air)
 
@@ -47,6 +53,9 @@ class NPCShipAI(DistributedShipAI):
     def delete(self):
         self.__stopBoardingTasks()
         self.deleteDeckCrew()
+        if self.formation:
+            self.formation.removeShip(self)
+
         self.air.shipManager.removeShip(self)
         DistributedShipAI.delete(self)
 
@@ -86,7 +95,17 @@ class NPCShipAI(DistributedShipAI):
         if self.hp > 0:
             self.gameFSM.onDamageReceived(attackerDoId, damage)
 
+        self._alertFleet(attackerDoId)
         return self.hp
+
+    def shipAttacked(self, attackerShipId, damage):
+        DistributedShipAI.shipAttacked(self, attackerShipId, damage)
+        self._alertFleet(attackerShipId)
+
+    def _alertFleet(self, attackerDoId):
+        # an attack on a ship sailing in a fleet turns the whole fleet on the attacker:
+        if self.formation and attackerDoId:
+            self.formation.handleShipAttacked(self, attackerDoId)
 
     def handleShipDamage(self, damage, attacker=None, skillId=0):
         # remember which of the attacking crew hit us with their cannons,
@@ -162,7 +181,7 @@ class NPCShipAI(DistributedShipAI):
         if space <= 0:
             return []
 
-        loot = LootGlobals.getShipLoot(bool(self.isFlagship),
+        loot = LootGlobals.getShipLoot(bool(self.isFlagship or self.carriesTreasure),
             self.getTreasureSenseRank(attackerShip))[:space]
 
         attackerShip.b_setCargo(cargo + loot)
