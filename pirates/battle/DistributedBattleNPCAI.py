@@ -39,6 +39,10 @@ class DistributedBattleNPCAI(PosHprBroadcasterAI, DistributedBattleAvatarAI):
         DistributedBattleAvatarAI.generate(self)
         self.air.targetMgr.addTarget(self)
 
+        factionBattleMgr = getattr(self.air, 'npcFactionBattleMgr', None)
+        if factionBattleMgr:
+            factionBattleMgr.addNPC(self)
+
     def handleRequestInteraction(self, avatar, interactType, instant):
         # the client targets an enemy with a hostile interaction request and
         # shows the red target disk while it is in use, denying the request
@@ -172,6 +176,22 @@ class DistributedBattleNPCAI(PosHprBroadcasterAI, DistributedBattleAvatarAI):
     def getInitZ(self):
         return self.initZ
 
+    def canWander(self):
+        # enemies that aren't patrolling wander around their spawn point while idle,
+        # unless they were placed to sit, stand guard or ride on a ship's deck...
+        spawnNode = self.getSpawnNode()
+        objectData = getattr(spawnNode, 'objectData', None)
+        if objectData is None or self.getAmbush():
+            return False
+
+        if objectData.get('AnimSet', 'default') not in ('', 'default'):
+            return False
+
+        if objectData.get('Guard Radius'):
+            return False
+
+        return not self.getParent().isEmpty()
+
     def setSpawnNode(self, spawnNode):
         self.spawnNode = spawnNode
 
@@ -260,7 +280,8 @@ class DistributedBattleNPCAI(PosHprBroadcasterAI, DistributedBattleAvatarAI):
         if target.getHp()[0] <= 0:
             return False
 
-        return target.gameFSM.getCurrentOrNextState() != 'Death'
+        # an enemy walking back to it's spawn point has left the fight...
+        return target.gameFSM.getCurrentOrNextState() not in ('Death', 'BreakCombat')
 
     def requestClientAggro(self):
         avatar = self.air.doId2do.get(self.air.getAvatarIdFromSender())
@@ -309,4 +330,9 @@ class DistributedBattleNPCAI(PosHprBroadcasterAI, DistributedBattleAvatarAI):
         self.stopLookAt()
         self.stopPosHprBroadcast()
         self.air.targetMgr.removeTarget(self)
+
+        factionBattleMgr = getattr(self.air, 'npcFactionBattleMgr', None)
+        if factionBattleMgr:
+            factionBattleMgr.removeNPC(self)
+
         DistributedBattleAvatarAI.delete(self)

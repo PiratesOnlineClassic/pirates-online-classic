@@ -26,6 +26,7 @@ from pirates.distributed.DistributedPopulationTrackerAI import DistributedPopula
 from pirates.instance.DistributedTeleportMgrAI import DistributedTeleportMgrAI
 from pirates.piratesbase.DistributedTimeOfDayManagerAI import DistributedTimeOfDayManagerAI
 from pirates.distributed.TargetManagerAI import TargetManagerAI
+from pirates.battle.NPCFactionBattleMgrAI import NPCFactionBattleMgrAI
 from pirates.battle.DistributedEnemySpawnerAI import DistributedEnemySpawnerAI
 from pirates.trades.TradeManagerAI import TradeManagerAI
 from pirates.world.WorldCreatorAI import WorldCreatorAI
@@ -153,6 +154,9 @@ class PiratesAIRepository(PiratesInternalRepository):
         self.targetMgr = TargetManagerAI(self)
         self.targetMgr.generateWithRequired(OTP_ZONE_ID_MANAGEMENT)
         self.targetMgr.startup()
+
+        self.npcFactionBattleMgr = NPCFactionBattleMgrAI(self)
+        self.npcFactionBattleMgr.startup()
 
         self.inventoryManager = self.generateGlobalObject(OTP_DO_ID_PIRATES_INVENTORY_MANAGER, 'DistributedInventoryManager')
         self.accessoriesManager = self.generateGlobalObject(OTP_DO_ID_PIRATES_AVATAR_ACCESSORIES_MANAGER, 'AvatarAccessoriesManager')

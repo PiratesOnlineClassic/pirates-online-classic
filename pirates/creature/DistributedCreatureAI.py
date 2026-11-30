@@ -26,6 +26,13 @@ class DistributedCreatureAI(DistributedBattleNPCAI):
     def isPassive(self):
         return self.avatarType.getNonBossType() in self.PassiveCreatures
 
+    def canWander(self):
+        # rooted creatures cannot walk, the passive ones (the monkey, animals) keep to themselves...
+        if self.isStationary() or self.isPassive():
+            return False
+
+        return DistributedBattleNPCAI.canWander(self)
+
     def setStartState(self, startState):
         if self.isStationary() and startState in ['Patrol', 'Walk']:
             startState = 'Idle'

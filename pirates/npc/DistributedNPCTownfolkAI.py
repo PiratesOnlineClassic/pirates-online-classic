@@ -36,6 +36,10 @@ class DistributedNPCTownfolkAI(DistributedBattleNPCAI, DistributedShopKeeperAI):
         self.helpId = 0
         self.tutorialShipAvIds = set()
 
+    def canWander(self):
+        # townsfolk tend to their shops and the players looking for them...
+        return False
+
     def setDNAId(self, dnaId):
         self.dnaId = dnaId
 

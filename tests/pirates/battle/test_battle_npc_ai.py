@@ -48,6 +48,9 @@ from pirates.battle import EnemyGlobals
 from pirates.battle.DistributedBattleAvatarAI import DistributedBattleAvatarAI
 from pirates.battle.DistributedBattleNPCAI import DistributedBattleNPCAI
 from pirates.battle.DistributedEnemySpawnerAI import SpawnNodeBase, DistributedEnemySpawnerAI
+from pirates.battle.NPCFactionBattleMgrAI import NPCFactionBattleMgrAI
+from pirates.npc.DistributedNPCTownfolkAI import DistributedNPCTownfolkAI
+from pirates.pirate import AvatarTypes
 from pirates.pirate.BattleNPCGameFSMAI import BattleNPCGameFSMAI
 from pirates.pirate.DistributedPlayerPirateAI import DistributedPlayerPirateAI
 from pirates.piratesbase import PiratesGlobals
@@ -165,9 +168,11 @@ class BattleNPCAITests(unittest.TestCase):
         alive = makeTarget(doId=1)
         dead = makeTarget(doId=2, state='Death')
         gone = makeTarget(doId=3)
-        npc.air.doId2do = {1: alive, 2: dead}
+        retreating = makeTarget(doId=4, state='BreakCombat')
+        npc.air.doId2do = {1: alive, 2: dead, 4: retreating}
         self.assertTrue(npc.isTargetValid(alive))
         self.assertFalse(npc.isTargetValid(dead))
+        self.assertFalse(npc.isTargetValid(retreating))
         self.assertFalse(npc.isTargetValid(gone))
         self.assertFalse(npc.isTargetValid(None))
 
@@ -227,6 +232,52 @@ class BattleNPCGameFSMAITests(unittest.TestCase):
         interval.pause.assert_called_once_with()
         interval.finish.assert_not_called()
         fsm.ignore.assert_called_once_with(fsm.getWalkToPointDoneName())
+
+    def test_find_new_attack_target_falls_back_to_rival_npcs(self):
+        fsm = self.makeFSM()
+        rival = SimpleNamespace(doId=7, alive=True)
+        fsm.air.targetMgr.findTargetableObject.return_value = None
+        fsm.air.npcFactionBattleMgr = Mock()
+        fsm.air.npcFactionBattleMgr.findRivalFor.return_value = rival
+        self.assertIs(fsm.findNewAttackTarget(), rival)
+        fsm.air.npcFactionBattleMgr.findRivalFor.assert_called_once_with(fsm.avatar)
+        fsm.avatar.b_setCurrentTarget.assert_called_once_with(7)
+
+    def makeIdleFSM(self, canWander=True, patrolRadius=1.0):
+        fsm = self.makeFSM()
+        fsm.getCurrentOrNextState = lambda: 'Idle'
+        fsm._BattleNPCGameFSMAI__waypointUid = None
+        fsm._BattleNPCGameFSMAI__waypointData = None
+        fsm._BattleNPCGameFSMAI__lastWaypointUid = None
+        fsm.avatar.canWander = lambda: canWander
+        fsm.avatar.spawnNode = SimpleNamespace(objectData={'Patrol Radius': patrolRadius})
+        fsm.avatar.getParentObj = lambda: object()
+        fsm.avatar.getSpawnPos = lambda: [100, 200, 5]
+        return fsm
+
+    def test_idle_enemies_wander_around_their_spawn(self):
+        fsm = self.makeIdleFSM()
+        with patch.object(builtins, 'taskMgr', Mock()) as taskMgr:
+            fsm.enterIdle()
+
+        taskMgr.doMethodLater.assert_called_once()
+        walkToPoint = taskMgr.doMethodLater.call_args[0][1]
+        point = taskMgr.doMethodLater.call_args[1]['extraArgs'][0]
+        self.assertEqual(walkToPoint, fsm.walkToPoint)
+        # wanders at least the idle wander radius, even if the node's radius is tiny
+        radius = BattleNPCGameFSMAI.IdleWanderRadius.getValue()
+        self.assertGreater(radius, 1.0)
+        self.assertLessEqual(abs(point[0] - 100), radius)
+        self.assertLessEqual(abs(point[1] - 200), radius)
+        fsm.demand.assert_not_called()
+
+    def test_idle_enemies_that_cannot_wander_stay_put(self):
+        for fsm in (self.makeIdleFSM(canWander=False), self.makeIdleFSM(patrolRadius=0.0)):
+            with patch.object(builtins, 'taskMgr', Mock()) as taskMgr:
+                fsm.enterIdle()
+
+            taskMgr.doMethodLater.assert_not_called()
+            fsm.demand.assert_not_called()
 
     def test_death_rewards_then_clears_attackers(self):
         fsm = self.makeFSM()
@@ -489,3 +540,117 @@ class BattleNPCInteractionTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class NPCWanderEligibilityTests(unittest.TestCase):
+    def makeNPC(self, cls=DistributedBattleNPCAI, objectData=None, ambush=False, parent=None):
+        npc = cls.__new__(cls)
+        npc.ambush = ambush
+        npc.spawnNode = SimpleNamespace(objectData=objectData if objectData is not None else {'AnimSet': 'default'})
+        npc.getParent = lambda: parent if parent is not None else NodePath('island')
+        return npc
+
+    def test_default_enemies_wander(self):
+        self.assertTrue(self.makeNPC().canWander())
+
+    def test_posed_guarding_ambushing_or_ship_enemies_stay_put(self):
+        self.assertFalse(self.makeNPC(objectData={'AnimSet': 'sit'}).canWander())
+        self.assertFalse(self.makeNPC(objectData={'AnimSet': 'default', 'Guard Radius': 3}).canWander())
+        self.assertFalse(self.makeNPC(ambush=True).canWander())
+        self.assertFalse(self.makeNPC(parent=NodePath()).canWander())
+        self.assertFalse(self.makeNPC(cls=DistributedNPCTownfolkAI).canWander())
+
+
+class NPCFactionBattleTests(unittest.TestCase):
+    def setUp(self):
+        self.area = NodePath('area')
+        self.npcs = {}
+        self.air = SimpleNamespace(doId2do=self.npcs,
+            battleMgr=SimpleNamespace(obeysPirateCode=Mock(return_value=True)))
+        self.mgr = NPCFactionBattleMgrAI(self.air)
+
+    def makeNPC(self, doId, team, avatarType, pos, state='Patrol', parentId=1, skills=(1,)):
+        node = self.area.attachNewNode('npc-%d' % doId)
+        node.setPos(*pos)
+        npc = SimpleNamespace(doId=doId, parentId=parentId, avatarType=avatarType, currentWeaponId=0,
+            aggroMode=EnemyGlobals.AGGRO_MODE_DEFAULT)
+        npc.getTeam = lambda: team
+        npc.getName = lambda: 'npc'
+        npc.getAggroRadius = lambda: EnemyGlobals.INSTANT_AGGRO_RADIUS_DEFAULT
+        npc.getHp = lambda: [100, False]
+        npc.getDamagable = lambda: True
+        npc.getImmortal = lambda: False
+        npc.isDeleted = lambda: False
+        npc.getParent = node.getParent
+        npc.getParentObj = lambda: self.area
+        npc.getPos = node.getPos
+        npc.gameFSM = SimpleNamespace(getCurrentOrNextState=lambda: state, getUsableSkills=lambda: list(skills))
+        npc.handleClientAggro = Mock()
+        self.npcs[doId] = npc
+        self.mgr.addNPC(npc)
+        return npc
+
+    def assertFought(self, npc, rival):
+        npc.handleClientAggro.assert_called_once_with(rival)
+        rival.handleClientAggro.assert_called_once_with(npc)
+
+    def assertIdle(self, *npcs):
+        for npc in npcs:
+            npc.handleClientAggro.assert_not_called()
+
+    def test_navy_and_undead_in_range_fight_each_other(self):
+        navy = self.makeNPC(1, PiratesGlobals.NAVY_TEAM, AvatarTypes.Cadet, (0, 0, 0))
+        undead = self.makeNPC(2, PiratesGlobals.UNDEAD_TEAM, AvatarTypes.Clod, (10, 0, 0), state='Idle')
+        self.mgr.matchRivals()
+        self.assertFought(navy, undead)
+
+    def test_french_and_spanish_undead_fight_each_other(self):
+        french = self.makeNPC(1, PiratesGlobals.FRENCH_UNDEAD_TEAM, AvatarTypes.FrenchUndeadA, (0, 0, 0))
+        spanish = self.makeNPC(2, PiratesGlobals.SPANISH_UNDEAD_TEAM, AvatarTypes.SpanishUndeadA, (0, 15, 0))
+        self.mgr.matchRivals()
+        self.assertFought(french, spanish)
+
+    def test_every_npc_only_takes_on_its_nearest_rival(self):
+        navy = self.makeNPC(1, PiratesGlobals.NAVY_TEAM, AvatarTypes.Cadet, (0, 0, 0))
+        far = self.makeNPC(2, PiratesGlobals.UNDEAD_TEAM, AvatarTypes.Clod, (15, 0, 0))
+        near = self.makeNPC(3, PiratesGlobals.UNDEAD_TEAM, AvatarTypes.Clod, (5, 0, 0))
+        self.mgr.matchRivals()
+        self.assertFought(navy, near)
+        self.assertIdle(far)
+
+    def test_allies_creatures_and_townsfolk_do_not_fight(self):
+        self.makeNPC(1, PiratesGlobals.NAVY_TEAM, AvatarTypes.Cadet, (0, 0, 0))
+        self.makeNPC(2, PiratesGlobals.TRADING_CO_TEAM, AvatarTypes.TradingCoTracks[0], (1, 0, 0))
+        self.makeNPC(3, PiratesGlobals.UNDEAD_TEAM, AvatarTypes.Crab, (2, 0, 0))
+        self.makeNPC(4, PiratesGlobals.VILLAGER_TEAM, AvatarTypes.Commoner, (3, 0, 0))
+        # the undead of another area are nowhere near...
+        self.makeNPC(5, PiratesGlobals.UNDEAD_TEAM, AvatarTypes.Clod, (4, 0, 0), parentId=2)
+        self.assertEqual(self.mgr.matchRivals(), [])
+        self.assertIdle(*self.npcs.values())
+
+    def test_out_of_range_busy_or_unable_npcs_do_not_fight(self):
+        navy = self.makeNPC(1, PiratesGlobals.NAVY_TEAM, AvatarTypes.Cadet, (0, 0, 0))
+        far = self.makeNPC(2, PiratesGlobals.UNDEAD_TEAM, AvatarTypes.Clod, (60, 0, 0))
+        fighting = self.makeNPC(3, PiratesGlobals.UNDEAD_TEAM, AvatarTypes.Clod, (5, 0, 0), state='Battle')
+        ambushing = self.makeNPC(4, PiratesGlobals.UNDEAD_TEAM, AvatarTypes.Clod, (6, 0, 0), state='Ambush')
+        unarmed = self.makeNPC(5, PiratesGlobals.UNDEAD_TEAM, AvatarTypes.Clod, (7, 0, 0), skills=())
+        self.mgr.matchRivals()
+        self.assertIdle(navy, far, fighting, ambushing, unarmed)
+
+    def test_pirate_code_blocked_pairs_do_not_fight(self):
+        navy = self.makeNPC(1, PiratesGlobals.NAVY_TEAM, AvatarTypes.Cadet, (0, 0, 0))
+        undead = self.makeNPC(2, PiratesGlobals.UNDEAD_TEAM, AvatarTypes.Clod, (5, 0, 0))
+        # the undead's gun may not be used on the navy, the navy would be fighting alone...
+        self.air.battleMgr.obeysPirateCode.side_effect = lambda attacker, target: attacker is not undead
+        self.mgr.matchRivals()
+        self.assertIdle(navy, undead)
+
+    def test_find_rival_for_sets_the_rival_upon_the_victor(self):
+        navy = self.makeNPC(1, PiratesGlobals.NAVY_TEAM, AvatarTypes.Cadet, (0, 0, 0), state='Battle')
+        undead = self.makeNPC(2, PiratesGlobals.UNDEAD_TEAM, AvatarTypes.Clod, (8, 0, 0))
+        self.makeNPC(3, PiratesGlobals.UNDEAD_TEAM, AvatarTypes.Clod, (80, 0, 0))
+        self.assertIs(self.mgr.findRivalFor(navy), undead)
+        undead.handleClientAggro.assert_called_once_with(navy)
+
+        self.mgr.removeNPC(undead)
+        self.assertIsNone(self.mgr.findRivalFor(navy))
