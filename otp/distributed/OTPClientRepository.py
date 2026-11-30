@@ -1889,6 +1889,7 @@ class OTPClientRepository(ClientRepositoryBase):
 
         # At this point, we must decide whether to add this to the interest's
         # 'pending generates' or process it straight away:
+        removedInterest = False
         for handle, interest in list(self._interests.items()):
             if parentId != interest.parentId:
                 continue
@@ -1900,8 +1901,20 @@ class OTPClientRepository(ClientRepositoryBase):
                 if zoneId != interest.zoneIdList:
                     continue
 
+            if interest.isPendingDelete():
+                removedInterest = True
+                continue
+
             break
         else:
+            if removedInterest:
+                # the object was sent before the server saw us remove the interest,
+                # we no longer want it and it's parent may already be gone (a ship's
+                # parts arriving after the ship left view)...
+                self.notify.debug('Ignoring generate for %d from %d:%d, the interest '
+                                  'was removed.' % (doId, parentId, zoneId))
+                return
+
             self.notify.debug('Received generate for %d from %d:%d, not part '
                                 'of any existing interest!' % (doId, parentId, zoneId))
             interest = None

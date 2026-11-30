@@ -81,6 +81,30 @@ class PendingGenerateTests(unittest.TestCase):
             self.assertEqual(cr._OTPClientRepository__pendingMessages, {})
             self.assertEqual(cr._OTPClientRepository__doId2pendingInterest, {})
 
+    def receiveGenerate(self, interests):
+        from panda3d.core import Datagram, DatagramIterator
+        cr = OTPClientRepository.__new__(OTPClientRepository)
+        cr._OTPClientRepository__doGenerate = Mock()
+        cr._interests = interests
+        dg = Datagram()
+        for value in (500, 400, 2):
+            dg.addUint32(value)
+        dg.addUint16(1)
+        cr.handleGenerateWithRequired(DatagramIterator(dg))
+        return cr._OTPClientRepository__doGenerate
+
+    def makeInterest(self, pendingDelete):
+        return SimpleNamespace(parentId=400, zoneIdList=[2], events=[], isPendingDelete=lambda: pendingDelete)
+
+    def test_generate_for_a_removing_interest_is_dropped(self):
+        # the server sent a ship's sail just before it saw us remove the ship's interest:
+        self.receiveGenerate({7: self.makeInterest(True)}).assert_not_called()
+
+    def test_generate_for_another_open_interest_still_happens(self):
+        doGenerate = self.receiveGenerate({7: self.makeInterest(True), 8: self.makeInterest(False)})
+        doGenerate.assert_called_once()
+        self.assertEqual(doGenerate.call_args[0][:4], (500, 400, 2, 1))
+
 
 if __name__ == '__main__':
     unittest.main()
