@@ -315,7 +315,11 @@ class DistributedTeleportMgr(DistributedObject.DistributedObject):
         if confirmed:
             islandDoId = self.cr.uidMgr.getDoId(islandUid)
             island = self.cr.getDo(islandDoId)
-            if island and island.getParentObj() is self.cr.activeWorld:
+            # the island's spawn points are only known once it's world data has been
+            # built, without one the local teleport drops us at the island's origin
+            # (under the terrain), the AI always knows where to place us...
+            if island and island.getParentObj() is self.cr.activeWorld and \
+                    self.cr.activeWorld.getPlayerSpawnPt(islandDoId) is not None:
                 self.localTeleport(locationName = island.getName())
             else:
                 self.sendUpdate('requestTeleportToIsland', [islandUid])
