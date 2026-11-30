@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from direct.showbase.Loader import Loader
 from panda3d.core import loadPrcFile, loadPrcFileData
 
+
 class PotionLootClientTests(unittest.TestCase):
 
     @classmethod
@@ -26,29 +27,51 @@ class PotionLootClientTests(unittest.TestCase):
             ShowBase(windowType='none')
 
         from direct.showbase.DirectObject import DirectObject
+        from direct.distributed.PyDatagram import PyDatagram
+        from direct.distributed.PyDatagramIterator import PyDatagramIterator
         import pirates.pirate.LocalPirate
+        from otp.distributed.MsgTypes import CLIENTAGENT_SEND_DATAGRAM
+        with patch.object(builtins, 'launcher',
+                          SimpleNamespace(getAccountServer=lambda: ''), create=True), \
+                patch.object(builtins, 'game',
+                             SimpleNamespace(name='pirates', process='client'), create=True):
+            from otp.distributed.OTPClientRepository import OTPClientRepository
+            from pirates.distributed.PiratesClientRepository import PiratesClientRepository
+        from otp.distributed.OTPInternalRepository import OTPInternalRepository
+        from pirates.chat.PChatAssistant import PChatAssistant
         from pirates.economy import EconomyGlobals
-        from pirates.pirate.DistributedPlayerPirate import DistributedPlayerPirate
         from pirates.piratesbase import PLocalizer
         from pirates.piratesgui.CombatTray import TonicButton
         from pirates.piratesgui.GuiManager import GuiManager
         from pirates.piratesgui.LootPopupPanel import LootPopupPanel
+        from pirates.piratesgui.MessageStackPanel import MessageStackPanel
         from pirates.piratesgui.WeaponPage import WeaponPage
         from pirates.uberdog.DistributedInventory import DistributedInventory
         from pirates.uberdog.DistributedInventoryBase import DistributedInventoryBase
         from pirates.uberdog.UberDogGlobals import InventoryType
+        from tests.pirates.pirate.test_player_pirate_ai import makePlayer
+        from tests.pirates.uberdog.test_inventory_persistence_ai import makeInventory
 
         cls.DirectObject = DirectObject
+        cls.PyDatagram = PyDatagram
+        cls.PyDatagramIterator = PyDatagramIterator
+        cls.CLIENTAGENT_SEND_DATAGRAM = CLIENTAGENT_SEND_DATAGRAM
+        cls.OTPClientRepository = OTPClientRepository
+        cls.OTPInternalRepository = OTPInternalRepository
+        cls.PChatAssistant = PChatAssistant
+        cls.PiratesClientRepository = PiratesClientRepository
         cls.EconomyGlobals = EconomyGlobals
-        cls.DistributedPlayerPirate = DistributedPlayerPirate
         cls.PLocalizer = PLocalizer
         cls.TonicButton = TonicButton
         cls.GuiManager = GuiManager
         cls.LootPopupPanel = LootPopupPanel
+        cls.MessageStackPanel = MessageStackPanel
         cls.WeaponPage = WeaponPage
         cls.DistributedInventory = DistributedInventory
         cls.DistributedInventoryBase = DistributedInventoryBase
         cls.InventoryType = InventoryType
+        cls.makePlayer = staticmethod(makePlayer)
+        cls.makeInventory = staticmethod(makeInventory)
 
     def setUp(self):
         self.avatar = SimpleNamespace(
@@ -62,16 +85,58 @@ class PotionLootClientTests(unittest.TestCase):
         avatar.start()
         self.addCleanup(avatar.stop)
 
-    def test_potion_loot_message_shows_each_name_and_icon(self):
-        panel = self.LootPopupPanel()
-        self.addCleanup(panel.destroy)
-        self.avatar.guiMgr = SimpleNamespace(messageStack=SimpleNamespace(showLoot=panel.showLoot))
-        for potionId in self.InventoryType.Potions[:-1]:
-            with self.subTest(potionId=potionId):
-                self.DistributedPlayerPirate.sendLootMessage(None, potionId)
-                self.assertEqual(len(panel.loot), 1)
-                self.assertEqual(panel.loot[0]['text'], self.PLocalizer.InventoryTypeNames[potionId])
-                self.assertFalse(panel.loot[0]['geom'].isEmpty())
+    def test_released_client_receives_targeted_potion_notification(self):
+        air = self.OTPInternalRepository.__new__(self.OTPInternalRepository)
+        air.ourChannel = 401000000
+        air.writeServerEvent = Mock()
+        air.send = Mock()
+        player = self.makePlayer(doId=42)
+        air.doId2do = {player.doId: player}
+        inventory = self.makeInventory()
+        inventory.air = air
+        inventory.ownerId = player.doId
+        potionId = self.InventoryType.Potion3
+        with patch.object(builtins, 'taskMgr', Mock()):
+            self.assertTrue(inventory.givePotion(potionId))
+            inventory.flushPersistedFields()
+        self.assertEqual(dict(inventory.sendUpdate.call_args.args[1][0])[potionId], 1)
+        player.sendUpdate.assert_not_called()
+
+        inventory.sendUpdateToAvatarId.assert_called_once_with(
+            player.doId, 'stack', [potionId, 1])
+        clientInventory = self.DistributedInventory.__new__(self.DistributedInventory)
+        self.DistributedInventoryBase.__init__(clientInventory, None)
+        clientInventory.doId = inventory.doId
+        clientInventory.ownerId = player.doId
+        clientInventory.stack(*inventory.sendUpdateToAvatarId.call_args.args[2])
+        self.assertEqual(clientInventory.getTonics()[potionId], 1)
+
+        datagram = air.send.call_args.args[0]
+        iterator = self.PyDatagramIterator(datagram)
+        self.assertEqual(iterator.getUint8(), 1)
+        self.assertEqual(iterator.getUint64(), player.GetPuppetConnectionChannel(player.doId))
+        self.assertEqual(iterator.getUint64(), air.ourChannel)
+        self.assertEqual(iterator.getUint16(), self.CLIENTAGENT_SEND_DATAGRAM)
+        payload = self.PyDatagram()
+        payload.appendData(iterator.getBlob())
+        clientIterator = self.PyDatagramIterator(payload)
+        messageType = clientIterator.getUint16()
+        self.assertEqual(messageType, 10)
+
+        messageStack = self.MessageStackPanel(parent=builtins.base.a2dBottomLeft)
+        self.addCleanup(messageStack.destroy)
+        self.avatar.guiMgr = SimpleNamespace(messageStack=messageStack)
+        assistant = self.PChatAssistant()
+        client = SimpleNamespace(notify=Mock(), systemMessageSfx=None)
+        client.notify.getDebug.return_value = False
+        client.getMsgType = lambda: messageType
+        client.handleSystemMessage = lambda di: self.PiratesClientRepository.handleSystemMessage(client, di)
+        with patch.object(builtins.base, 'chatAssistant', assistant, create=True):
+            # The released client uses this same system-message dispatch.
+            self.OTPClientRepository.handleDatagram(client, clientIterator)
+        text = self.PLocalizer.PotionLootMessage % self.PLocalizer.InventoryTypeNames[potionId]
+        self.assertEqual(messageStack.msgStack[0]['text'], text)
+        self.assertEqual(assistant.historyOpen[0].body, text)
 
     def test_collection_and_cargo_popups_still_render(self):
         panel = self.LootPopupPanel()

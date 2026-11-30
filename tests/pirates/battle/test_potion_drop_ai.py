@@ -10,7 +10,7 @@ from pirates.battle import EnemyGlobals, LootGlobals, WeaponGlobals
 from pirates.battle.BattleManagerAI import BattleManagerAI
 from pirates.pirate import AvatarTypes
 from pirates.pirate.BattleNPCGameFSMAI import BattleNPCGameFSMAI
-from pirates.piratesbase import Freebooter
+from pirates.piratesbase import Freebooter, PLocalizer
 from pirates.uberdog.UberDogGlobals import InventoryType
 
 
@@ -64,6 +64,7 @@ class PotionRewardTests(unittest.TestCase):
             newsManager=Mock(isHolidayActive=Mock(return_value=False)),
             getAvatarIdFromSender=Mock(return_value=self.player.doId),
             logPotentialHacker=Mock(),
+            systemMessage=Mock(),
         )
         self.inventory.air = self.air
         self.player.air = self.air
@@ -98,8 +99,11 @@ class PotionRewardTests(unittest.TestCase):
         self.player.sendUpdate.assert_has_calls([
             call('sendCardMessage', [cardId]),
             call('sendLootMessage', [collectionId]),
-            call('sendLootMessage', [potionId]),
         ], any_order=True)
+        self.assertNotIn(call('sendLootMessage', [potionId]), self.player.sendUpdate.call_args_list)
+        self.air.systemMessage.assert_called_once_with(
+            PLocalizer.PotionLootMessage % PLocalizer.InventoryTypeNames[potionId],
+            self.player.GetPuppetConnectionChannel(self.player.doId))
         self.inventory.sendUpdateToAvatarId.assert_any_call(
             self.player.doId, 'stack', [potionId, 1])
         self.air.questMgr.enemyDefeated.assert_called_once_with(self.player, self.target)
@@ -129,12 +133,17 @@ class PotionRewardTests(unittest.TestCase):
 
     def test_full_selected_stack_is_not_rerolled_or_announced(self):
         self.inventory.stacks[InventoryType.Potion1] = 3
-        self.reward([0.99, 0.99, 0.0, 0.0])
+        with patch.object(self.inventory.notify, 'warning') as warning:
+            self.reward([0.99, 0.99, 0.0, 0.0])
+        warning.assert_not_called()
 
         self.assertEqual(self.inventory.getStackQuantity(InventoryType.Potion1), 3)
         self.assertEqual(self.inventory.getStackQuantity(InventoryType.Potion5), 0)
+        self.assertNotIn(call(self.player.doId, 'stack', [InventoryType.Potion1, 3]),
+                         self.inventory.sendUpdateToAvatarId.call_args_list)
         self.assertFalse(any(c.args[0] == 'sendLootMessage'
                              for c in self.player.sendUpdate.call_args_list))
+        self.air.systemMessage.assert_not_called()
         self.air.questMgr.enemyDefeated.assert_called_once()
 
     def test_drop_roll_is_per_eligible_attacker_and_excludes_boundary(self):
@@ -156,6 +165,9 @@ class PotionRewardTests(unittest.TestCase):
 
         self.assertEqual(self.inventory.getStackQuantity(InventoryType.Potion2), 1)
         self.assertEqual(second.inventory.getStackQuantity(InventoryType.Potion2), 0)
+        self.air.systemMessage.assert_called_once_with(
+            PLocalizer.PotionLootMessage % PLocalizer.InventoryTypeNames[InventoryType.Potion2],
+            self.player.GetPuppetConnectionChannel(self.player.doId))
         self.assertEqual(self.air.questMgr.enemyDefeated.call_count, 2)
 
     def test_ineligible_attackers_receive_no_potion(self):
@@ -189,15 +201,60 @@ class PotionRewardTests(unittest.TestCase):
         self.assertTrue(self.inventory.givePotion(potionId))
         self.assertEqual(self.inventory.getStackQuantity(potionId), 65535)
         self.assertFalse(self.inventory.givePotion(potionId))
-        self.assertEqual(self.player.sendUpdate.call_count, 2)
+        self.assertEqual(self.air.systemMessage.call_count, 2)
+        self.player.sendUpdate.assert_not_called()
+
+    def test_potions_are_named_and_notified_only_to_their_owner(self):
+        for potionId in InventoryType.Potions[:-1]:
+            with self.subTest(potionId=potionId):
+                self.assertTrue(self.inventory.givePotion(potionId))
+                self.air.systemMessage.assert_called_with(
+                    PLocalizer.PotionLootMessage % PLocalizer.InventoryTypeNames[potionId],
+                    self.player.GetPuppetConnectionChannel(self.player.doId))
+        self.assertEqual(self.air.systemMessage.call_count, 5)
+        self.player.sendUpdate.assert_not_called()
+
+    def test_multiple_owners_receive_only_their_own_potion_messages(self):
+        second = makePlayer(doId=43)
+        secondInventory = makeInventory()
+        secondInventory.ownerId = second.doId
+        secondInventory.air = self.air
+        self.air.doId2do[second.doId] = second
+        self.assertTrue(self.inventory.givePotion(InventoryType.Potion1))
+        self.assertTrue(secondInventory.givePotion(InventoryType.Potion5))
+        self.assertEqual(self.air.systemMessage.call_args_list, [
+            call(PLocalizer.PotionLootMessage % PLocalizer.InventoryTypeNames[InventoryType.Potion1],
+                 self.player.GetPuppetConnectionChannel(self.player.doId)),
+            call(PLocalizer.PotionLootMessage % PLocalizer.InventoryTypeNames[InventoryType.Potion5],
+                 second.GetPuppetConnectionChannel(second.doId)),
+        ])
 
     def test_invalid_items_and_missing_owner_are_not_awarded(self):
-        for itemId in (InventoryType.PorkChunk, InventoryType.ShipRepairKit, 0):
-            self.assertFalse(self.inventory.givePotion(itemId))
-        self.air.doId2do.clear()
-        self.assertFalse(self.inventory.givePotion(InventoryType.Potion1))
+        invalidIds = (InventoryType.PorkChunk, InventoryType.ShipRepairKit, 0, None, 'bad')
+        missingOwners = (self.player.doId, 0, None)
+        with patch.object(self.inventory.notify, 'warning') as warning:
+            for itemId in invalidIds:
+                self.assertFalse(self.inventory.givePotion(itemId))
+            self.air.doId2do.clear()
+            for ownerId in missingOwners:
+                self.inventory.ownerId = ownerId
+                self.assertFalse(self.inventory.givePotion(InventoryType.Potion1))
+        self.assertEqual(warning.call_count, len(invalidIds) + len(missingOwners))
+        for itemId, log in zip(invalidIds, warning.call_args_list):
+            self.assertIn('invalid potion %r' % itemId, log.args[0])
+        for ownerId, log in zip(missingOwners, warning.call_args_list[len(invalidIds):]):
+            self.assertIn('owner %r' % ownerId, log.args[0])
         self.assertEqual(self.inventory.stacks, {})
+        self.air.systemMessage.assert_not_called()
         self.player.sendUpdate.assert_not_called()
+
+    def test_failed_inventory_increment_is_logged_and_not_announced(self):
+        with patch.object(self.inventory, 'b_setStackQuantity'), \
+                patch.object(self.inventory.notify, 'warning') as warning:
+            self.assertFalse(self.inventory.givePotion(InventoryType.Potion1))
+        warning.assert_called_once()
+        self.assertIn(str(InventoryType.Potion1), warning.call_args.args[0])
+        self.air.systemMessage.assert_not_called()
 
     def test_temporary_inventory_does_not_replace_persistent_potion_count(self):
         potionId = InventoryType.Potion1

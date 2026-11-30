@@ -79,7 +79,8 @@ not when nearby areas are loaded. Leaving restores the outdoor lighting.
 Each player eligible for an enemy's normal combat rewards independently has a
 10% chance of rolling one potion, in addition to existing gold, cards and
 collection drops. The potion is added to your inventory automatically; there is
-no object to pick up. Before any full-stack loss, the odds are:
+no object to pick up. A personal system message identifies the potion. Before
+any full-stack loss, the odds are:
 
 | Potion | Share of potion rolls | Chance per rewarded enemy |
 |---|---:|---:|
