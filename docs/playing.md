@@ -29,7 +29,8 @@ Train weapon skills from the Skills page in your sea chest. When you use a
 learned pistol Take Aim skill, nearby players can see the aiming animation;
 aiming does not itself fire a shot. Grenade charging and wand spell charging
 and fizzles are also visible to nearby players. Switching cannon ammunition
-starts a reload before the next shot.
+starts a reload before the next shot. Switching weapons or ammunition cancels
+the current charge; after an interruption, a held attack must charge again.
 
 ## Garb, trinkets and tattoos
 

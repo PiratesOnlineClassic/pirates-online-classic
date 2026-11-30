@@ -564,6 +564,7 @@ class CombatTray(GuiTray):
             weaponButton.destroy()
         
         self.weaponButtons = {}
+        self.endButtonCharge()
         self.weaponMode = WeaponGlobals.getWeaponCategory(currentWeaponId)
         self.resetComboLevel()
         self.combatChainLvl = 0
@@ -1187,10 +1188,10 @@ class CombatTray(GuiTray):
             return 0
 
     def beginButtonCharge(self):
+        self.chargeTime = -self.CHARGE_MODE_TIME_THRESHOLD
         if not self.ammoSkillId:
             return
         
-        self.chargeTime = 0
         self.maxCharge = 0
         self.thresholdHit = 0
         self.offsetTime = 0
@@ -1216,16 +1217,19 @@ class CombatTray(GuiTray):
             self.chargeMeterBar['barColor'] = Vec4(1.0, 0.2, 0.1, 1.0)
         taskMgr.add(self.buttonCharging, 'buttonCharging', priority = 40)
 
-    def endButtonCharge(self):
+    def endButtonCharge(self, preserveCharge=False):
         self.chargeMeter.hide()
         self.isCharging = 0
         self.thresholdHit = 0
         taskMgr.remove('buttonCharging')
+        if not preserveCharge:
+            self.chargeTime = -self.CHARGE_MODE_TIME_THRESHOLD
 
     def buttonCharging(self, task):
         self.taskTime = task.time
         if self.chargeWeapon != self.weaponMode:
             self.endButtonCharge()
+            return Task.done
         if self.chargeTime > 0:
             if self.weaponMode == WeaponGlobals.FIREARM or self.weaponMode == WeaponGlobals.GRENADE:
                 weaponVolley = WeaponGlobals.getWeaponVolley(localAvatar.currentWeaponId)
@@ -1296,7 +1300,7 @@ class CombatTray(GuiTray):
         if not inventory:
             return
         elif button == 'action-up':
-            self.endButtonCharge()
+            self.endButtonCharge(preserveCharge=True)
             if self.chargeTime >= 0:
                 skillIndex = 1
             else:
@@ -1338,10 +1342,10 @@ class CombatTray(GuiTray):
                                 localAvatar.guiMgr.codeShown = 0
                                 localAvatar.guiMgr.showPirateCode()
 
-                self.trySkill(skillId, self.ammoSkillId, charge = self.chargeTime)
+                self.trySkill(skillId, self.ammoSkillId, charge = max(0, self.chargeTime))
                 return
             elif self.weaponMode == WeaponGlobals.GRENADE:
-                self.trySkill(skillId, self.ammoSkillId, charge = self.chargeTime)
+                self.trySkill(skillId, self.ammoSkillId, charge = max(0, self.chargeTime))
                 return
             
         elif button == 'action':
@@ -1517,7 +1521,7 @@ class CombatTray(GuiTray):
         self.linkedCannon = cannon
 
     def interruptCharge(self):
-        self.chargeTime = 0
+        self.chargeTime = -self.CHARGE_MODE_TIME_THRESHOLD
         self.offsetTime = self.taskTime
         self.taskTime = 0
     
