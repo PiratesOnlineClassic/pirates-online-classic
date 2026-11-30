@@ -180,6 +180,7 @@ class ShipDeployerTests(unittest.TestCase):
         ship.sendCurrentPosition = Mock()
         ship.b_setGameState = Mock()
         ship.b_setDeploy = Mock()
+        ship.setDeploy = Mock()
         ship.repairShip = Mock()
         self.air.doId2do.update({ship.doId: ship, 70: shippart, 80: inventory})
         callback = Mock()
@@ -197,7 +198,9 @@ class ShipDeployerTests(unittest.TestCase):
         self.assertAlmostEqual(ship.getH(self.oceanGrid) % 360.0,
             self.deployer.getOceanSpawnHeading(4), places=2)
         ship.b_setLocation.assert_called_once_with(self.oceanGrid.doId, 2000)
-        ship.b_setDeploy.assert_called_once_with(1)
+        # the clients aren't told, they would hide the ship and fade it in:
+        ship.setDeploy.assert_called_once_with(1)
+        ship.b_setDeploy.assert_not_called()
         self.assertTrue(ship.hasSpawnBuff())
         self.assertEqual(ship.skillEffects[0][1], int(deployer_module.SPAWN_PROTECTION_DURATION))
         self.assertEqual(self.deployer.sphere2shipIds, {4: {90}})
