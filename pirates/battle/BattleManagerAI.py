@@ -1125,5 +1125,8 @@ class BattleManagerAI(BattleManagerBase):
             if itemId:
                 inventory.giveCollectionItem(itemId)
 
+        if random.random() < LootGlobals.POTION_DROP_CHANCE:
+            inventory.givePotion(LootGlobals.getPotionDrop())
+
         # attempt to update the avatar's active task progress...
         self.air.questMgr.enemyDefeated(attacker, target)

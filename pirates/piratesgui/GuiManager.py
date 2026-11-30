@@ -578,11 +578,9 @@ class GuiManager(FSM.FSM):
         if localAvatar.isWeaponDrawn:
             self.combatTray.initCombatTray(WeaponGlobals.getRepId(localAvatar.currentWeaponId))
 
-    def updateTonic(self, tonicId):
+    def updateTonic(self, quantity):
         self.combatTray.updateBestTonic()
-        tonicButton = self.weaponPage.tonicButtons.get(tonicId)
-        if tonicButton:
-            tonicButton.update()
+        self.weaponPage.updateTonics()
 
     def updateShipRepairKit(self, kitId):
         self.combatTray.updateShipRepairKits()

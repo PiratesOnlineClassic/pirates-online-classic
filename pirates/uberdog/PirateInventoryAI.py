@@ -212,6 +212,28 @@ class PirateInventoryAI(DistributedInventoryAI):
         self.b_setStackQuantity(itemId, self.getStackQuantity(itemId) + amount)
         avatar.d_sendLootMessage(itemId)
 
+    def givePotion(self, itemId):
+        if itemId not in InventoryType.Potions or \
+                EconomyGlobals.getItemType(itemId) != EconomyGlobals.ItemType.POTION:
+            return False
+
+        avatar = self.air.doId2do.get(self.ownerId)
+        if not avatar:
+            return False
+
+        # Temporary inventory overlays must not become permanent loot.
+        quantity = self.stacks.get(itemId, 0)
+        limit = self.getStackLimit(itemId)
+        if (limit > 0 and quantity >= limit) or quantity >= self.MaxStackQuantity:
+            return False
+
+        self.b_setStackQuantity(itemId, quantity + 1)
+        if self.stacks.get(itemId, 0) <= quantity:
+            return False
+
+        avatar.d_sendLootMessage(itemId)
+        return True
+
     def setShipDoIdList(self, shipList):
         return self.b_setDoIdListCategory(InventoryCategory.SHIPS, shipList)
 
