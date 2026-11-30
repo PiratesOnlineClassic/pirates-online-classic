@@ -1,6 +1,10 @@
 from panda3d.core import *
 
 from direct.directnotify import DirectNotifyGlobal
+from direct.showbase.MessengerGlobal import messenger
+from direct.showbase.ShowBaseGlobal import config, globalClock
+from direct.task import Task
+from direct.task.TaskManagerGlobal import taskMgr
 
 from otp.ai.MagicWordGlobal import *
 from otp.otpbase import OTPGlobals
@@ -12,6 +16,7 @@ from pirates.pirate.HumanDNAAI import HumanDNAAI
 from pirates.quest.DistributedQuestAvatarAI import DistributedQuestAvatarAI
 from pirates.tutorial import TutorialGlobals
 from pirates.pirate.PlayerPirateGameFSMAI import PlayerPirateGameFSMAI
+from pirates.pirate import ReviveGlobals
 from pirates.quest.DistributedQuestAvatar import DistributedQuestAvatar
 from pirates.quest.QuestStatus import QuestStatus
 from pirates.piratesbase import PLocalizer
@@ -154,6 +159,36 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
         self.shipBadgeIcon = (-1, -1)
         self.onWelcomeWorld = False
         self.areaSphereStack = []
+        self._reviveWindowActive = False
+        self._reviveWindowTask = None
+        self._reviveHelperId = 0
+        self._reviveTask = None
+        self._reviveHelperExitEvent = None
+        self._reviveAvatarDiedReceived = False
+        self._reviveDeathTransitionPending = False
+        self._reviveJailPrepared = False
+
+    def setGameState(self, gameState, timestamp=0):
+        if (getattr(self, '_reviveDeathTransitionPending', False) and
+                self.gameFSM.getCurrentOrNextState() == 'Death' and
+                gameState != 'Death' and
+                not getattr(self, '_allowReviveDeathExit', False)):
+            if (gameState != 'ThrownInJail' or self.isReviveWindowActive() or
+                    not getattr(self, '_reviveJailPrepared', False)):
+                return
+
+        DistributedBattleAvatarAI.setGameState(self, gameState, timestamp)
+        if (gameState != 'Death' and
+                self.gameFSM.getCurrentOrNextState() == gameState):
+            self._reviveDeathTransitionPending = False
+            self._reviveJailPrepared = False
+
+    def _setReviveDeathExit(self, gameState):
+        self._allowReviveDeathExit = True
+        try:
+            self.b_setGameState(gameState)
+        finally:
+            self._allowReviveDeathExit = False
 
     def announceGenerate(self):
         DistributedPlayerAI.announceGenerate(self)
@@ -203,6 +238,9 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
 
     def setLocation(self, parentId, zoneId):
         from pirates.world.DistributedIslandAI import DistributedIslandAI
+
+        if getattr(self, '_reviveHelperId', 0) and parentId != self.parentId:
+            self.cancelReviveSession()
 
         # leaving the area we were fighting in (a door, a teleport...) leaves
         # every battle we were in, our targets are no longer around us...
@@ -1051,6 +1089,180 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
 
         return bestTonicId
 
+    def isReviveSystemEnabled(self):
+        return config.GetBool(ReviveGlobals.CONFIG_KEY, False)
+
+    def isReviveWindowActive(self):
+        return getattr(self, '_reviveWindowActive', False)
+
+    def beginReviveWindow(self):
+        if not self.isReviveSystemEnabled() or self.isReviveWindowActive():
+            return False
+
+        if (self.getSiegeTeam() or self.testTeleportFlag(PiratesGlobals.TFInJail) or
+                not isinstance(self.getParentObj(), DistributedGameAreaAI)):
+            return False
+        world = self.getWorld()
+        if world is None or world.getType() in (
+                PiratesGlobals.INSTANCE_PVP, PiratesGlobals.INSTANCE_TM):
+            return False
+
+        self._reviveHelperId = getattr(self, '_reviveHelperId', 0)
+        self._reviveAvatarDiedReceived = False
+        self._reviveDeathTransitionPending = True
+        self._reviveJailPrepared = False
+        self._reviveWindowActive = True
+        self._reviveWindowTask = taskMgr.doMethodLater(
+            ReviveGlobals.WINDOW_DURATION,
+            self._finishReviveWindow,
+            self.uniqueName('revive-window'))
+        return True
+
+    def _finishReviveWindow(self, task):
+        self._reviveWindowTask = None
+        self._reviveWindowActive = False
+        earlyAvatarDied = self._reviveAvatarDiedReceived
+        self._reviveAvatarDiedReceived = False
+        if self.getGameState() == 'Death':
+            self.cancelReviveSession()
+            if self.getHp()[0] > 0:
+                self._setReviveDeathExit('LandRoam')
+            else:
+                if not self.gameFSM.finishDeathAndJail() and earlyAvatarDied:
+                    world = self.getWorld()
+                    if world:
+                        world.releaseAvatarAfterFailedJail(self)
+        return Task.done
+
+    def cancelReviveWindow(self):
+        self._reviveWindowActive = False
+        self._reviveAvatarDiedReceived = False
+        reviveWindowTask = getattr(self, '_reviveWindowTask', None)
+        if reviveWindowTask:
+            taskMgr.remove(reviveWindowTask.getName())
+            self._reviveWindowTask = None
+
+    def _canBeRevivedBy(self, helper):
+        if not self.isReviveSystemEnabled() or not self._reviveWindowActive:
+            return False
+        if helper is None or helper is self or getattr(helper, 'isNpc', True):
+            return False
+        if self.getHp()[0] > 0 or self.gameFSM.getCurrentOrNextState() != 'Death':
+            return False
+        if self.getImmortal() or self.getSiegeTeam() or self.testTeleportFlag(PiratesGlobals.TFInJail):
+            return False
+        if helper.getHp()[0] <= 0 or helper.getGameState() != 'LandRoam':
+            return False
+        if helper.getCurrentTarget() or helper.getSiegeTeam() or helper.inPVP():
+            return False
+        if helper.getTeam() != self.getTeam() or helper.parentId != self.parentId:
+            return False
+
+        from pirates.instance.DistributedInstanceBaseAI import DistributedInstanceBaseAI
+        parentObj = self.getParentObj()
+        if not isinstance(parentObj, DistributedGameAreaAI):
+            return False
+
+        world = self.getWorld()
+        if not isinstance(world, DistributedInstanceBaseAI) or world.getType() in (
+                PiratesGlobals.INSTANCE_PVP, PiratesGlobals.INSTANCE_TM):
+            return False
+
+        return self.getDistance(helper) <= ReviveGlobals.INTERACTION_RANGE
+
+    def handleRequestInteraction(self, avatar, interactType, instant):
+        if (getattr(self, '_reviveHelperId', 0) or getattr(self, 'userId', 0) or
+                not self._canBeRevivedBy(avatar)):
+            return self.DENY
+
+        inventory = avatar.getInventory()
+        if not inventory or not any(inventory.getStackQuantity(tonicId) > 0
+                for tonicId in InventoryType.Potions):
+            return self.DENY
+
+        return self.ACCEPT
+
+    def handlePostRequestInteraction(self, avatar):
+        self._reviveHelperId = avatar.doId
+        self._reviveStartedAt = globalClock.getRealTime()
+        self._reviveHelperExitEvent = self.air.getAvatarExitEvent(avatar.doId)
+        self.acceptOnce(self._reviveHelperExitEvent, self.cancelReviveSession,
+            extraArgs=[avatar.doId])
+        self._reviveTask = taskMgr.doMethodLater(
+            ReviveGlobals.CHECK_INTERVAL,
+            self._updateReviveSession,
+            self.uniqueName('revive-interaction'))
+
+    def handleRequestExit(self, avatar):
+        if self._reviveHelperId != avatar.doId:
+            return self.DENY
+
+        self.cancelReviveSession(avatar.doId, resetUser=False, sendCanceled=False)
+        return self.ACCEPT
+
+    def _updateReviveSession(self, task):
+        helper = self.air.doId2do.get(self._reviveHelperId)
+        inventory = helper.getInventory() if helper else None
+        if (not self._canBeRevivedBy(helper) or self.userId != self._reviveHelperId or
+                not inventory or
+                not any(inventory.getStackQuantity(itemId) > 0
+                    for itemId in InventoryType.Potions)):
+            self.cancelReviveSession(self._reviveHelperId)
+            return Task.done
+
+        if globalClock.getRealTime() - self._reviveStartedAt >= ReviveGlobals.INTERACTION_DURATION:
+            self._completeRevive(helper)
+            return Task.done
+
+        return Task.again
+
+    def cancelReviveSession(self, helperId=None, resetUser=True, sendCanceled=True):
+        currentHelperId = getattr(self, '_reviveHelperId', 0)
+        if not currentHelperId or (helperId and helperId != currentHelperId):
+            return
+
+        helper = self.air.doId2do.get(currentHelperId)
+        helperId = currentHelperId
+        reviveTask = getattr(self, '_reviveTask', None)
+        if reviveTask:
+            taskMgr.remove(reviveTask.getName())
+            self._reviveTask = None
+        helperExitEvent = getattr(self, '_reviveHelperExitEvent', None)
+        if helperExitEvent:
+            self.ignore(helperExitEvent)
+            self._reviveHelperExitEvent = None
+
+        self._reviveHelperId = 0
+        if resetUser and getattr(self, 'userId', 0):
+            self.b_setUserId(0)
+        if helper and sendCanceled:
+            messenger.send(helper.uniqueName('interact-canceled'))
+
+    def handlePostRequestExit(self, avatar):
+        self.cancelReviveSession(avatar.doId, resetUser=False, sendCanceled=False)
+
+    def _completeRevive(self, helper):
+        inventory = helper.getInventory()
+        tonicId = next((itemId for itemId in InventoryType.Potions
+            if inventory and inventory.getStackQuantity(itemId) > 0), 0)
+        if (not tonicId or self.userId != helper.doId or
+                not self._canBeRevivedBy(helper)):
+            self.cancelReviveSession(helper.doId)
+            return
+
+        tonicHp = int(WeaponGlobals.getAttackSelfHP(tonicId))
+        maxHp = self.getAdjMaxHp()
+        if tonicHp <= 0 or maxHp <= 0:
+            self.cancelReviveSession(helper.doId)
+            return
+
+        # Revive uses only the tonic's HP value. The original effect's exact
+        # restored-health formula is undocumented, so this is the compatibility rule.
+        inventory.b_setStackQuantity(tonicId, inventory.getStackQuantity(tonicId) - 1)
+        self.cancelReviveSession(helper.doId)
+        self.b_setHp(min(maxHp, tonicHp))
+        self._setReviveDeathExit('LandRoam')
+
     def isSkillRecharging(self, skillId, ammoSkillId=0):
         lastUsed = self.skillRechargeTimes.get(skillId)
         if lastUsed is None:
@@ -1587,10 +1799,14 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
         return getattr(self, 'gameAccess', OTPGlobals.AccessUnknown)
 
     def disable(self):
+        self.cancelReviveSession()
+        self.cancelReviveWindow()
         DistributedPlayerAI.disable(self)
         DistributedBattleAvatarAI.disable(self)
 
     def delete(self):
+        self.cancelReviveSession()
+        self.cancelReviveWindow()
         jollyCurseMgr = getattr(self.air, 'jollyCurseMgr', None)
         if jollyCurseMgr:
             jollyCurseMgr.avatarLeft(self)

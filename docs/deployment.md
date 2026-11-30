@@ -139,6 +139,20 @@ to include the tonic inventory-page refresh fix; the combat tray works on older
 clients. Restart the AI to load the server changes. No Astron/DC schema,
 database or resource rebuild is needed.
 
+## Cannon ammo switching
+
+The [June 2, 2009 release notes](https://www.disneysonlineworlds.com/POTCO_Release_Notes:_2009)
+say that changing cannon ammunition no longer restarts the recharge timer.
+This change is not implemented and there is no configuration option for it;
+the current client continues to restart the reload on selection.
+
+The note does not specify how switching between ammunition with different
+reload times affects an in-progress reload or remaining volley. The current
+cannon protocol does not report ammo selection to the server, which validates
+volleys using the ammo in each shot request. A safe implementation needs
+evidence of the original transition rules and coordinated client/server
+state synchronization; independently setting a client flag is not sufficient.
+
 ## Installing
 
 On a new server, or to repair one whose checkout was lost, run this as root:

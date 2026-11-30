@@ -41,9 +41,11 @@ for the chest, arms and face. The center preview shows your pirate; the slot
 buttons flank it, and the selected slot's owned items appear below.
 **Remove** clears a removable slot; pants and a female pirate's starting shirt
 cannot be removed. Wearing or removing an item updates the pirate's appearance.
+Enter a name or color in the search field and press Enter to filter the selected
+slot; **Clear** shows all items again.
 
 This page supports the owned equipment shown in those lists. Outfit presets,
-item search/filtering, color editing and a shop/acquisition flow are not
+color editing and a shop/acquisition flow are not
 implemented here.
 
 ## The tutorial

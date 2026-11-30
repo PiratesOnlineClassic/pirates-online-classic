@@ -11,7 +11,9 @@ from pirates.piratesbase import PiratesGlobals
 from pirates.reputation import ReputationGlobals
 from pirates.interact import InteractiveBase
 from pirates.effects.Twister import Twister
+from pirates.world.DistributedGameArea import DistributedGameArea
 from pirates.uberdog.UberDogGlobals import InventoryType
+from pirates.pirate import ReviveGlobals
 from pirates.piratesgui.RewardPanel import RewardPanel
 from .PlayerPirateGameFSM import PlayerPirateGameFSM
 
@@ -33,6 +35,7 @@ class LocalPirateGameFSM(PlayerPirateGameFSM):
         self.enterTunnelSequence = None
         self.lockFSM = False
         self.camIval = None
+        self._reviveDeathRoutePending = False
 
     def cleanup(self):
         PlayerPirateGameFSM.cleanup(self)
@@ -796,6 +799,21 @@ class LocalPirateGameFSM(PlayerPirateGameFSM):
         base.cr.interactionMgr.start()
         taskMgr.remove('cameraPlayerTracking')
 
+    def getReviveDeathWindowWait(self):
+        if (not base.config.GetBool(ReviveGlobals.CONFIG_KEY, False) or
+                self.av.getSiegeTeam() or
+                self.av.testTeleportFlag(PiratesGlobals.TFInJail)):
+            return 0
+
+        world = base.cr.activeWorld
+        if (not world or world.getType() in (
+                PiratesGlobals.INSTANCE_PVP, PiratesGlobals.INSTANCE_TM) or
+                not isinstance(self.av.getParentObj(), DistributedGameArea)):
+            return 0
+
+        return max(0, ReviveGlobals.WINDOW_DURATION -
+            ReviveGlobals.DEATH_ANIMATION_DELAY)
+
     @report(types=['frameCount', 'args'], dConfigParam='want-jail-report')
     def enterDeath(self, extraArgs = []):
         base.musicMgr.request('death', priority = 1, looping = 0)
@@ -830,20 +848,40 @@ class LocalPirateGameFSM(PlayerPirateGameFSM):
             self.deathTrack.finish()
             self.deathTrack = None
 
-        self.deathTrack = Sequence(self.av.getEnterDeathTrack(), Wait(2))
+        reviveWindowWait = self.getReviveDeathWindowWait()
+        self._reviveDeathRoutePending = reviveWindowWait > 0
+        self.deathTrack = Sequence(self.av.getEnterDeathTrack(),
+            Wait(ReviveGlobals.DEATH_ANIMATION_DELAY))
+        if reviveWindowWait:
+            self.deathTrack.append(Wait(reviveWindowWait))
         if self.av.getSiegeTeam():
             self.deathTrack.append(Func(self.av.b_setGameState, 'LandRoam'))
         else:
             self.deathTrack.append(Func(base.transitions.fadeOut, 1))
-            self.deathTrack.append(Func(base.cr.activeWorld.localAvEnterDeath, self.av))
+            self.deathTrack.append(Func(self.enterLocalDeath))
         self.deathTrack.start(timeOffset)
         self.av.refreshStatusTray()
+
+    def enterLocalDeath(self):
+        self._reviveDeathRoutePending = False
+        base.cr.activeWorld.localAvEnterDeath(self.av)
 
     @report(types=['frameCount'], dConfigParam='want-jail-report')
     def exitDeath(self):
         if self.deathTrack:
-            self.deathTrack.finish()
+            revivedBeforeDeathRoute = (
+                self._reviveDeathRoutePending and self.av.getHp() > 0)
+            if revivedBeforeDeathRoute:
+                self.deathTrack.pause()
+                world = base.cr.activeWorld
+                if world and hasattr(world, 'hideDeathLoadingScreen'):
+                    world.hideDeathLoadingScreen(self.av)
+            else:
+                self.deathTrack.finish()
             self.deathTrack = None
+        else:
+            revivedBeforeDeathRoute = False
+        self._reviveDeathRoutePending = False
 
         self.av.controlManager.collisionsOn()
         base.transitions.letterboxOff()

@@ -110,10 +110,18 @@ def makePlayer(doId=100, stacks=None, hp=100, maxHp=100, mojo=50, maxMojo=100, s
     player.power = 0
     player.maxPower = 0
     player.level = 10
+    player.zombie = 0
     player.tutorial = PiratesGlobals.TUT_FINISHED
     player.weapon = None
     player.toonUpTask = None
     player.skillRechargeTimes = {}
+    player._reviveWindowActive = False
+    player._reviveWindowTask = None
+    player._reviveHelperId = 0
+    player._reviveTask = None
+    player._reviveHelperExitEvent = None
+    player.userId = 0
+    player.parentId = 10
     player.inventory = FakeInventory(stacks)
     player.getInventory = lambda: player.inventory
     player.isPaid = Mock(return_value=True)
@@ -430,6 +438,37 @@ class DeathTests(unittest.TestCase):
         fsm.enterDeath()
         player.getParentObj.assert_not_called()
 
+    def test_opt_in_death_defers_jail_routing_until_revive_window_ends(self):
+        player = makePlayer(hp=0)
+        fsm = self.makeFSM(player)
+        player.beginReviveWindow = Mock(return_value=True)
+        player.getParentObj = Mock()
+
+        fsm.enterDeath()
+
+        player.beginReviveWindow.assert_called_once_with()
+        player.getParentObj.assert_not_called()
+        self.assertEqual(player.inventory.getStackQuantity(InventoryType.Vitae_Level), 0)
+
+    def test_expired_revive_window_authorizes_jail_after_reserving_a_cell(self):
+        player = makePlayer(hp=0)
+        player._reviveDeathTransitionPending = True
+        player._reviveJailPrepared = False
+        fsm = self.makeFSM(player)
+        world = Mock()
+        cellDoor = Mock(getCellIndex=Mock(return_value=2))
+        interior = SimpleNamespace(doId=900, parentId=800, zoneId=700, getCellDoor=lambda: cellDoor)
+        area = fsm_module.DistributedGameAreaAI.__new__(fsm_module.DistributedGameAreaAI)
+        NodePath.__init__(area, 'area')
+        area.getJailInterior = Mock(return_value=interior)
+        area.getParentObj = Mock(return_value=world)
+        player.getParentObj = Mock(return_value=area)
+
+        self.assertTrue(fsm.finishDeathAndJail())
+        self.assertTrue(player._reviveJailPrepared)
+        self.assertEqual(player.getJailCellIndex(), 2)
+        world.d_sendLocalAvatarToJail.assert_called_once_with(player.doId, 900, 800, 700)
+
     def test_death_away_from_a_game_area_does_not_crash(self):
         player = makePlayer(hp=0)
         fsm = self.makeFSM(player)
@@ -518,6 +557,227 @@ class DeathTests(unittest.TestCase):
         self.assertEqual(player.getMojo(), 75)
         world.d_setSpawnInfo.assert_called_once()
 
+
+class ReviveTests(unittest.TestCase):
+
+    def makePair(self, helperStacks=None):
+        target = makePlayer(doId=100, hp=0, state='Death')
+        helper = makePlayer(doId=101, stacks=helperStacks, state='LandRoam')
+        target.setTeam(PiratesGlobals.PLAYER_TEAM)
+        helper.setTeam(PiratesGlobals.PLAYER_TEAM)
+        target._reviveWindowActive = True
+        target._reviveDeathTransitionPending = True
+        target._reviveHelperId = helper.doId
+        target._reviveStartedAt = 0
+        target.userId = helper.doId
+        target.getDistance = Mock(return_value=1.0)
+        target.testTeleportFlag = Mock(return_value=False)
+        target.isReviveSystemEnabled = Mock(return_value=True)
+        target.ignore = Mock()
+        target.air.doId2do = {target.doId: target, helper.doId: helper}
+        helper.uniqueName = lambda event: '%s-%s' % (event, helper.doId)
+
+        from pirates.instance.DistributedInstanceBaseAI import DistributedInstanceBaseAI
+        world = DistributedInstanceBaseAI.__new__(DistributedInstanceBaseAI)
+        world.getType = Mock(return_value=PiratesGlobals.INSTANCE_MAIN)
+        area = fsm_module.DistributedGameAreaAI.__new__(fsm_module.DistributedGameAreaAI)
+        NodePath.__init__(area, 'revive-area')
+        target.getParentObj = Mock(return_value=area)
+        helper.getParentObj = Mock(return_value=area)
+        target.getWorld = Mock(return_value=world)
+        target._reviveTask = None
+        target._reviveHelperExitEvent = None
+        return target, helper
+
+    def test_revive_window_is_disabled_by_default(self):
+        target = makePlayer(hp=0)
+        with patch.object(player_pirate_module.config, 'GetBool', return_value=False):
+            self.assertFalse(target.beginReviveWindow())
+        self.assertFalse(target.isReviveWindowActive())
+
+    def test_disable_cancels_revive_state(self):
+        target = makePlayer(hp=0)
+        target.cancelReviveSession = Mock()
+        target.cancelReviveWindow = Mock()
+        with patch.object(player_pirate_module.DistributedPlayerAI, 'disable'), \
+                patch.object(player_pirate_module.DistributedBattleAvatarAI, 'disable'):
+            target.disable()
+
+        target.cancelReviveSession.assert_called_once_with()
+        target.cancelReviveWindow.assert_called_once_with()
+
+    def test_revive_window_starts_only_in_supported_area(self):
+        target, _ = self.makePair()
+        target._reviveHelperId = 0
+        target._reviveWindowActive = False
+        target.uniqueName = Mock(return_value='revive-window')
+        target.isReviveSystemEnabled = Mock(return_value=True)
+        task = object()
+
+        with patch.object(player_pirate_module.taskMgr, 'doMethodLater',
+                return_value=task) as schedule:
+            self.assertTrue(target.beginReviveWindow())
+
+        self.assertTrue(target.isReviveWindowActive())
+        schedule.assert_called_once_with(6.0, target._finishReviveWindow, 'revive-window')
+
+    def test_interaction_requires_valid_range_and_a_tonic(self):
+        target, helper = self.makePair()
+        target._reviveHelperId = 0
+        target.userId = 0
+        self.assertEqual(target.handleRequestInteraction(helper, 0, False), target.DENY)
+
+        helper.inventory.stacks[InventoryType.Potion2] = 1
+        self.assertEqual(target.handleRequestInteraction(helper, 0, False), target.ACCEPT)
+
+        target.getDistance.return_value = 20.0
+        self.assertEqual(target.handleRequestInteraction(helper, 0, False), target.DENY)
+
+    def test_second_interaction_cannot_replace_the_active_helper(self):
+        target, helper = self.makePair({InventoryType.Potion1: 1})
+        secondHelper = makePlayer(doId=102, stacks={InventoryType.Potion1: 1})
+        secondHelper.setTeam(PiratesGlobals.PLAYER_TEAM)
+        secondHelper.parentId = target.parentId
+
+        self.assertEqual(target.handleRequestInteraction(secondHelper, 0, False), target.DENY)
+
+    def test_completed_revive_consumes_the_smallest_available_tonic(self):
+        target, helper = self.makePair({
+            InventoryType.Potion2: 2,
+            InventoryType.Potion4: 1,
+        })
+        with patch.object(WeaponGlobals, 'getAttackSelfHP',
+                side_effect=lambda tonicId: {InventoryType.Potion2: 30,
+                    InventoryType.Potion4: 80}[tonicId]):
+            target._completeRevive(helper)
+
+        self.assertEqual(helper.inventory.getStackQuantity(InventoryType.Potion2), 1)
+        self.assertEqual(helper.inventory.getStackQuantity(InventoryType.Potion4), 1)
+        self.assertEqual(target.getHp()[0], 30)
+        target.gameFSM.request.assert_called_with('LandRoam')
+
+    def test_client_cannot_request_a_death_exit_during_revive_window(self):
+        target, _ = self.makePair({InventoryType.Potion1: 1})
+        target.gameFSM.getCurrentOrNextState.return_value = 'Death'
+
+        target.setGameState('LandRoam', timestamp=1234)
+
+        target.gameFSM.request.assert_not_called()
+        self.assertEqual(target.getHp()[0], 0)
+
+    def test_expired_window_still_blocks_client_until_authorized_resolution(self):
+        target, _ = self.makePair({InventoryType.Potion1: 1})
+        target._reviveWindowActive = False
+
+        target.setGameState('LandRoam', timestamp=1234)
+
+        target.gameFSM.request.assert_not_called()
+
+    def test_jail_state_is_only_allowed_after_server_reserved_a_cell(self):
+        target, _ = self.makePair()
+        target.getJailCellIndex = Mock(return_value=2)
+        target.setGameState('ThrownInJail', timestamp=1234)
+        target.gameFSM.request.assert_not_called()
+
+        target._reviveWindowActive = False
+        target.setGameState('ThrownInJail', timestamp=1234)
+        target.gameFSM.request.assert_not_called()
+
+        target._reviveJailPrepared = True
+        target.setGameState('ThrownInJail', timestamp=1234)
+        target.gameFSM.request.assert_called_once_with('ThrownInJail')
+
+    def test_revive_completion_is_authorized_to_exit_death(self):
+        target, helper = self.makePair({InventoryType.Potion1: 1})
+        with patch.object(WeaponGlobals, 'getAttackSelfHP', return_value=30):
+            target._completeRevive(helper)
+
+        target.gameFSM.request.assert_called_with('LandRoam')
+        self.assertEqual(target.getHp()[0], 30)
+
+    def test_interruption_does_not_consume_a_tonic(self):
+        target, helper = self.makePair({InventoryType.Potion1: 1})
+        target.getDistance.return_value = 20.0
+        target._updateReviveSession(None)
+
+        self.assertEqual(helper.inventory.getStackQuantity(InventoryType.Potion1), 1)
+        self.assertEqual(target._reviveHelperId, 0)
+        self.assertEqual(target.userId, 0)
+
+    def test_request_exit_and_demand_exit_cancel_the_authoritative_session(self):
+        for exitName in ('requestExit', 'demandExit'):
+            target, helper = self.makePair({InventoryType.Potion1: 1})
+            target._reviveTask = SimpleNamespace(getName=lambda: 'revive-interaction')
+            target.air.getAvatarIdFromSender = Mock(return_value=helper.doId)
+            target.air.doId2do[helper.doId] = helper
+            with patch.object(player_pirate_module.taskMgr, 'remove'):
+                getattr(target, exitName)()
+
+            self.assertEqual(helper.inventory.getStackQuantity(InventoryType.Potion1), 1)
+            self.assertEqual(target._reviveHelperId, 0)
+            self.assertEqual(target.userId, 0)
+            self.assertIsNone(target._reviveTask)
+            target.sendUpdate.assert_any_call('setUserId', [0])
+
+    def test_early_avatar_died_and_failed_expiry_jail_setup_releases_client(self):
+        from pirates.instance.DistributedInstanceBaseAI import DistributedInstanceBaseAI
+
+        target, _ = self.makePair()
+        world = DistributedInstanceBaseAI.__new__(DistributedInstanceBaseAI)
+        NodePath.__init__(world, 'revive-world')
+        world.air = SimpleNamespace(
+            doId2do={target.doId: target},
+            getAvatarIdFromSender=Mock(return_value=target.doId))
+        world.sendUpdateToAvatarId = Mock()
+        target.getWorld = Mock(return_value=world)
+        target.getParentObj().getParentObj = Mock(return_value=world)
+        target._reviveHelperId = 0
+        target._reviveWindowActive = True
+        target.jailCellIndex = 100
+
+        class DeathFSM:
+            state = 'Death'
+            finishDeathAndJail = Mock(return_value=False)
+
+            def getCurrentOrNextState(self):
+                return self.state
+
+            def request(self, state):
+                self.state = state
+
+        target.gameFSM = DeathFSM()
+        world.avatarDied()
+        self.assertTrue(target._reviveAvatarDiedReceived)
+
+        target._finishReviveWindow(None)
+
+        target.gameFSM.finishDeathAndJail.assert_called_once_with()
+        self.assertEqual(target.getHp()[0], target.getMaxHp())
+        self.assertEqual(target.getGameState(), 'LandRoam')
+        world.sendUpdateToAvatarId.assert_called_once_with(
+            target.doId, 'sendLocalAvatarToJail', [0, 0, 0])
+        self.assertFalse(target._reviveAvatarDiedReceived)
+
+    def test_helper_disconnect_cancels_the_session_without_consuming(self):
+        target, helper = self.makePair({InventoryType.Potion1: 1})
+        target._reviveHelperId = 0
+        target.userId = 0
+        from direct.showbase.DirectObject import DirectObject
+        from direct.showbase.MessengerGlobal import messenger
+        DirectObject.__init__(target)
+        target.uniqueName = Mock(return_value='revive-interaction')
+        target.air.getAvatarExitEvent = lambda avatarId: 'avatar-exit-%d' % avatarId
+
+        with patch.object(player_pirate_module.taskMgr, 'doMethodLater',
+                return_value=SimpleNamespace(getName=lambda: 'revive-interaction')), \
+                patch.object(player_pirate_module.taskMgr, 'remove'):
+            target.handlePostRequestInteraction(helper)
+            messenger.send('avatar-exit-%d' % helper.doId)
+
+        target.ignoreAll()
+        self.assertEqual(helper.inventory.getStackQuantity(InventoryType.Potion1), 1)
+        self.assertEqual(target._reviveHelperId, 0)
+        self.assertEqual(target.userId, 0)
 
 
 class SpeedChatTests(unittest.TestCase):

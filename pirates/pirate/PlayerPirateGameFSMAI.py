@@ -70,18 +70,27 @@ class PlayerPirateGameFSMAI(BattleAvatarGameFSMAI):
         if self.avatar.getSiegeTeam() and self.air.siegeManager.handleAvatarDefeated(self.avatar):
             return
 
+        if self.avatar.beginReviveWindow():
+            return
+
+        self.finishDeathAndJail()
+
+    def finishDeathAndJail(self):
+        if self.avatar.getHp()[0] > 0:
+            return False
+
         inventory = self.avatar.getInventory()
         if not inventory:
             self.notify.warning('Cannot teleport avatar %d, no inventory was found!' %
                 self.avatar.doId)
 
-            return
+            return False
 
         if self.avatar.testTeleportFlag(PiratesGlobals.TFInJail):
             self.notify.debug('Cannot teleport avatar %d to jail, '
                 'avatar already in jail!' % self.avatar.doId)
 
-            return
+            return False
 
         parentObj = self.avatar.getParentObj()
         if isinstance(parentObj, DistributedGameAreaAI):
@@ -97,7 +106,7 @@ class PlayerPirateGameFSMAI(BattleAvatarGameFSMAI):
                 self.notify.warning('Cannot teleport avatar %d to jail, '
                     'parent object has invalid type: %r!' % (self.avatar.doId, parentObj))
 
-                return
+                return False
 
         if not interior:
             island = self.air.uidMgr.justGetMeMeObject(self.avatar.getReturnLocation())
@@ -108,19 +117,21 @@ class PlayerPirateGameFSMAI(BattleAvatarGameFSMAI):
             self.notify.warning('Cannot teleport avatar %d to jail, '
                 'parent object %d has unknown interior object!' % (self.avatar.doId, parentObj.doId))
 
-            return
+            return False
 
         cellDoor = interior.getCellDoor()
         if not cellDoor:
             self.notify.warning('Cannot teleport avatar %d to jail, '
                 'no cell were doors found for interior %d!' % (self.avatar.doId, interior.doId))
 
-            return
+            return False
 
         # prepare this jail cell to be occupied by the avatar
         # that has just died and we are now sending to the jail...
         cellDoor.setAvatarId(0)
         cellDoor.b_setHealth(cellDoor.getMaxHealth())
+        if getattr(self.avatar, '_reviveDeathTransitionPending', False):
+            self.avatar._reviveJailPrepared = True
         self.avatar.b_setJailCellIndex(cellDoor.getCellIndex())
 
         # update the avatar's inventory values
@@ -133,6 +144,7 @@ class PlayerPirateGameFSMAI(BattleAvatarGameFSMAI):
         # properly before we update their game state...
         parentWorld.d_sendLocalAvatarToJail(self.avatar.doId, interior.doId,
             interior.parentId, interior.zoneId)
+        return True
 
     def getShipWorld(self, ship):
         # the world instance of the ship the avatar is aboard, the ship sails
@@ -148,7 +160,8 @@ class PlayerPirateGameFSMAI(BattleAvatarGameFSMAI):
         return world
 
     def exitDeath(self):
-        pass
+        self.avatar.cancelReviveSession()
+        self.avatar.cancelReviveWindow()
 
     def enterThrownInJail(self):
         if not self.avatar.testTeleportFlag(PiratesGlobals.TFInJail):

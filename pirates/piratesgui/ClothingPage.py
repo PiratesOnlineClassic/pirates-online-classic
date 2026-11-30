@@ -48,6 +48,7 @@ class ClothingPage(InventoryPage.InventoryPage):
         self.tattoos = []
         self.tattoosLoaded = False
         self.wardrobeLoaded = False
+        self.searchText = ''
         self.itemRows = []
         self.slotButtons = []
         self.previewScene = None
@@ -91,14 +92,30 @@ class ClothingPage(InventoryPage.InventoryPage):
         self.itemHeading = DirectLabel(parent=self, relief=None,
                                        text=PLocalizer.WardrobeSelectSlot,
                                        text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.028,
-                                       text_align=TextNode.ACenter, pos=(0.54, 0, 0.39))
+                                       text_align=TextNode.ACenter, pos=(0.54, 0, 0.41))
+        self.searchLabel = DirectLabel(parent=self, relief=None,
+                                       text=PLocalizer.WardrobeSearch,
+                                       text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.022,
+                                       text_align=TextNode.ACenter, pos=(0.16, 0, 0.365))
+        self.searchEntry = DirectEntry(parent=self, relief=DGG.GROOVE,
+                                       frameColor=(0.16, 0.15, 0.13, 1),
+                                       text_fg=PiratesGuiGlobals.TextFG1, scale=0.027,
+                                       width=16, numLines=1, overflow=1, focus=0,
+                                       cursorKeys=1, suppressKeys=1, autoCapitalize=0,
+                                       pos=(0.3, 0, 0.365), command=self.applySearch)
+        self.clearSearchButton = DirectButton(parent=self, relief=DGG.GROOVE,
+                                               frameColor=(0.26, 0.24, 0.21, 0.8),
+                                               frameSize=(-0.1, 0.1, -0.025, 0.025),
+                                               text=PLocalizer.WardrobeClearSearch,
+                                               text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.025,
+                                               pos=(0.87, 0, 0.37), command=self.clearSearch)
         self.itemFrame = DirectScrolledFrame(
             parent=self, relief=None, state=DGG.NORMAL, manageScrollBars=0,
-            autoHideScrollBars=1, frameSize=(0, 0.98, -0.25, 0),
-            canvasSize=(0, 0.94, -0.36, 0), pos=(0.05, 0, 0.33),
+            autoHideScrollBars=1, frameSize=(0, 0.98, -0.22, 0),
+            canvasSize=(0, 0.94, -0.36, 0), pos=(0.05, 0, 0.30),
             verticalScroll_relief=None,
-            verticalScroll_frameSize=(0, PiratesGuiGlobals.ScrollbarSize, 0, 0.25),
-            verticalScroll_image_pos=(0.96, 0, -0.125),
+            verticalScroll_frameSize=(0, PiratesGuiGlobals.ScrollbarSize, 0, 0.22),
+            verticalScroll_image_pos=(0.96, 0, -0.11),
             verticalScroll_image_scale=(0.32, 1, 0.7),
             verticalScroll_resizeThumb=0)
         self.status = DirectLabel(parent=self, relief=None, text='',
@@ -218,6 +235,7 @@ class ClothingPage(InventoryPage.InventoryPage):
         self.refreshItems()
 
     def hide(self):
+        self.searchEntry['focus'] = 0
         if self.previewBuffer:
             self.previewBuffer.disable()
         InventoryPage.InventoryPage.hide(self)
@@ -231,6 +249,7 @@ class ClothingPage(InventoryPage.InventoryPage):
             row.destroy()
         widgets = list(self.slotButtons) + list(self.modeButtons.values()) + [
             self.previewFrame, self.slotHeading, self.itemHeading, self.itemFrame,
+            self.searchLabel, self.searchEntry, self.clearSearchButton,
             self.status, self.equipButton, self.removeButton]
         for widget in widgets:
             widget.destroy()
@@ -295,6 +314,15 @@ class ClothingPage(InventoryPage.InventoryPage):
         if self.previewBuffer and not self.isHidden():
             self.refreshPreview()
 
+    def applySearch(self, text):
+        self.searchText = text.strip().casefold()
+        self.itemFrame.verticalScroll['value'] = 0
+        self.refreshItems()
+
+    def clearSearch(self):
+        self.searchEntry.enterText('')
+        self.applySearch('')
+
     def refreshItems(self, *args):
         if getattr(self, 'destroyed', False):
             return
@@ -315,6 +343,12 @@ class ClothingPage(InventoryPage.InventoryPage):
         else:
             rows = [(TattooGlobals.tattoos[uid][3], uid)
                     for uid in self.filterTattoos(self.tattoos, self.selectedSlot)]
+        if loaded and self.searchText:
+            rows = [(label, item) for label, item in rows if self.searchText in label.casefold()]
+            if self.selectedItem is not None and not any(item == self.selectedItem for label, item in rows):
+                self.selectedItem = None
+            if not rows:
+                rows = [(PLocalizer.WardrobeNoMatches, None)]
         if loaded and not rows:
             rows = [(PLocalizer.TailorEmptyWardrobe, None)]
         wornItem = self.getWornItem()

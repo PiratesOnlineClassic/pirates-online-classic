@@ -180,6 +180,7 @@ class Avatar:
 base.localAvatar = Avatar()
 builtins.localAvatar = base.localAvatar
 from pirates.makeapirate import ClothingGlobals, TattooGlobals
+from pirates.piratesbase import PLocalizer
 from panda3d.core import Camera, Texture
 from pirates.piratesgui import ClothingPage as clothingPageModule
 class PreviewBuffer:
@@ -204,16 +205,52 @@ page.show()
 assert base.localAvatar.updates == [('requestWardrobe', [])]
 assert page.previewModel is not None and previewBuffers[-1].enabled
 assert page.previewBuffer.camera.node().getScene() == page.previewScene
+page.searchEntry.enterText('shirt')
+page.searchEntry.commandFunc(None)
+assert page.itemRows[0]['text'] == PLocalizer.WardrobeLoading
+page.clearSearch()
+page.searchEntry['focus'] = 1
 page.hide()
 assert not previewBuffers[-1].enabled
+assert not page.searchEntry['focus']
 shirt = next(uid for uid, item in ClothingGlobals.UNIQUE_ID.items() if item[0] == ClothingGlobals.SHIRT)
-page.setWardrobe([[shirt, 2, 0]], [80000])
+page.setWardrobe([[shirt, 2, 0], [shirt, 3, 0]], [80000])
 assert page.wardrobeLoaded
 page.selectSlot(ClothingGlobals.SHIRT)
+assert len(page.itemRows) == 2 and page.itemRows[0]['state'] == 'normal'
+page.selectItem((shirt, 2))
+page.searchEntry.enterText('not a matching item')
+page.searchEntry.commandFunc(None)
+assert page.itemRows[0]['state'] == 'disabled'
+assert page.itemRows[0]['text'] == PLocalizer.WardrobeNoMatches
+assert page.selectedItem is None and page.equipButton['state'] == 'disabled'
+page.searchEntry.enterText('  ' + page.getClothingLabel(shirt, 2).swapcase() + '  ')
+page.searchEntry.commandFunc(None)
 assert len(page.itemRows) == 1 and page.itemRows[0]['state'] == 'normal'
+page.selectItem((shirt, 2))
+page.searchEntry.commandFunc(None)
+assert page.selectedItem == (shirt, 2)
+page.clearSearch()
+assert page.searchEntry.get() == '' and len(page.itemRows) == 2
+page.setWardrobe([[shirt, color, 0] for color in range(10)], [80000])
+page.itemFrame.verticalScroll['value'] = 1
+assert page.itemFrame.verticalScroll['value'] == 1
+page.searchEntry.enterText(page.getClothingLabel(shirt, 2))
+page.searchEntry.commandFunc(None)
+assert page.itemFrame.verticalScroll['value'] == 0
 page.setMode('trinkets')
 assert len(page.slotButtons) == 8
+assert page.itemRows[0]['text'] == PLocalizer.WardrobeNoMatches
+assert page.selectedItem is None
+page.clearSearch()
 assert '(Equipped)' not in page.itemRows[0]['text']
+page.searchEntry.enterText('not a matching item')
+page.searchEntry.commandFunc(None)
+assert page.itemRows[0]['state'] == 'disabled'
+page.searchEntry.enterText(page.getJewelryLabel(80000).swapcase())
+page.searchEntry.commandFunc(None)
+assert page.itemRows[0]['state'] == 'normal'
+page.clearSearch()
 page.selectItem(80000)
 page.equipSelected()
 assert ('requestWardrobeJewelry', [0, 80000]) in base.localAvatar.updates
@@ -230,6 +267,13 @@ tattoo = next(uid for uid, item in TattooGlobals.tattoos.items() if item[0] == T
 page.setTattoos([tattoo])
 assert len(page.itemRows) == 1 and page.itemRows[0]['state'] == 'normal'
 assert '(Equipped)' not in page.itemRows[0]['text']
+page.searchEntry.enterText('not a matching item')
+page.searchEntry.commandFunc(None)
+assert page.itemRows[0]['state'] == 'disabled'
+page.searchEntry.enterText(TattooGlobals.tattoos[tattoo][3].swapcase())
+page.searchEntry.commandFunc(None)
+assert page.itemRows[0]['state'] == 'normal'
+page.clearSearch()
 page.selectItem(tattoo)
 page.equipSelected()
 assert ('requestWardrobeTattoo', [TattooGlobals.ZONE1, tattoo]) in base.localAvatar.updates

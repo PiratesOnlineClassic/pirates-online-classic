@@ -87,6 +87,22 @@ class InstanceBaseTests(unittest.TestCase):
         self.instance.avatarDied()
         self.instance.sendUpdateToAvatarId.assert_not_called()
 
+    def test_avatar_died_during_revive_window_waits_for_server_resolution(self):
+        self.avatar.isReviveWindowActive = lambda: True
+        self.instance.avatarDied()
+        self.avatar.b_setHp.assert_not_called()
+        self.avatar.b_setGameState.assert_not_called()
+        self.instance.sendUpdateToAvatarId.assert_not_called()
+        self.assertTrue(self.avatar._reviveAvatarDiedReceived)
+
+    def test_deferred_avatar_died_fallback_releases_after_jail_setup_failure(self):
+        self.instance.releaseAvatarAfterFailedJail(self.avatar)
+
+        self.avatar.b_setHp.assert_called_once_with(50)
+        self.avatar.b_setGameState.assert_called_once_with('LandRoam')
+        self.instance.sendUpdateToAvatarId.assert_called_once_with(
+            100, 'sendLocalAvatarToJail', [0, 0, 0])
+
 
 if __name__ == '__main__':
     unittest.main()

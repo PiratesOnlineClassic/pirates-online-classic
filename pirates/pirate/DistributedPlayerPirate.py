@@ -53,6 +53,9 @@ from pirates.piratesgui import CrewIconSelector
 from pirates.coderedemption import CodeRedemption
 from pirates.pvp import PVPGlobals
 from pirates.pirate import TitleGlobals
+from pirates.pirate import ReviveGlobals
+from pirates.distributed.DistributedInteractive import DistributedInteractive
+from pirates.interact import InteractiveBase
 
 from libotp import *
 
@@ -296,6 +299,8 @@ class DistributedPlayerPirate(DistributedPirateBase, DistributedPlayer, Distribu
             else:
                 allowInteract = True
             self.setInteractOptions(proximityText = '', mouseOver = 0, mouseClick = 0, isTarget = 1, allowInteract = allowInteract)
+            self._reviveInteractionSphereScale = self.proximityCollisionNodePath.getScale()
+            self.updateReviveInteraction()
 
         self.setPlayerType(NametagGroup.CCNormal)
 
@@ -312,10 +317,87 @@ class DistributedPlayerPirate(DistributedPirateBase, DistributedPlayer, Distribu
                 self.setAllowInteract(False)
             else:
                 self.setAllowInteract(True)
+            self.updateReviveInteraction()
+
+    def setGameState(self, gameState, timestamp=None, localArgs=[]):
+        DistributedBattleAvatar.setGameState(self, gameState, timestamp, localArgs)
+        self.updateReviveInteraction()
+
+    def setHp(self, hp, quietly=0):
+        DistributedBattleAvatar.setHp(self, hp, quietly)
+        self.updateReviveInteraction()
+
+    def updateReviveInteraction(self):
+        if self.isLocal() or not getattr(self, 'proximityCollisionNodePath', None):
+            return
+
+        if not base.config.GetBool(ReviveGlobals.CONFIG_KEY, False):
+            return
+
+        helper = getattr(base, 'localAvatar', None)
+        world = base.cr.activeWorld
+        canRevive = bool(
+            helper and self.getGameState() == 'Death' and
+            self.getHp() <= 0 and not self.inPVP() and
+            not self.getSiegeTeam() and world and
+            world.getType() not in (
+                PiratesGlobals.INSTANCE_PVP, PiratesGlobals.INSTANCE_TM) and
+            isinstance(self.getParentObj(), DistributedGameArea))
+        allowInteract = canRevive or bool(helper and self.getTeam() != helper.getTeam())
+        self.setAllowInteract(allowInteract)
+        self.proximityText = PLocalizer.InteractRevive if canRevive else ''
+        if canRevive:
+            self.proximityCollisionNodePath.setScale(ReviveGlobals.INTERACTION_RANGE)
+        elif hasattr(self, '_reviveInteractionSphereScale'):
+            self.proximityCollisionNodePath.setScale(self._reviveInteractionSphereScale)
+        self.refreshProximityText()
+
+        if (not canRevive and getattr(self, '_reviveInProgress', False) and
+                self.state in ('Use', 'Waiting')):
+            if helper and self.getUserId() == helper.doId:
+                self.requestExit()
+        else:
+            self.refreshState()
+
+    def setUserId(self, userId):
+        previousUserId = self.getUserId()
+        DistributedInteractive.setUserId(self, userId)
+        if (base.config.GetBool(ReviveGlobals.CONFIG_KEY, False) and
+                getattr(self, '_reviveInProgress', False) and
+                previousUserId == localAvatar.doId and userId == 0 and
+                self.state in ('Use', 'Waiting')):
+            self.request('Off')
+            base.cr.interactionMgr.start()
+            self.updateReviveInteraction()
+
+    def requestExit(self):
+        wasReviving = getattr(self, '_reviveInProgress', False)
+        DistributedInteractive.requestExit(self)
+        if wasReviving:
+            base.cr.interactionMgr.start()
+
+    def enterUse(self):
+        InteractiveBase.InteractiveBase.enterUse(self)
+        self._reviveInProgress = bool(
+            base.config.GetBool(ReviveGlobals.CONFIG_KEY, False) and
+            self.getGameState() == 'Death' and self.getUserId() == localAvatar.doId)
+        if self._reviveInProgress:
+            if not self.useLabel:
+                self.loadUseLabel()
+            self.useLabel['text'] = PLocalizer.ReviveInProgress
+            self.useLabel.show()
+            self.useLabel.setAlphaScale(1)
+
+    def exitUse(self):
+        InteractiveBase.InteractiveBase.exitUse(self)
+        if getattr(self, '_reviveInProgress', False) and self.useLabel:
+            self.useLabel['text'] = self.proximityText or ''
+        self._reviveInProgress = False
 
     def setPVPTeam(self, team):
         DistributedBattleAvatar.setPVPTeam(self, team)
         self.setBeacon(team)
+        self.updateReviveInteraction()
 
     def setBeacon(self, team):
         if self.isLocal():

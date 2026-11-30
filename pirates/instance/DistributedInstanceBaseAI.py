@@ -195,15 +195,37 @@ class DistributedInstanceBaseAI(DistributedObjectAI, WorldNodeAI):
         if avatar.gameFSM.getCurrentOrNextState() != 'Death':
             return
 
-        if avatar.getJailCellIndex() < 100:
+        if getattr(avatar, 'isReviveWindowActive', lambda: False)():
+            avatar._reviveAvatarDiedReceived = True
             return
+
+        self.releaseAvatarAfterFailedJail(avatar)
+
+    def releaseAvatarAfterFailedJail(self, avatar):
+        if not self.getAvatarArea(avatar) and not self.isAvatarAtSea(avatar):
+            return False
+
+        if avatar.gameFSM.getCurrentOrNextState() != 'Death':
+            return False
+
+        if getattr(avatar, 'isReviveWindowActive', lambda: False)():
+            avatar._reviveAvatarDiedReceived = True
+            return False
+
+        if avatar.getJailCellIndex() < 100:
+            return False
 
         self.notify.warning('Avatar %d died but could not be sent to jail, '
             'releasing avatar!' % avatar.doId)
 
         avatar.b_setHp(avatar.getMaxHp())
-        avatar.b_setGameState('LandRoam')
+        setReviveDeathExit = getattr(avatar, '_setReviveDeathExit', None)
+        if setReviveDeathExit:
+            setReviveDeathExit('LandRoam')
+        else:
+            avatar.b_setGameState('LandRoam')
         self.d_sendLocalAvatarToJail(avatar.doId, 0, 0, 0)
+        return True
 
     def d_sendLocalAvatarToJail(self, avatarId, jailDoId, jailWorldParentId, jailWorldZone):
         self.sendUpdateToAvatarId(avatarId, 'sendLocalAvatarToJail', [jailDoId, jailWorldParentId, jailWorldZone])

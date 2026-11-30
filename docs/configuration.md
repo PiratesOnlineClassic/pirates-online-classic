@@ -74,6 +74,7 @@ defaults to five seconds.
 | `want-island-barriers` | `#t` | The invisible walls around islands. |
 | `disable-blockers` | `#t` in `dev.prc` | Turn off the quest blockers that fence off areas until you reach that point in the story. |
 | `teleport-all` | `#f` | Client: teleport to any island from the map, even before Tia Dalma's compass. |
+| `want-revive-system` | `#f` | Opt into the documented tonic-consuming ally revive flow. Configure the client and AI consistently; see [revive compatibility and rollout](revive.md). |
 | `want-rpc-server` / `rpc-port` | `#t` / `6484` | The UberDOG's local RPC endpoint. |
 
 ## Graphics and performance (client)
