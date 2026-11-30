@@ -189,8 +189,10 @@ class DeployShipFSM(ShipDeployerOperationFSM):
     def _finalizeDeploy(self):
         # the ship has been successfully deployed, mark it as deployed,
         # this will allow anyone who wants to join the ship to be able to do so.
-        # The client fades the ship in with the deploy fog once its parts are built...
-        self.ship.b_setDeploy(1)
+        # It isn't sent to the clients: they would hide the ship and fade it in
+        # through the deploy fog (DistributedShip.setDeploy), with the crew
+        # already standing on an invisible deck...
+        self.ship.setDeploy(1)
 
         # newly deployed ships are covered by the protection dome for a short window,
         # so they cannot be attacked before the captain has made it to the wheel...
