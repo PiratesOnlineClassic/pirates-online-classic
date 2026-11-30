@@ -11,6 +11,7 @@ from pirates.ai.NewsManagerUD import NewsManagerUD
 from pirates.discord.DiscordNotificationsUD import DiscordNotificationsUD
 from pirates.web.PiratesRPCServiceUD import PiratesRPCServiceUD
 from pirates.web.PiratesHTTPRestUD import PiratesHTTPRestUD
+from pirates.web.AdminRPCServiceUD import AdminRPCService
 from pirates.web.RPCGlobals import rpcservice, ResponseCodes
 from pirates.web.RPCServiceUD import RPCServiceUD
 
@@ -99,46 +100,12 @@ class ClusterService(RPCServiceUD):
         return self._formatResults(response=response)
 
     def systemMessage(self, message):
-        """
-        Summary:
-            Broadcasts a [message] to the entire server globally.
-        Parameters:
-            [str message] = The message to broadcast.
-        """
-
-        self.air.systemMessage(message)
-        return self._formatResults()
+        return self._formatResults(code=ResponseCodes.UNAUTHORIZED,
+            message='Unsigned broadcasts are disabled; use admin.broadcastSystemMessage.')
 
     def systemMessageChannel(self, message, channel):
-        """
-        Summary:
-            Broadcasts a [message] to any client whose Client Agent is
-            subscribed to the provided [channel].
-        Parameters:
-            [int channel] = The channel to direct the message to.
-            [str message] = The message to broadcast.
-        """
-
-        channel = (channel + 1 << 32) | 2
-        self.air.systemMessage(message, channel)
-        return self._formatResults()
+        return self._formatResults(code=ResponseCodes.UNAUTHORIZED, message='Unsigned broadcasts are disabled.')
 
     def kickChannel(self, channel, reason=1, message=''):
-        """
-        Summary:
-            Kicks any users whose CAs are subscribed to a particular [channel] with a [code].
-        Parameters:
-            [int channel] = The channel to direct the message to.
-            [int code] = An optional code to kick.
-            [string reason] = An optional reason.
-        """
-
-        try:
-            self.air.kickChannel(channel, reason, message)
-        except Exception as e:
-            return self._formatResults(
-                code=ResponseCodes.INTERNAL_ERROR,
-                 message='Failed to kick channel, An unexpected error occured',
-                 error=repr(e))
-
-        return self._formatResults()
+        return self._formatResults(code=ResponseCodes.UNAUTHORIZED,
+            message='Unsigned kicks are disabled; use admin.kickChannel.')

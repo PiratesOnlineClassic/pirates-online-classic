@@ -20,5 +20,9 @@ class PiratesRPCServerUD(SimpleXMLRPCServer):
         self.air = air
 
     def _dispatch(self, method, params):
-        self.notify.debug('Received request. Method (%s) Params (%s)' % (method, params))
+        # A captured, not-yet-consumed signature can authorize a mutation.
+        if method.startswith('admin.') or method == 'system.multicall':
+            self.notify.debug('Received request. Method (%s)' % method)
+        else:
+            self.notify.debug('Received request. Method (%s) Params (%s)' % (method, params))
         return SimpleXMLRPCServer._dispatch(self, method, params)

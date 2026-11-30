@@ -26,6 +26,48 @@ user's home:
 | `~/resources` | The game resources. |
 | `~/venv` | The servers' Python. |
 | `~/personal.prc` | Private settings such as `account-server-secret`, loaded after the checkout's config. Use it instead of `config/personal.prc`, which is lost with the checkout. Set `account-server-secret` to the same value as the website's `game.account_server_secret`; never commit or share the value. |
+| `~/broadcast.secret`, `~/kick.secret` | Optional, separate private administrative RPC credentials; see [configuration](configuration.md#authenticated-game-administration). Keep them outside the checkout, readable only by the service and authorized operators. |
+
+## Local update announcements
+
+For a new installation, generate the two files once as the game service
+account (do not overwrite existing credentials without coordinating rotation):
+
+```bash
+umask 077
+python3 -c 'import secrets; print(secrets.token_hex(32))' > ~/broadcast.secret
+python3 -c 'import secrets; print(secrets.token_hex(32))' > ~/kick.secret
+```
+
+Set their absolute paths in `~/personal.prc`, and transfer the corresponding
+values securely to the website's private configuration as described in
+[configuration](configuration.md#authenticated-game-administration).
+
+Once UberDOG is running the authenticated administrative RPC and
+`rpc-broadcast-secret-file` is configured, a local deployment process with
+read access to that file can submit the requested pre-reboot notice from the
+game checkout:
+
+```bash
+python3 -m pirates.web.admin_broadcast --secret-file /home/pirates/broadcast.secret \
+  'The game server is rebooting for an update.'
+```
+
+The sender needs only the Python standard library. It defaults to
+`http://127.0.0.1:6484/PRPC2` (which must be whitelisted); use `--rpc-url` to
+override this if the RPC listener differs. It reads the secret from the file,
+never from a command-line secret argument. It exits zero only after UberDOG
+accepts the request, and nonzero if configuration, authorization, RPC or game
+submission fails. A timeout or lost response may follow a successful submission:
+check the UberDOG log before retrying. Delivery to individual clients is not
+acknowledged. The game presents the text with a `[System]` prefix.
+
+Configure the private secret file, its matching PRC path, the RPC whitelist and
+firewall first. The first deployment of this feature cannot use the new signed
+interface against an older running UberDOG; start the upgraded server before
+depending on the command for later updates. The updater is not changed by this
+feature. If another deployment tool invokes the command, it should choose and
+log its failure policy explicitly rather than report that a notice was sent.
 
 ## Potion loot rollout
 

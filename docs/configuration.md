@@ -128,6 +128,62 @@ The Linux deploy does this with `config/production.prc`. Restrict the port with 
 Use a VPN/private network or TLS tunnel for RPC, and protect the client-agent
 connection too: the game login carries a bearer token.
 
+### Authenticated game administration
+
+The website's `/staff/admin` and existing `/staff` controls use the same
+UberDOG RPC endpoint. Announcements and kicks are disabled until configured.
+Generate **two different**, cryptographically random secrets of at least
+32 UTF-8 bytes (for example `python3 -c 'import secrets; print(secrets.token_hex(32))'`).
+Do not reuse the account-server secret. Store each secret in a separate private
+UTF-8 file outside the checkout. The game service account must read both;
+only authorized announcement senders should additionally read the broadcast file.
+For the Linux service, add absolute paths to `~/personal.prc`, for example:
+
+```
+rpc-broadcast-secret-file /home/pirates/broadcast.secret
+rpc-kick-secret-file /home/pirates/kick.secret
+```
+
+In the website's private `config/local.json`, set `game.broadcast_secret` and
+`game.kick_secret` to the corresponding file contents. Protect the website
+configuration too. The update sender needs only the broadcast file and must
+not receive the kick credential. For non-file configurations,
+`rpc-broadcast-secret` and `rpc-kick-secret` can instead hold the values in a
+private PRC; if a `-file` path is set, it takes precedence and an unreadable
+file fails closed. Empty or short secrets disable the corresponding action.
+Reusing the broadcast secret as the kick secret also disables kicks.
+The default systemd updater runs as root and is not isolated from either file;
+use a separately restricted sender account if operating-system isolation is needed.
+Secrets are loaded at UberDOG startup; restart it and the website after changes.
+
+The RPC protocol is `admin.getChallenge()` followed by
+`admin.broadcastSystemMessage(message, issued_at, challenge, signature)` or
+`admin.kickChannel(channel, reason, message, issued_at, challenge, signature)`.
+The challenge is a random, server-issued, one-use token valid for 30 seconds;
+restarting UberDOG invalidates all outstanding tokens. The signature is a
+lowercase HMAC-SHA256 hex digest of the UTF-8 JSON array
+`["poc-admin-v1", method, issued_at, challenge, arguments]`, using the relevant
+secret, `ensure_ascii=False` and separators `(',', ':')`. The method is
+`broadcastSystemMessage` or `kickChannel`; `issued_at` is the string returned
+by the server and `arguments` is the array of operation arguments. RPC results
+remain JSON strings with the existing result codes.
+
+Unsigned `cluster.systemMessage`, `cluster.systemMessageChannel` and
+`cluster.kickChannel` are refused even on loopback. `admin_broadcast` provides
+a reusable authenticated sender using the broadcast credential; see
+[`deployment.md`](deployment.md#local-update-announcements). It prefixes
+announcements with `[System]` and uses the existing global client-agent
+system-message datagram. UberDOG logs submitted actions, and the website
+records the acting administrator and outcome. A successful response means
+the datagram was submitted, not that every client received it. A timeout is
+ambiguous and must not be blindly retried.
+
+The IP whitelist remains a network restriction, not authentication.
+Other legacy RPC services still rely on that whitelist, so do not expose the
+RPC port publicly even after configuring the authenticated controls.
+
+### Status and live statistics
+
 Each AI sends a district heartbeat every 15 seconds. UberDOG drops district
 snapshots after 60 seconds without an update. The website polls every 30 seconds
 and reports online only when UberDOG responds and at least one live district is
