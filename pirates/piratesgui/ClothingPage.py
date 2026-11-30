@@ -56,6 +56,7 @@ class ClothingPage(InventoryPage.InventoryPage):
         self.previewModel = None
         self.previewCard = None
         self.previewHeading = 0
+        self.previewZoom = 0
         self.destroyed = False
         self.createGui()
         self.accept(localAvatar.uniqueName('accessoriesUpdate'), self.handleAppearanceUpdate)
@@ -86,6 +87,16 @@ class ClothingPage(InventoryPage.InventoryPage):
                                         frameColor=(0.16, 0.15, 0.13, 1),
                                         frameSize=(-0.23, 0.23, -0.35, 0.35),
                                         pos=(0.54, 0, 0.77))
+        self.zoomOutButton = DirectButton(
+            parent=self, relief=DGG.GROOVE, frameColor=(0.26, 0.24, 0.21, 0.9),
+            frameSize=(-0.025, 0.025, -0.025, 0.025), text='-',
+            text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.035, text_pos=(0, -0.012),
+            pos=(0.64, 0, 1.07), sortOrder=5, command=self.zoomPreview, extraArgs=[-1])
+        self.zoomInButton = DirectButton(
+            parent=self, relief=DGG.GROOVE, frameColor=(0.26, 0.24, 0.21, 0.9),
+            frameSize=(-0.025, 0.025, -0.025, 0.025), text='+',
+            text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.035, text_pos=(0, -0.012),
+            pos=(0.71, 0, 1.07), sortOrder=5, command=self.zoomPreview, extraArgs=[1])
         self.rotateLeftButton = DirectButton(
             parent=self, relief=DGG.GROOVE, frameColor=(0.26, 0.24, 0.21, 0.9),
             frameSize=(-0.04, 0.04, -0.025, 0.025), text='<',
@@ -261,6 +272,7 @@ class ClothingPage(InventoryPage.InventoryPage):
         widgets = list(self.slotButtons) + list(self.modeButtons.values()) + [
             self.previewFrame, self.slotHeading, self.itemHeading, self.itemFrame,
             self.rotateLeftButton, self.rotateRightButton,
+            self.zoomOutButton, self.zoomInButton,
             self.searchLabel, self.searchEntry, self.clearSearchButton,
             self.status, self.equipButton, self.removeButton]
         for widget in widgets:
@@ -290,8 +302,7 @@ class ClothingPage(InventoryPage.InventoryPage):
                 sceneGraph=self.previewScene)
             self.previewBuffer.camera.node().setScene(self.previewScene)
             self.previewBuffer.camLens.setAspectRatio(0.625)
-            self.previewBuffer.camera.setPos(0, 12, 6.5)
-            self.previewBuffer.camera.lookAt(0, 0, 3)
+            self.updatePreviewCamera()
             ambient = AmbientLight('wardrobe-preview-ambient')
             ambient.setColor(Vec4(0.8, 0.8, 0.8, 1))
             self.previewScene.setLight(self.previewScene.attachNewNode(ambient))
@@ -323,6 +334,16 @@ class ClothingPage(InventoryPage.InventoryPage):
         self.previewHeading = (self.previewHeading + degrees) % 360
         if self.previewModel:
             self.previewModel.setH(self.previewHeading)
+
+    def zoomPreview(self, steps):
+        self.previewZoom = max(0, min(3, self.previewZoom + steps))
+        self.updatePreviewCamera()
+
+    def updatePreviewCamera(self):
+        if self.previewBuffer:
+            distance = 1.0 - 0.1 * self.previewZoom
+            self.previewBuffer.camera.setPos(0, 12 * distance, 3 + 3.5 * distance)
+            self.previewBuffer.camera.lookAt(0, 0, 3)
 
     def handleAppearanceUpdate(self, *args):
         if getattr(self, 'destroyed', False):

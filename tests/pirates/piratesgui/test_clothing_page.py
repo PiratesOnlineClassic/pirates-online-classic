@@ -205,6 +205,19 @@ page.show()
 assert base.localAvatar.updates == [('requestWardrobe', [])]
 assert page.previewModel is not None and previewBuffers[-1].enabled
 assert page.previewBuffer.camera.node().getScene() == page.previewScene
+originalDistance = page.previewBuffer.camera.getY()
+page.zoomInButton.commandFunc(None)
+assert page.previewBuffer.camera.getY() < originalDistance
+for _ in range(10):
+    page.zoomInButton.commandFunc(None)
+closestDistance = page.previewBuffer.camera.getY()
+page.zoomInButton.commandFunc(None)
+assert page.previewBuffer.camera.getY() == closestDistance
+for _ in range(10):
+    page.zoomOutButton.commandFunc(None)
+assert page.previewBuffer.camera.getY() == originalDistance
+page.zoomInButton.commandFunc(None)
+zoomedDistance = page.previewBuffer.camera.getY()
 page.rotateLeftButton.commandFunc(None)
 assert page.previewModel.getH() % 360 == 315
 previousPreview = page.previewModel
@@ -225,6 +238,7 @@ assert not previewBuffers[-1].enabled
 assert not page.searchEntry['focus']
 page.show()
 assert page.previewModel.getH() % 360 == 45
+assert page.previewBuffer.camera.getY() == zoomedDistance
 shirt = next(uid for uid, item in ClothingGlobals.UNIQUE_ID.items() if item[0] == ClothingGlobals.SHIRT)
 page.setWardrobe([[shirt, 2, 0], [shirt, 3, 0]], [80000])
 assert page.wardrobeLoaded
@@ -369,6 +383,20 @@ for x in range(340, 460):
         if pixel[1] > pixel[0] * 1.5 and pixel[1] > pixel[2] * 1.5:
             greenPixels += 1
 assert greenPixels > 100
+for _ in range(3):
+    page.zoomInButton.commandFunc(None)
+for _ in range(6):
+    base.graphicsEngine.renderFrame()
+assert base.win.getScreenshot(image)
+zoomedGreenPixels = 0
+for x in range(340, 460):
+    for y in range(160, 400):
+        pixel = image.getXel(x, y)
+        if pixel[1] > pixel[0] * 1.5 and pixel[1] > pixel[2] * 1.5:
+            zoomedGreenPixels += 1
+assert zoomedGreenPixels > greenPixels * 1.3
+for _ in range(3):
+    page.zoomOutButton.commandFunc(None)
 page.rotateRightButton.commandFunc(None)
 page.rotateRightButton.commandFunc(None)
 for _ in range(6):

@@ -40,7 +40,8 @@ slot; select an item and choose **Wear**. The Trinkets page lists owned jewelry
 for brow, ear, nose, mouth and hand slots. The Tattoos page lists owned tattoos
 for the chest, arms and face. The center preview shows your pirate; the slot
 buttons flank it, and the selected slot's owned items appear below. Use the
-arrows at the bottom of the preview to turn your pirate.
+arrows at the bottom of the preview to turn your pirate, and the `+` and `-`
+buttons to zoom in or out.
 **Remove** clears a removable slot; pants and a female pirate's starting shirt
 cannot be removed. Wearing or removing an item updates the pirate's appearance.
 Enter a name or color in the search field and press Enter to filter the selected
