@@ -8,7 +8,6 @@ from pirates.piratesbase import PLocalizer
 from pirates.piratesgui import GuiPanel
 from pirates.piratesgui import PiratesGuiGlobals
 from pirates.piratesbase import PiratesGlobals
-from pirates.trades import TradeFeedback
 from pirates.uberdog.UberDogGlobals import InventoryType
 
 class TradeOfferFrame(DirectFrame):
@@ -53,8 +52,6 @@ class TradePanel(GuiPanel.GuiPanel):
         self.accept(PiratesGlobals.TradeChangedEvent, self.updateTrade)
         self.accept(PiratesGlobals.TradeFinishedEvent, self.finishedTrade)
         self.accept('tradeRejectChangeGiving-%s' % trade.doId, self.rejectChangeGiving)
-        self.accept('tradeRejectChangeStatus-%s' % trade.doId, self.rejectChangeStatus)
-        self.accept('rejectRemoveTrade-%s' % trade.doId, self.rejectRemoveTrade)
         self.accept(PiratesGuiGlobals.InventoryTradeEvent, self.processItem)
         self.updateTrade()
         if base.cr.avatarFriendsManager.checkIgnored(self.trade.firstAvatarId) or base.cr.avatarFriendsManager.checkIgnored(self.trade.secondAvatarId):
@@ -132,14 +129,8 @@ class TradePanel(GuiPanel.GuiPanel):
             pass
 
     def rejectChangeGiving(self, reason):
+        # The server provides the notice for both released and rebuilt clients.
         self.pendingGiving = None
         self.updateTrade()
-        localAvatar.guiMgr.messageStack.addTextMessage(TradeFeedback.offerRejectionMessage(reason))
-    
-    def rejectChangeStatus(self, reason):
-        localAvatar.guiMgr.messageStack.addTextMessage(TradeFeedback.statusRejectionMessage(reason))
-    
-    def rejectRemoveTrade(self, reason):
-        localAvatar.guiMgr.messageStack.addTextMessage(TradeFeedback.removeRejectionMessage(reason))
 
 

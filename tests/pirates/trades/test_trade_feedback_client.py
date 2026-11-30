@@ -92,19 +92,17 @@ class TradeFeedbackClientTests(unittest.TestCase):
         self.panel = self.TradePanel(self.trade)
         self.addCleanup(self.panel.destroy)
 
-    def test_rejection_events_display_reason_and_unknown_fallback(self):
+    def test_rejection_events_recover_state_without_adding_notices(self):
+        self.panel.addGold()
         self.trade.rejectChangeGiving(self.RejectCode.HAS_NONE_OF_THAT_TYPE)
         self.trade.rejectChangeStatus(self.RejectCode.TRADE_NOT_ACTIVE)
         self.trade.rejectRemoveTrade(123456)
 
-        self.assertEqual(self.avatar.guiMgr.messageStack.addTextMessage.call_args_list, [
-            call(self.PLocalizer.TradeOfferNotOwned),
-            call(self.PLocalizer.TradeNotActive),
-            call(self.PLocalizer.TradeRemoveRejected),
-        ])
+        self.assertIsNone(self.panel.pendingGiving)
+        self.avatar.guiMgr.messageStack.addTextMessage.assert_not_called()
 
         self.panel.destroy()
-        self.avatar.guiMgr.messageStack.addTextMessage.reset_mock()
+        self.trade.rejectChangeGiving(self.RejectCode.HAS_NONE_OF_THAT_TYPE)
         self.trade.rejectChangeStatus(self.RejectCode.TRADE_NOT_ACTIVE)
         self.avatar.guiMgr.messageStack.addTextMessage.assert_not_called()
 
@@ -214,20 +212,71 @@ class TradeFeedbackClientTests(unittest.TestCase):
         with patch.object(builtins.base, 'chatAssistant', assistant, create=True):
             self.OTPClientRepository.handleDatagram(client, clientIterator)
 
-    def test_released_system_message_path_and_new_trade_handler_deduplicate(self):
+    def test_trade_rejections_show_one_notice_with_interleaved_message(self):
+        cases = (
+            ('d_rejectChangeGiving', 'tradeRejectChangeGiving', self.RejectCode.HAS_NONE_OF_THAT_TYPE,
+             self.PLocalizer.TradeOfferNotOwned),
+            ('d_rejectChangeStatus', 'tradeRejectChangeStatus', self.RejectCode.TRADE_NOT_ACTIVE,
+             self.PLocalizer.TradeNotActive),
+            ('d_rejectRemoveTrade', 'rejectRemoveTrade', self.RejectCode.NOT_YOUR_TRADE,
+             self.PLocalizer.TradeRemoveNotYours),
+            ('d_rejectRemoveTrade', 'rejectRemoveTrade', 123456, self.PLocalizer.TradeRemoveRejected),
+        )
+        dclass = self.dcFile.getClassByName('Trade')
+        self.trade.dclass = dclass
+        for rebuilt in (True, False):
+            for method, event, reason, expected in cases:
+                with self.subTest(rebuilt=rebuilt, method=method, reason=reason):
+                    if not rebuilt:
+                        self.panel.ignore('%s-%s' % (event, self.trade.doId))
+                    air, client, assistant, stack = self.makeSystemMessageReceiver()
+                    server = self.TradeAI.__new__(self.TradeAI)
+                    server.air = air
+                    server.doId = self.trade.doId
+                    updates = []
+                    server.sendUpdateToAvatarId = lambda avatarId, name, args: updates.append(
+                        dclass.getFieldByName(name).aiFormatUpdate(
+                            self.trade.doId, server.GetPuppetConnectionChannel(avatarId), air.ourChannel, args))
+
+                    if rebuilt and method == 'd_rejectChangeGiving':
+                        self.panel.addGold()
+                        self.assertIsNotNone(self.panel.pendingGiving)
+                    getattr(server, method)(1, reason)
+                    self.assertEqual(len(updates), 1)
+                    self.dispatchSystemMessage(air.send.call_args.args[0], client, assistant, 1)
+                    stack.addTextMessage('Another notification')
+
+                    iterator = self.PyDatagramIterator(updates[0])
+                    self.assertEqual(iterator.getUint8(), 1)
+                    self.assertEqual(iterator.getUint64(), server.GetPuppetConnectionChannel(1))
+                    self.assertEqual(iterator.getUint64(), air.ourChannel)
+                    self.assertEqual(iterator.getUint16(), self.STATESERVER_OBJECT_SET_FIELD)
+                    self.assertEqual(iterator.getUint32(), self.trade.doId)
+                    dclass.receiveUpdate(self.trade, iterator)
+
+                    if rebuilt and method == 'd_rejectChangeGiving':
+                        self.assertIsNone(self.panel.pendingGiving)
+                    texts = [message['text'] for message in stack.msgStack]
+                    self.assertEqual(texts.count(expected), 1, texts)
+                    self.assertEqual([message.body for message in assistant.historyOpen], [expected])
+
+    def test_rejection_before_system_notice_does_not_duplicate_it(self):
         air, client, assistant, stack = self.makeSystemMessageReceiver()
         server = self.TradeAI.__new__(self.TradeAI)
         server.air = air
         server.sendUpdateToAvatarId = Mock()
         server.d_rejectChangeGiving(1, self.RejectCode.HAS_NONE_OF_THAT_TYPE)
+
+        self.panel.addGold()
+        self.trade.rejectChangeGiving(self.RejectCode.HAS_NONE_OF_THAT_TYPE)
+        self.assertIsNone(self.panel.pendingGiving)
+        stack.addTextMessage('Another notification')
+        self.dispatchSystemMessage(air.send.call_args.args[0], client, assistant, 1)
+
+        texts = [message['text'] for message in stack.msgStack]
+        self.assertEqual(texts.count(self.PLocalizer.TradeOfferNotOwned), 1, texts)
         server.sendUpdateToAvatarId.assert_called_once_with(
             1, 'rejectChangeGiving', [self.RejectCode.HAS_NONE_OF_THAT_TYPE])
-
-        self.dispatchSystemMessage(air.send.call_args.args[0], client, assistant, 1)
-        self.assertEqual(stack.msgStack[0]['text'], self.PLocalizer.TradeOfferNotOwned)
-        self.assertEqual(assistant.historyOpen[0].body, self.PLocalizer.TradeOfferNotOwned)
-        self.trade.rejectChangeGiving(self.RejectCode.HAS_NONE_OF_THAT_TYPE)
-        self.assertEqual(len(stack.msgStack), 1)
 
     def test_lookout_failure_keeps_legacy_field_and_displays_system_reason(self):
         air, client, assistant, stack = self.makeSystemMessageReceiver()
