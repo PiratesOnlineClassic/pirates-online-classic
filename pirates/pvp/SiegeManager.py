@@ -25,7 +25,11 @@ class SiegeManager(DistributedObject, SiegeManagerBase):
         del self._siegeTeamUpdater
         self._removeAnnouncerInterest()
         del self._pvpTeamJoinable
-        del base.cr.distributedDistrict.siegeManager
+        # the district may already be gone when we're deleted on logout...
+        district = base.cr.distributedDistrict
+        if district and getattr(district, 'siegeManager', None) is self:
+            del district.siegeManager
+
         DistributedObject.delete(self)
 
     def setPvpEnabled(self, enabled):
