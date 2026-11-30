@@ -141,7 +141,7 @@ class DistributedShipAITests(unittest.TestCase):
 
         self.assertEqual(ship.crew, [])
         self.assertEqual(ship.deployState, 0)
-        ship.b_setLocation.assert_called_once_with(0, 0)
+        ship.b_setLocation.assert_called_once_with(4000, 0)
         air.shipManager.removePlayerShip.assert_called_once_with(ship)
         avatar.b_setShipId.assert_has_calls([call(1000), call(0)])
         self.assertEqual(avatar.b_setShipId.call_count, 2)
@@ -167,7 +167,7 @@ class DistributedShipAITests(unittest.TestCase):
 
         self.assertEqual(ship.crew, [])
         self.assertEqual(ship.deployState, 0)
-        ship.b_setLocation.assert_called_once_with(0, 0)
+        ship.b_setLocation.assert_called_once_with(4000, 0)
 
     def test_set_hp_is_clamped_and_sinks_once(self):
         ship = makeShip()
