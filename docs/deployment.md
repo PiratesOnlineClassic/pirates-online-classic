@@ -163,8 +163,14 @@ first error after each `starting` line.
 | Deploy now | `sudo systemctl start poc-update` |
 | Pause deploys | `sudo systemctl stop poc-update.timer` |
 
-A restart disconnects every player. Deploys always move the checkout to the
-configured branch, but never throw local work away; each step is logged:
+A restart disconnects every player. Before restarting a running server for a
+deploy, the updater sends a global system message and waits 10 seconds. If the
+UberDOG RPC is unavailable or rejects the message, it logs a warning and
+continues the restart. Manual restarts and recovery restarts do not send this
+update notice.
+
+Deploys always move the checkout to the configured branch, but never throw
+local work away; each step is logged:
 
 - changes to tracked files are stashed (`git stash list` in the checkout);
 - commits that aren't on the remote branch are kept on a
