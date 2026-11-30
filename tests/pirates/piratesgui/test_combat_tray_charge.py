@@ -8,6 +8,7 @@ from direct.task import Task
 
 from tests.pirates.pirate.test_player_pirate_ai import makePlayer  # noqa: F401
 from pirates.battle import WeaponGlobals
+from pirates.uberdog.UberDogGlobals import InventoryType
 
 with patch.object(builtins.loader, 'loadModel', Mock()), \
         patch.object(builtins.loader, 'loadFont', Mock(return_value=TextNode.getDefaultFont())):
@@ -23,16 +24,20 @@ def tray(monkeypatch):
     avatar = SimpleNamespace(currentWeaponId=1, currentTarget=None, getInventory=lambda: inventory)
     monkeypatch.setattr(builtins, 'taskMgr', task_manager, raising=False)
     monkeypatch.setattr(builtins, 'localAvatar', avatar, raising=False)
+    monkeypatch.setattr(builtins.base, 'localAvatar', SimpleNamespace(getDoId=lambda: 1), raising=False)
     monkeypatch.setattr(WeaponGlobals, 'getAttackMaxCharge', lambda *args: 2)
+    monkeypatch.setattr(combat_module.Freebooter, 'getPaidStatus', lambda avatarId: True)
 
     tray = CombatTray.__new__(CombatTray)
     tray.CHARGE_MODE_TIME_THRESHOLD = 0.3
     tray.ammoSkillId = 1
     tray.lastAmmoSkillId = {}
+    tray.currentWeaponState = None
     tray.weaponMode = WeaponGlobals.FIREARM
     tray.chargeMeter = SimpleNamespace(hide=Mock(), show=Mock())
     tray.chargeMeterBar = {}
     tray.skillMapping = {'action': [101, 102]}
+    tray.skillTray = SimpleNamespace(updateSkillTray=Mock())
     tray.trySkill = Mock()
     return tray
 
@@ -79,12 +84,27 @@ def test_weapon_update_cancels_charge_before_next_task_tick(tray, monkeypatch):
     tray.weaponButtons = {}
     tray.resetComboLevel = Mock()
     tray.skillsHidden = True
+    tray.setCurrentWeapon(InventoryType.PistolWeaponL1, True)
     tray.beginButtonCharge()
     tray.chargeTime = 1.2
-    tray.setCurrentWeapon(0, False)
+    tray.setCurrentWeapon(InventoryType.PistolWeaponL2, True)
 
     assert tray.chargeTime < 0
     tray.chargeMeter.hide.assert_called()
+
+
+def test_refreshing_unchanged_weapon_does_not_cancel_charge(tray, monkeypatch):
+    monkeypatch.setattr(combat_module, 'WeaponButton', MagicMock())
+    monkeypatch.setattr(builtins, 'messenger', SimpleNamespace(send=Mock()), raising=False)
+    tray.weaponButtons = {}
+    tray.resetComboLevel = Mock()
+    tray.skillsHidden = True
+    tray.setCurrentWeapon(InventoryType.PistolWeaponL1, True)
+    tray.beginButtonCharge()
+    tray.chargeTime = 1.2
+    tray.setCurrentWeapon(InventoryType.PistolWeaponL1, True)
+
+    assert tray.chargeTime == 1.2
 
 
 def test_interrupted_charge_releases_as_basic_attack(tray):

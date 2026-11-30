@@ -395,6 +395,7 @@ class CombatTray(GuiTray):
         self.skillTray = RadialMenu.SkillTray()
         self.skillsHidden = 1
         self.weaponId = 0
+        self.currentWeaponState = None
         self.rep = 0
         self.numberOfItems = -1
         self.ammoSkillId = 0
@@ -564,7 +565,10 @@ class CombatTray(GuiTray):
             weaponButton.destroy()
         
         self.weaponButtons = {}
-        self.endButtonCharge()
+        weaponState = (currentWeaponId, bool(isWeaponDrawn))
+        if self.currentWeaponState != weaponState:
+            self.endButtonCharge()
+            self.currentWeaponState = weaponState
         self.weaponMode = WeaponGlobals.getWeaponCategory(currentWeaponId)
         self.resetComboLevel()
         self.combatChainLvl = 0
