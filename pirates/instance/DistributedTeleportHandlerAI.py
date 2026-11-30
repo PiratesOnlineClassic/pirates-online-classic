@@ -86,6 +86,7 @@ class DistributedTeleportHandlerAI(DistributedObjectAI):
             return
 
         self.avatar.b_setGameState('Spawn')
+        self.teleportFsm.completed = True
         self.teleportFsm.cleanup()
         messenger.send('teleportDone-%d' % self.avatar.doId)
 
