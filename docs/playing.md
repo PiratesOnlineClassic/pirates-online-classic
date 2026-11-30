@@ -23,6 +23,13 @@ when you're testing a particular part.
 A ray of light shows where to go next for your active quest. If you lose track,
 open the Quests page in your sea chest and make the quest active.
 
+## Weapons and ammunition
+
+Train weapon skills from the Skills page in your sea chest. When you use a
+learned pistol Take Aim skill, nearby players can see the aiming animation;
+aiming does not itself fire a shot. Switching cannon ammunition starts a reload
+before the next shot.
+
 ## Garb and trinkets
 
 Open the sea chest with `Tab`, then choose the clothing icon on its side tray.

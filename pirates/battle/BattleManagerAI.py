@@ -162,6 +162,18 @@ class BattleManagerAI(BattleManagerBase):
 
             return False
 
+        # The pistol aim animation is an unranked protocol skill. The combat
+        # tray only starts it after Take Aim is learned and a shot is ready.
+        if skillId == EnemySkills.PISTOL_CHARGE:
+            inventory = avatar.getInventory()
+            volley = WeaponGlobals.getWeaponVolley(currentWeaponId)
+            return bool(not ammoSkillId and
+                WeaponGlobals.getWeaponCategory(currentWeaponId) == WeaponGlobals.FIREARM and
+                FreebooterAI.canUseWeapon(avatar, WeaponGlobals.getRepId(currentWeaponId)) and
+                inventory and inventory.getStackQuantity(InventoryType.PistolTakeAim) > 1 and
+                FreebooterAI.canUseSkill(avatar, InventoryType.PistolTakeAim) and
+                (not volley or self.getVolleyShots(avatar) < volley))
+
         # reloading is not a skill of the weapon itself, the combat tray
         # reloads the weapon once it's volley has been spent...
         if self.isReloadSkill(avatar, skillId):
@@ -319,6 +331,9 @@ class BattleManagerAI(BattleManagerBase):
         if self.isPlayerSkillHandledElsewhere(skillId):
             return
 
+        if skillId == EnemySkills.PISTOL_CHARGE:
+            return
+
         inventory = avatar.getInventory()
         if inventory:
             for usedSkillId in (skillId, ammoSkillId):
@@ -443,6 +458,10 @@ class BattleManagerAI(BattleManagerBase):
         # the other clients play the avatar's reload, it has no effects...
         if self.isReloadSkill(avatar, skillId):
             return self._otherSkillResult(avatar, None, skillId, ammoSkillId, [], timestamp, pos, charge)
+
+        if skillId == EnemySkills.PISTOL_CHARGE and not ammoSkillId and \
+                WeaponGlobals.getWeaponCategory(currentWeaponId) == WeaponGlobals.FIREARM:
+            return self._otherSkillResult(avatar, None, skillId, 0, [], timestamp, pos, charge)
 
         repId = WeaponGlobals.getRepId(currentWeaponId)
         if not WeaponGlobals.isValidSkill(skillId, currentWeaponId, repId):

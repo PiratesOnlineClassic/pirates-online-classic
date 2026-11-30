@@ -25,6 +25,7 @@ from pirates.battle.BattleSkillDiaryAI import BattleSkillDiaryAI
 from pirates.battle.ComboDiaryAI import ComboDiaryAI
 from pirates.battle.DistributedBattleAvatarAI import DistributedBattleAvatarAI
 from pirates.battle.EnemySkills import EnemySkills
+from pirates.distributed.DistributedTargetableObject import DistributedTargetableObject
 from pirates.distributed.TargetManagerAI import TargetManagerAI
 from pirates.pirate import AvatarTypes
 from pirates.pirate.BattleNPCGameFSMAI import BattleNPCGameFSMAI
@@ -296,6 +297,31 @@ class CannonSkillTests(BattleFixture):
         self.assertTrue(self.targetMgr.hasProjectile(player.doId, InventoryType.CannonShoot,
             InventoryType.CannonGrapeShot))
 
+    def test_cannon_accepts_only_selectable_ammunition(self):
+        from pirates.battle.DistributedPCCannonAI import DistributedPCCannonAI
+        ammoSkills = (InventoryType.CannonRoundShot, InventoryType.CannonChainShot,
+            InventoryType.CannonGrapeShot, InventoryType.CannonFirebrand,
+            InventoryType.CannonThunderbolt, InventoryType.CannonExplosive,
+            InventoryType.CannonFury, InventoryType.CannonGrappleHook)
+        stacks = {skill: 2 for skill in ammoSkills}
+        stacks.update({WeaponGlobals.getSkillAmmoInventoryId(skill): 5 for skill in ammoSkills})
+        player = self.makePlayer(stacks=stacks)
+        cannon = DistributedPCCannonAI.__new__(DistributedPCCannonAI)
+        cannon.air = SimpleNamespace(battleMgr=self.manager, writeServerEvent=Mock())
+        cannon.lastFireTimes = {}
+        cannon.userId = player.doId
+        cannon.doId = 700
+
+        for ammo in ammoSkills:
+            with self.subTest(ammo=ammo):
+                self.assertTrue(cannon.canFireCannon(player, InventoryType.CannonShoot, ammo))
+
+        for ammo in (InventoryType.CannonShoot, InventoryType.CannonRapidReload,
+                InventoryType.CannonBarrage, InventoryType.CannonShrapnel,
+                InventoryType.CannonGasCloud, InventoryType.CannonComet):
+            with self.subTest(ammo=ammo):
+                self.assertFalse(cannon.canFireCannon(player, InventoryType.CannonShoot, ammo))
+
 
 @unittest.skipUnless(HAVE_RESOURCES, 'the game resources are required')
 class VolleyTests(BattleFixture):
@@ -347,6 +373,71 @@ class VolleyTests(BattleFixture):
         player.b_setCurrentAmmo = Mock()
         player.requestCurrentAmmo(0)
         self.assertEqual(self.manager.getVolleyShots(player), 0)
+
+
+@unittest.skipUnless(HAVE_RESOURCES, 'the game resources are required')
+class PistolAimTests(BattleFixture):
+
+    def setUp(self):
+        super().setUp()
+        self.player = self.makePlayer(weaponId=InventoryType.PistolWeaponL2,
+            stacks={InventoryType.PistolShoot: 2, InventoryType.PistolTakeAim: 2})
+        self.air.getAvatarIdFromSender = lambda: self.player.doId
+
+    def requestCharge(self, targetId=0, areaIds=(), ammoId=0):
+        self.player.requestTargetedSkill(EnemySkills.PISTOL_CHARGE, ammoId,
+            WeaponGlobals.RESULT_HIT, targetId, list(areaIds), 0, [0, 0, 0], 0)
+
+    def test_aim_is_broadcast_without_spending_a_shot(self):
+        self.requestCharge()
+        self.player.sendUpdate.assert_called_once()
+        field, result = self.player.sendUpdate.call_args.args
+        self.assertEqual(field, 'useTargetedSkill')
+        self.assertEqual(result[:5], [EnemySkills.PISTOL_CHARGE, 0, WeaponGlobals.RESULT_HIT, 0, []])
+        self.assertEqual(self.manager.getVolleyShots(self.player), 0)
+        self.assertEqual(self.player.mojo, 100)
+        self.assertNotIn(EnemySkills.PISTOL_CHARGE, self.player.skillRechargeTimes)
+        self.assertTrue(self.manager.requestSkillUse(self.player, InventoryType.PistolTakeAim, 0))
+
+        observer = SimpleNamespace(isLocal=lambda: False, playSkillMovie=Mock(),
+            currentTarget=None, playHitSound=Mock())
+        DistributedTargetableObject.useTargetedSkill(observer, *result)
+        observer.playSkillMovie.assert_called_once_with(EnemySkills.PISTOL_CHARGE, 0,
+            WeaponGlobals.RESULT_HIT, 0, 0)
+
+    def test_aim_never_affects_targets(self):
+        enemy = self.makeEnemy()
+        hp = enemy.hp
+        self.requestCharge(enemy.doId, [enemy.doId])
+        field, result = self.player.sendUpdate.call_args.args
+        self.assertEqual(field, 'useTargetedSkill')
+        self.assertEqual(result[3:5], [0, []])
+        self.assertEqual(enemy.hp, hp)
+
+    def test_aim_requires_learned_skill_drawn_firearm_and_available_volley(self):
+        self.player.inventory.stacks[InventoryType.PistolTakeAim] = 1
+        self.requestCharge()
+        self.player.inventory.stacks[InventoryType.PistolTakeAim] = 2
+        self.player.isWeaponDrawn = False
+        self.requestCharge()
+        self.player.isWeaponDrawn = True
+        self.player.currentWeaponId = InventoryType.CutlassWeaponL1
+        self.requestCharge()
+        self.player.currentWeaponId = InventoryType.PistolWeaponL2
+        self.player.weaponVolley = (WeaponGlobals.getWeaponVolley(self.player.currentWeaponId), None, 0)
+        self.requestCharge()
+        self.player.sendUpdate.assert_not_called()
+
+    def test_aim_rejects_ammo_payload(self):
+        self.requestCharge(ammoId=InventoryType.PistolLeadShot)
+        self.player.sendUpdate.assert_not_called()
+
+    def test_aim_cannot_be_requested_on_another_avatar(self):
+        other = self.makePlayer(doId=101, weaponId=InventoryType.PistolWeaponL2,
+            stacks={InventoryType.PistolTakeAim: 2})
+        other.requestTargetedSkill(EnemySkills.PISTOL_CHARGE, 0,
+            WeaponGlobals.RESULT_HIT, 0, [], 0, [0, 0, 0], 0)
+        other.sendUpdate.assert_not_called()
 
 
 @unittest.skipUnless(HAVE_RESOURCES, 'the game resources are required')

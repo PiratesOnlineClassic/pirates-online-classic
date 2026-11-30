@@ -31,8 +31,8 @@ class DistributedPCCannonAI(DistributedWeaponAI):
 
             return False
 
-        if skillId != InventoryType.CannonShoot or not WeaponGlobals.getIsCannonSkill(ammoSkillId) or \
-                ammoSkillId == InventoryType.CannonShoot:
+        if skillId != InventoryType.CannonShoot or not (
+                InventoryType.CannonRoundShot <= ammoSkillId <= InventoryType.CannonGrappleHook):
             self.air.writeServerEvent('suspicious', avId=avatar.doId,
                 issue='Tried to fire cannon %d with skill %d, ammo %d!' % (self.doId, skillId, ammoSkillId))
 
