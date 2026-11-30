@@ -45,6 +45,10 @@ for the chest, arms and face. The center preview shows your pirate; the slot
 buttons flank it, and the selected slot's owned items appear below. Use the
 arrows at the bottom of the preview to turn your pirate, and the `+` and `-`
 buttons to zoom in or out.
+Selecting an owned item tries it on in the preview only; choose **Wear** to
+request the change for your pirate. Changing slots, clearing the selection,
+or removing an item returns the preview to the current worn appearance. The
+preview uses a still pose and does not show held weapons.
 **Remove** clears a removable slot; pants and a female pirate's starting shirt
 cannot be removed. Wearing or removing an item updates the pirate's appearance.
 Wardrobe changes are unavailable while playing parlor games.

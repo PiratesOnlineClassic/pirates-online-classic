@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from pirates.makeapirate import ClothingGlobals, TattooGlobals
+from pirates.makeapirate import ClothingGlobals, JewelryGlobals, TattooGlobals
 from pirates.piratesgui.ClothingPage import ClothingPage
 
 
@@ -30,7 +30,7 @@ def test_filter_clothing_by_slot_and_keep_color_variants():
 
 
 def test_filter_jewelry_handles_male_and_female_slot_ids():
-    owned = [0, 10000, 80000, 90004, 150001]
+    owned = [0, 10000, 80000, 89999, 90004, 150001]
 
     assert ClothingPage.filterJewelry(owned, 0) == [0, 80000]
     assert ClothingPage.filterJewelry(owned, 1) == [10000, 90004]
@@ -88,6 +88,17 @@ def test_trinket_slots_match_the_jewelry_equip_protocol():
         (5, 'Mouth'),
         (6, 'Left hand'),
         (7, 'Right hand')]
+
+
+def test_equipped_jewelry_uses_model_and_colors_not_uid_suffix(monkeypatch):
+    item = JewelryGlobals.jewelry_id[20004]
+    style = SimpleNamespace(getJewelryZone1=lambda: [item[0], item[4], item[5]])
+    monkeypatch.setattr(builtins, 'base', SimpleNamespace(localAvatar=SimpleNamespace(style=style)), raising=False)
+    page = ClothingPage.__new__(ClothingPage)
+    page.mode = 'trinkets'
+    page.selectedSlot = JewelryGlobals.LEAR
+    page.jewelry = [20005, 20004]
+    assert page.getWornItem() == 20004
 
 
 def test_wardrobe_response_updates_data_even_without_visible_widgets():
@@ -181,8 +192,15 @@ base.localAvatar = Avatar()
 builtins.localAvatar = base.localAvatar
 from pirates.makeapirate import ClothingGlobals, TattooGlobals
 from pirates.piratesbase import PLocalizer
-from panda3d.core import Camera, Texture
+from panda3d.core import Camera, NodePath, Texture
 from pirates.piratesgui import ClothingPage as clothingPageModule
+class PreviewOwner:
+    def __init__(self, gender): self.gender = gender
+    def createActor(self, style, mode, slot, item):
+        return base.localAvatar.copyTo(NodePath('preview-parent'))
+    def destroy(self): pass
+clothingPageModule.WardrobePreview.WardrobePreview = PreviewOwner
+clothingPageModule.WardrobePreview.deleteActor = lambda actor: actor.removeNode() if actor else None
 class PreviewBuffer:
     def __init__(self, name, size, clearColor, sceneGraph):
         self.camera = sceneGraph.attachNewNode(Camera('preview-camera'))
@@ -201,9 +219,24 @@ def makePreviewBuffer(*args, **kwargs):
 clothingPageModule.SceneBuffer = makePreviewBuffer
 from pirates.piratesgui.ClothingPage import ClothingPage
 page = ClothingPage()
+holder = base.aspect2d.attachNewNode('hidden-chest')
+page.reparentTo(holder)
+holder.hide()
 page.show()
 assert base.localAvatar.updates == [('requestWardrobe', [])]
+assert page.previewModel is None
+holder.show()
+page.slideOpenCallback()
 assert page.previewModel is not None and previewBuffers[-1].enabled
+previousPreview = page.previewModel
+page.searchEntry['focus'] = 1
+page.slideCloseCallback()
+assert not page.searchEntry['focus'] and not previewBuffers[-1].enabled
+holder.hide()
+base.messenger.send('accessoriesUpdate')
+holder.show()
+page.slideOpenCallback()
+assert previousPreview.isEmpty() and page.previewModel is not None and previewBuffers[-1].enabled
 assert page.previewBuffer.camera.node().getScene() == page.previewScene
 originalDistance = page.previewBuffer.camera.getY()
 page.zoomInButton.commandFunc(None)
@@ -362,7 +395,7 @@ def test_real_scene_buffer_renders_preview_and_cleans_up():
 import builtins
 import sys
 from types import SimpleNamespace
-from panda3d.core import CardMaker, loadPrcFileData, PNMImage
+from panda3d.core import CardMaker, loadPrcFileData, NodePath, PNMImage
 loadPrcFileData('', 'window-type offscreen')
 loadPrcFileData('', 'window-size 800 600')
 loadPrcFileData('', 'force-parasite-buffer 0')
@@ -400,6 +433,14 @@ class Avatar:
 
 base.localAvatar = Avatar()
 builtins.localAvatar = base.localAvatar
+from pirates.piratesgui import ClothingPage as clothingPageModule
+class PreviewOwner:
+    def __init__(self, gender): self.gender = gender
+    def createActor(self, style, mode, slot, item):
+        return base.localAvatar.copyTo(NodePath('preview-parent'))
+    def destroy(self): pass
+clothingPageModule.WardrobePreview.WardrobePreview = PreviewOwner
+clothingPageModule.WardrobePreview.deleteActor = lambda actor: actor.removeNode() if actor else None
 from pirates.piratesgui.ClothingPage import ClothingPage
 from pirates.makeapirate import ClothingGlobals
 page = ClothingPage()

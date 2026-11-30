@@ -20,9 +20,15 @@ class SceneBuffer(DirectObject):
         self.camNode.setLens(self.camLens)
         self.__texture = Texture(self.name)
         self.__buffer = None
-        self.__createBuffer()
-        self.accept('close_main_window', self.__destroyBuffer)
-        self.accept('open_main_window', self.__createBuffer)
+        try:
+            self.__createBuffer()
+            self.accept('close_main_window', self.__destroyBuffer)
+            self.accept('open_main_window', self.__createBuffer)
+        except Exception:
+            self.__destroyBuffer()
+            self.ignoreAll()
+            self.camera.removeNode()
+            raise
 
     def __destroyBuffer(self):
         if self.__buffer:
@@ -32,8 +38,14 @@ class SceneBuffer(DirectObject):
     def __createBuffer(self):
         self.__destroyBuffer()
         self.__buffer = base.win.makeTextureBuffer(self.name, self.size[0], self.size[1], tex = self.__texture)
-        dr = self.__buffer.makeDisplayRegion()
-        dr.setCamera(self.camera)
+        try:
+            if not self.__buffer:
+                raise RuntimeError('Unable to create scene buffer: %s' % self.name)
+            dr = self.__buffer.makeDisplayRegion()
+            dr.setCamera(self.camera)
+        except Exception:
+            self.__destroyBuffer()
+            raise
 
     def getSceneRoot(self):
         return self.__sceneGraph

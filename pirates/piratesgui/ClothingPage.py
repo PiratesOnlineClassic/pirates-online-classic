@@ -1,4 +1,5 @@
 from direct.gui.DirectGui import *
+from direct.directnotify import DirectNotifyGlobal
 from panda3d.core import *
 from pirates.piratesgui import PiratesGuiGlobals
 from pirates.piratesgui import InventoryPage
@@ -7,9 +8,11 @@ from pirates.makeapirate import ClothingGlobals
 from pirates.makeapirate import JewelryGlobals
 from pirates.makeapirate import TattooGlobals
 from pirates.map.SceneBuffer import SceneBuffer
+from pirates.piratesgui import WardrobePreview
 
 
 class ClothingPage(InventoryPage.InventoryPage):
+    notify = DirectNotifyGlobal.directNotify.newCategory('ClothingPage')
     ClothingSlots = (
         (ClothingGlobals.HAT, PLocalizer.Hat),
         (ClothingGlobals.SHIRT, PLocalizer.Shirt),
@@ -54,6 +57,10 @@ class ClothingPage(InventoryPage.InventoryPage):
         self.previewScene = None
         self.previewBuffer = None
         self.previewModel = None
+        self.previewOwner = None
+        self.previewBusy = False
+        self.previewDirty = False
+        self.previewError = False
         self.previewCard = None
         self.previewHeading = 0
         self.previewZoom = 0
@@ -196,12 +203,14 @@ class ClothingPage(InventoryPage.InventoryPage):
         if mode == 'tattoos':
             self.requestWardrobe()
         self.refreshItems()
+        self.refreshPreview()
 
     def selectSlot(self, slot):
         self.selectedSlot = slot
         self.selectedItem = None
         self.itemFrame.verticalScroll['value'] = 0
         self.refreshItems()
+        self.refreshPreview()
 
     @staticmethod
     def getClothingSlot(uid):
@@ -227,7 +236,14 @@ class ClothingPage(InventoryPage.InventoryPage):
 
     @staticmethod
     def filterJewelry(jewelry, slot):
-        return [int(uid) for uid in jewelry if ClothingPage.getJewelrySlot(uid) == slot]
+        result = []
+        for uid in jewelry:
+            uid = int(uid)
+            if uid not in JewelryGlobals.jewelry_id:
+                ClothingPage.notify.warning('Ignoring unknown wardrobe jewelry %d' % uid)
+            elif ClothingPage.getJewelrySlot(uid) == slot:
+                result.append(uid)
+        return result
 
     @staticmethod
     def filterTattoos(tattoos, slot):
@@ -257,14 +273,20 @@ class ClothingPage(InventoryPage.InventoryPage):
     def show(self):
         InventoryPage.InventoryPage.show(self)
         self.requestWardrobe()
-        self.createPreview()
         self.refreshItems()
+        self.createPreview()
 
     def hide(self):
+        self.slideCloseCallback()
+        InventoryPage.InventoryPage.hide(self)
+
+    def slideOpenCallback(self):
+        self.createPreview()
+
+    def slideCloseCallback(self):
         self.searchEntry['focus'] = 0
         if self.previewBuffer:
             self.previewBuffer.disable()
-        InventoryPage.InventoryPage.hide(self)
 
     def destroy(self):
         if getattr(self, 'destroyed', False):
@@ -283,9 +305,57 @@ class ClothingPage(InventoryPage.InventoryPage):
             widget.destroy()
         self.itemRows = []
         self.slotButtons = []
-        if self.previewModel:
-            self.previewModel.removeNode()
-            self.previewModel = None
+        if not self.previewBusy:
+            self.destroyPreviewActors()
+        self.destroyPreviewScene()
+        InventoryPage.InventoryPage.destroy(self)
+
+    def createPreview(self):
+        try:
+            if not self.previewBuffer:
+                self.previewScene = NodePath('wardrobe-preview-scene')
+                self.previewBuffer = SceneBuffer(
+                    'wardrobe-preview', size=(320, 512),
+                    clearColor=Vec4(0.16, 0.15, 0.13, 1),
+                    sceneGraph=self.previewScene)
+                self.previewBuffer.camera.node().setScene(self.previewScene)
+                self.previewBuffer.camLens.setAspectRatio(0.625)
+                self.updatePreviewCamera()
+                ambient = AmbientLight('wardrobe-preview-ambient')
+                ambient.setColor(Vec4(0.8, 0.8, 0.8, 1))
+                self.previewScene.setLight(self.previewScene.attachNewNode(ambient))
+                directional = DirectionalLight('wardrobe-preview-directional')
+                directional.setColor(Vec4(0.6, 0.6, 0.6, 1))
+                directionalNP = self.previewScene.attachNewNode(directional)
+                directionalNP.setHpr(-45, -35, 0)
+                self.previewScene.setLight(directionalNP)
+                cardMaker = CardMaker('wardrobe-preview-card')
+                cardMaker.setFrame(-0.21, 0.21, -0.33, 0.33)
+                self.previewCard = NodePath(cardMaker.generate())
+                self.previewCard.setTexture(self.previewBuffer.getTexture(), 1)
+                self.previewCard.reparentTo(self)
+                self.previewCard.setPos(0.54, 0, 0.77)
+            self.previewBuffer.enable()
+        except (OSError, RuntimeError) as error:
+            self.destroyPreviewScene()
+            if self.previewBusy:
+                self.previewDirty = True
+            else:
+                self.destroyPreviewActors()
+            self.previewError = True
+            self.notify.warning('Wardrobe preview unavailable: %s' % error)
+            self.updateSelectionState()
+            return
+        except Exception:
+            self.destroyPreviewScene()
+            if self.previewBusy:
+                self.previewDirty = True
+            else:
+                self.destroyPreviewActors()
+            raise
+        self.refreshPreview()
+
+    def destroyPreviewScene(self):
         if self.previewBuffer:
             self.previewBuffer.destroy()
             self.previewBuffer = None
@@ -295,44 +365,63 @@ class ClothingPage(InventoryPage.InventoryPage):
         if self.previewCard:
             self.previewCard.removeNode()
             self.previewCard = None
-        InventoryPage.InventoryPage.destroy(self)
-
-    def createPreview(self):
-        if not self.previewBuffer:
-            self.previewScene = NodePath('wardrobe-preview-scene')
-            self.previewBuffer = SceneBuffer(
-                'wardrobe-preview', size=(320, 512),
-                clearColor=Vec4(0.16, 0.15, 0.13, 1),
-                sceneGraph=self.previewScene)
-            self.previewBuffer.camera.node().setScene(self.previewScene)
-            self.previewBuffer.camLens.setAspectRatio(0.625)
-            self.updatePreviewCamera()
-            ambient = AmbientLight('wardrobe-preview-ambient')
-            ambient.setColor(Vec4(0.8, 0.8, 0.8, 1))
-            self.previewScene.setLight(self.previewScene.attachNewNode(ambient))
-            directional = DirectionalLight('wardrobe-preview-directional')
-            directional.setColor(Vec4(0.6, 0.6, 0.6, 1))
-            directionalNP = self.previewScene.attachNewNode(directional)
-            directionalNP.setHpr(-45, -35, 0)
-            self.previewScene.setLight(directionalNP)
-            cardMaker = CardMaker('wardrobe-preview-card')
-            cardMaker.setFrame(-0.21, 0.21, -0.33, 0.33)
-            self.previewCard = NodePath(cardMaker.generate())
-            self.previewCard.setTexture(self.previewBuffer.getTexture(), 1)
-            self.previewCard.reparentTo(self)
-            self.previewCard.setPos(0.54, 0, 0.77)
-        self.previewBuffer.enable()
-        self.refreshPreview()
 
     def refreshPreview(self):
-        if not self.previewBuffer or not hasattr(base, 'localAvatar') or not base.localAvatar:
+        if (getattr(self, 'destroyed', False) or not getattr(self, 'previewBuffer', None)
+                or self.isHidden() or not hasattr(base, 'localAvatar') or not base.localAvatar):
             return
-        if self.previewModel:
-            self.previewModel.removeNode()
-        self.previewModel = base.localAvatar.copyTo(self.previewScene)
-        self.previewModel.setPos(0, 0, 0)
-        self.previewModel.setHpr(self.previewHeading, 0, 0)
-        self.previewModel.setScale(1)
+        if self.previewBusy:
+            self.previewDirty = True
+            return
+        # Human generation can yield while the page is changed or destroyed.
+        self.previewBusy = True
+        try:
+            while not self.destroyed and self.previewBuffer and not self.isHidden():
+                self.previewDirty = False
+                style = base.localAvatar.style
+                gender = style.getGender()
+                if self.previewOwner and self.previewOwner.gender != gender:
+                    self.destroyPreviewActors()
+                if not self.previewOwner:
+                    self.previewOwner = WardrobePreview.WardrobePreview(gender)
+                actor = self.previewOwner.createActor(style, self.mode, self.selectedSlot,
+                                                       self.selectedItem)
+                if self.destroyed or self.isHidden() or self.previewDirty:
+                    WardrobePreview.deleteActor(actor)
+                    if self.destroyed or self.isHidden():
+                        break
+                    continue
+                if self.previewModel:
+                    WardrobePreview.deleteActor(self.previewModel)
+                self.previewModel = actor
+                actor.reparentTo(self.previewScene)
+                actor.setPos(0, 0, 0)
+                actor.setHpr(self.previewHeading, 0, 0)
+                actor.setScale(1)
+                self.previewError = False
+                break
+        except (OSError, RuntimeError) as error:
+            self.destroyPreviewActors()
+            self.previewError = True
+            self.notify.warning('Wardrobe preview unavailable: %s' % error)
+        except Exception:
+            self.destroyPreviewActors()
+            raise
+        finally:
+            self.previewBusy = False
+            if self.destroyed or not self.previewBuffer:
+                self.destroyPreviewActors()
+            elif hasattr(self, 'status'):
+                self.updateSelectionState()
+
+    def destroyPreviewActors(self):
+        actor, self.previewModel = self.previewModel, None
+        owner, self.previewOwner = self.previewOwner, None
+        try:
+            WardrobePreview.deleteActor(actor)
+        finally:
+            if owner:
+                owner.destroy()
 
     def rotatePreview(self, degrees):
         self.previewHeading = (self.previewHeading + degrees) % 360
@@ -383,6 +472,7 @@ class ClothingPage(InventoryPage.InventoryPage):
         self.itemRows = []
         if not hasattr(self, 'itemFrame'):
             return
+        previousSelection = self.selectedItem
         loaded = self.tattoosLoaded if self.mode == 'tattoos' else self.wardrobeLoaded
         if not loaded:
             rows = [(PLocalizer.WardrobeLoading, None)]
@@ -425,6 +515,8 @@ class ClothingPage(InventoryPage.InventoryPage):
         self.itemFrame['canvasSize'] = (0, 0.94, -canvasHeight, 0)
         self.itemHeading['text'] = self.getSlotLabel()
         self.updateSelectionState()
+        if previousSelection != self.selectedItem:
+            self.refreshPreview()
 
     def getSlotLabel(self):
         for slotId, label in self.getSlots():
@@ -468,7 +560,8 @@ class ClothingPage(InventoryPage.InventoryPage):
                     worn = getattr(style, zone)()
                     if worn and worn[0]:
                         for uid in self.filterJewelry(self.jewelry, slotId):
-                            if uid % 10000 == worn[0]:
+                            item = JewelryGlobals.jewelry_id.get(uid)
+                            if item and tuple(worn[:3]) == (item[0], item[4], item[5]):
                                 return uid
                     break
         return None
@@ -486,8 +579,18 @@ class ClothingPage(InventoryPage.InventoryPage):
             JewelryGlobals.RHAND: 'getJewelryZone8'}[slot]
 
     def selectItem(self, item):
+        if item is not None:
+            if self.mode == 'garb':
+                owned = self.wardrobeLoaded and item in self.filterClothing(self.clothing, self.selectedSlot)
+            elif self.mode == 'trinkets':
+                owned = self.wardrobeLoaded and item in self.filterJewelry(self.jewelry, self.selectedSlot)
+            else:
+                owned = self.tattoosLoaded and item in self.filterTattoos(self.tattoos, self.selectedSlot)
+            if not owned:
+                return
         self.selectedItem = item
         self.refreshItems()
+        self.refreshPreview()
 
     def updateSelectionState(self):
         activeColor = (0.2, 0.5, 0.2, 0.9)
@@ -500,7 +603,9 @@ class ClothingPage(InventoryPage.InventoryPage):
         self.equipButton['state'] = DGG.NORMAL if available else DGG.DISABLED
         canRemove = self.mode != 'garb' or self.canRemoveClothing()
         self.removeButton['state'] = DGG.NORMAL if canRemove else DGG.DISABLED
-        if self.mode == 'garb' and self.selectedSlot in self.ClothingMinimum:
+        if self.previewError:
+            self.status['text'] = PLocalizer.WardrobePreviewUnavailable
+        elif self.mode == 'garb' and self.selectedSlot in self.ClothingMinimum:
             self.status['text'] = self.ClothingMinimum[self.selectedSlot]
         elif self.mode == 'garb' and not self.canRemoveClothing():
             self.status['text'] = PLocalizer.WardrobeStartingShirtRequired
@@ -543,3 +648,4 @@ class ClothingPage(InventoryPage.InventoryPage):
         self.selectedItem = None
         self.requestWardrobe()
         self.refreshItems()
+        self.refreshPreview()
