@@ -27,6 +27,7 @@ POC_BRANCH="${POC_BRANCH:-master}"
 POC_USER="${POC_USER:-}"
 POC_PYTHON="${POC_PYTHON:-python3}"
 POC_SERVICE="${POC_SERVICE:-poc-server.service}"
+POC_UBERDOG_READY_ADDRESS="${POC_UBERDOG_READY_ADDRESS:-127.0.0.1:6484}"
 POC_UPDATE_BIN="${POC_UPDATE_BIN:-/usr/local/sbin/poc-update}"
 POC_UNIT_DIR="${POC_UNIT_DIR:-/etc/systemd/system}"
 # Set by bootstrap.sh: only bring the checkout up to date; install.sh does the rest.
@@ -95,6 +96,31 @@ refresh_installed() {
 
 restart_server() {
     [ "$POC_SYNC_ONLY" != 1 ] || return 0
+    if systemctl is-active --quiet "$POC_SERVICE"; then
+        if as_user "$POC_PYTHON" - "$POC_UBERDOG_READY_ADDRESS" <<'PY'
+import json
+import socket
+import sys
+import xmlrpc.client
+
+socket.setdefaulttimeout(3)
+try:
+    server = xmlrpc.client.ServerProxy('http://%s/PRPC2' % sys.argv[1])
+    response = json.loads(server.cluster.systemMessage(
+        'The game server is rebooting for an update.'))
+    if not isinstance(response, dict) or response.get('code') != 200:
+        raise ValueError('server rejected the announcement: %r' % response)
+except (OSError, ValueError, TypeError, xmlrpc.client.Error) as error:
+    print('poc-update: announcement failed: %s' % error, file=sys.stderr)
+    sys.exit(1)
+PY
+        then
+            log "announced the update; restarting in 10 seconds"
+            sleep 10
+        else
+            log "warning: could not announce the update; restarting anyway"
+        fi
+    fi
     systemctl restart "$POC_SERVICE"
 }
 
