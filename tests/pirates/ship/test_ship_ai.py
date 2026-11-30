@@ -1,16 +1,20 @@
 import builtins
 import math
+import importlib.util
 import importlib.abc
 import importlib.machinery
 import pickle
+import random
 import sys
 import unittest
 import zlib
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, Mock, call, patch
 
-from panda3d.core import (ExecutionEnvironment, NodePath, Point3, Filename, VirtualFileMountRamdisk,
-                          VirtualFileSystem, loadPrcFile, loadPrcFileData)
+from panda3d.core import (CollisionNode, CollisionSphere, ExecutionEnvironment, NodePath, Point3, Vec3,
+                          Filename, VirtualFileMountRamdisk, VirtualFileSystem, getModelPath, loadPrcFile,
+                          loadPrcFileData)
+from panda3d.direct import DCFile, DCPacker
 
 loadPrcFile('config/dev.prc')
 loadPrcFileData('', 'audio-library-name null')
@@ -61,7 +65,7 @@ def _bootstrapGameResources():
 _bootstrapGameResources()
 
 from pirates.battle import WeaponGlobals
-from pirates.battle.DistributedShipBroadsideAI import DistributedShipBroadsideAI
+from pirates.battle.DistributedShipBroadsideAI import DistributedShipBroadsideAI, _BroadsideShot, _loadShipModel
 from pirates.battle.DistributedPCCannonAI import DistributedPCCannonAI
 from pirates.flag import DistributedFlagAI as flag_module
 from pirates.flag.FlagDNA import FlagDNA
@@ -785,11 +789,34 @@ class GameFSMShipAITests(_TaskPatchedTestCase):
 
         self.target.setPos(500, 0, 0)
         self.assertTrue(fsm._attemptBroadside(self.target))
-        self.ship.broadside.fireAtTarget.assert_called_once_with(self.target, ShipGlobals.BROADSIDE_RIGHT)
+        self.ship.broadside.fireAtTarget.assert_called_once_with(
+            self.target, ShipGlobals.BROADSIDE_RIGHT, Vec3(0))
         self.assertFalse(fsm._attemptBroadside(self.target))
 
-    def test_broadside_lands_on_player_ship(self):
+    def test_broadside_leads_a_moving_target(self):
         fsm = self.makeShips()
+        self.ship.broadside = Mock()
+        self.ship.broadside.fireAtTarget.return_value = True
+        self.target.setPos(500, 0, 0)
+        with patch.object(builtins, 'globalClock') as clock:
+            clock.getFrameTime.return_value = 100
+            self.assertTrue(fsm._attemptBroadside(self.target))
+            clock.getFrameTime.return_value = 109
+            self.target.setPos(770, 0, 0)
+            self.assertFalse(fsm._attemptBroadside(self.target))
+            clock.getFrameTime.return_value = 110
+            self.target.setPos(800, 0, 0)
+            self.assertTrue(fsm._attemptBroadside(self.target))
+
+        self.ship.broadside.fireAtTarget.assert_called_with(
+            self.target, ShipGlobals.BROADSIDE_RIGHT, Vec3(30, 0, 0))
+
+    def makeBroadside(self, targetClass=PlayerShipAI):
+        fsm = self.makeShips()
+        if targetClass is NPCShipAI:
+            self.target = makeShip(cls=NPCShipAI, doId=2000, air=self.ship.air,
+                npcShip=1, baseTeam=ShipGlobals.NAVY_TEAM)
+
         broadside = DistributedShipBroadsideAI.__new__(DistributedShipBroadsideAI)
         NodePath.__init__(broadside, 'broadside')
         broadside.air = self.ship.air
@@ -797,13 +824,31 @@ class GameFSMShipAITests(_TaskPatchedTestCase):
         broadside.shipId = self.ship.doId
         broadside.leftBroadside = [1, 1]
         broadside.rightBroadside = [1, 1, 1]
+        broadside.leftBroadsideEnabledState = [1, 1]
+        broadside.rightBroadsideEnabledState = [1, 1, 1]
         broadside.sendUpdate = Mock()
+
+        locators = NodePath('locators')
+        for side in ('left', 'right'):
+            group = locators.attachNewNode('broadsides_' + side)
+            for index in range(3):
+                group.attachNewNode('broadside_%s_%d' % (side, index)).setZ(10)
+
+        collisionModel = NodePath('hull')
+        panel = CollisionNode('collision_panel_0')
+        panel.addSolid(CollisionSphere(0, 0, 10, 10))
+        collisionModel.attachNewNode(panel)
+        patcher = patch('pirates.battle.DistributedShipBroadsideAI._loadShipModel',
+            side_effect=lambda modelClass, suffix: locators if suffix == 'locators' else collisionModel)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
         class Grid(NodePath):
             def getZoneFromXYZ(self, pos):
                 return 100 if pos[0] < 2000 else 101
 
             def getZoneCellOrigin(self, zoneId):
-                return (0, 0, 0)
+                return (200, 300, 0)
 
         grid = Grid('grid')
         cell = grid.attachNewNode('cell')
@@ -811,28 +856,312 @@ class GameFSMShipAITests(_TaskPatchedTestCase):
         self.ship.reparentTo(grid)
         self.ship.getParentObj = lambda: grid
         self.target.reparentTo(cell)
+        self.target.getParentObj = lambda: grid
+        self.target.isDeleted = lambda: False
         self.target.setPos(grid, 500, 0, 0)
-        self.assertTrue(broadside.fireAtTarget(self.target, ShipGlobals.BROADSIDE_RIGHT))
+        return broadside, grid
+
+    def launchBroadsideShots(self):
+        launches = list(self.taskMgr.doMethodLater.call_args_list)
+        self.taskMgr.doMethodLater.reset_mock()
+        for shot in launches:
+            shot.args[1](*shot.kwargs['extraArgs'])
+
+        return list(self.taskMgr.doMethodLater.call_args_list)
+
+    def runBroadsideShot(self, scheduled, move=None):
+        task = SimpleNamespace(delayTime=0)
+        with patch.object(builtins, 'globalClock') as clock:
+            for step in range(1, 201):
+                elapsed = step * 0.05
+                clock.getFrameTime.return_value = 100.0 + elapsed
+                if move is not None:
+                    move(elapsed)
+                result = scheduled.args[1](*scheduled.kwargs['extraArgs'], task)
+                if result == Task.done:
+                    return elapsed
+
+        self.fail('Broadside projectile did not finish')
+
+    def test_broadside_checks_each_transmitted_impact_and_delay(self):
+        broadside, grid = self.makeBroadside()
+        self.target.handleShipDamage = Mock()
+        # Two aimed shots and one deliberately wide miss.
+        with patch('random.random', side_effect=[0.0, 1.0, 0.0]), \
+                patch('random.uniform', return_value=0.0), \
+                patch('random.choice', side_effect=[0, 1, 0]):
+            self.assertTrue(broadside.fireAtTarget(self.target, ShipGlobals.BROADSIDE_RIGHT))
 
         args = broadside.sendUpdate.call_args[0][1]
-        self.assertEqual(len(args[1]), 3)
-        # the shots land around the target on the ocean grid, not around it's cell position:
+        self.assertEqual(args[1], [0, 1, 0])
         self.assertEqual(args[3], 100)
-        self.assertAlmostEqual(sum(pos[0] for pos in args[2]) / 3.0, 500, delta=100)
-        delay, callback, name = self.taskMgr.doMethodLater.call_args[0]
-        extraArgs = self.taskMgr.doMethodLater.call_args[1]['extraArgs']
+        self.assertEqual(len(self.taskMgr.doMethodLater.call_args_list), 3)
+        launches = list(self.taskMgr.doMethodLater.call_args_list)
+        for i, scheduled in enumerate(launches):
+            self.assertEqual(scheduled.args[0], 0.5 + args[1][i])
 
+        for scheduled in self.launchBroadsideShots():
+            self.assertEqual(scheduled.args[0], broadside.ShotCollisionPeriod)
+            self.runBroadsideShot(scheduled)
+
+        self.assertEqual(self.target.handleShipDamage.call_count, 2)
+        self.assertLess(self.target.handleShipDamage.call_args.args[0], 0)
+
+    def test_broadside_hits_a_ship_before_the_aim_point(self):
+        broadside, grid = self.makeBroadside()
         self.target.handleShipDamage = Mock()
-        with patch('random.random', return_value=0.0):
-            callback(*extraArgs)
-
+        # Use the synthetic test hull, independent of installed game assets.
+        collisionModel = NodePath('hull')
+        panel = CollisionNode('collision_panel_0')
+        panel.addSolid(CollisionSphere(0, 0, 10, 10))
+        collisionModel.attachNewNode(panel)
+        shot = _BroadsideShot(self.target, grid, collisionModel,
+            Point3(0, 0, 6), Point3(1000, 0, 6), 2)
+        scheduled = SimpleNamespace(args=(0.05, broadside._DistributedShipBroadsideAI__trackBroadsideShot),
+            kwargs={'extraArgs': [shot, 50]})
+        elapsed = self.runBroadsideShot(scheduled)
+        self.assertLess(elapsed, 2.0)
         self.target.handleShipDamage.assert_called_once()
-        self.assertLess(self.target.handleShipDamage.call_args[0][0], 0)
+
+    def test_broadside_hits_a_ship_that_moves_into_the_projectile_path(self):
+        broadside, grid = self.makeBroadside()
+        self.target.setPos(grid, 500, 80, 0)
+        self.target.handleShipDamage = Mock()
+        collisionModel = NodePath('hull')
+        panel = CollisionNode('collision_panel_0')
+        panel.addSolid(CollisionSphere(0, 0, 10, 10))
+        collisionModel.attachNewNode(panel)
+        shot = _BroadsideShot(self.target, grid, collisionModel,
+            Point3(0, 0, 6), Point3(1000, 0, 6), 2)
+        scheduled = SimpleNamespace(args=(0.05, broadside._DistributedShipBroadsideAI__trackBroadsideShot),
+            kwargs={'extraArgs': [shot, 50]})
+        self.runBroadsideShot(scheduled,
+            lambda elapsed: self.target.setPos(grid, 500, 80 * (1 - elapsed), 0))
+        self.target.handleShipDamage.assert_called_once()
+
+    def test_broadside_stops_at_water_before_reaching_a_ship(self):
+        broadside, grid = self.makeBroadside()
+        self.target.handleShipDamage = Mock()
+        collisionModel = NodePath('hull')
+        panel = CollisionNode('collision_panel_0')
+        panel.addSolid(CollisionSphere(0, 0, 10, 10))
+        collisionModel.attachNewNode(panel)
+        shot = _BroadsideShot(self.target, grid, collisionModel,
+            Point3(0, 0, 6), Point3(500, 0, -20), 1)
+        scheduled = SimpleNamespace(args=(0.05, broadside._DistributedShipBroadsideAI__trackBroadsideShot),
+            kwargs={'extraArgs': [shot, 50]})
+        self.runBroadsideShot(scheduled)
+        self.target.handleShipDamage.assert_not_called()
+
+    def test_broadside_can_hit_above_the_client_water_collision_plane(self):
+        broadside, grid = self.makeBroadside()
+        self.target.setPos(grid, 500, 0, -7)
+        self.target.handleShipDamage = Mock()
+        collisionModel = NodePath('hull')
+        panel = CollisionNode('collision_panel_0')
+        panel.addSolid(CollisionSphere(0, 0, 10, 3))
+        collisionModel.attachNewNode(panel)
+        shot = _BroadsideShot(self.target, grid, collisionModel,
+            Point3(0, 0, 6), Point3(500, 0, -2), 1)
+        scheduled = SimpleNamespace(args=(0.05, broadside._DistributedShipBroadsideAI__trackBroadsideShot),
+            kwargs={'extraArgs': [shot, 50]})
+        self.runBroadsideShot(scheduled)
+        self.target.handleShipDamage.assert_called_once()
+
+    def test_broadside_aims_wide_more_often_at_long_range(self):
+        broadside, grid = self.makeBroadside()
+        rng = random.Random(127)
+        rates = []
+        with patch('random.random', side_effect=rng.random), \
+                patch('random.uniform', side_effect=rng.uniform), \
+                patch('random.choice', side_effect=rng.choice):
+            for distance in (500, 2000):
+                self.target.setPos(grid, distance, 0, 0)
+                aimed = 0
+                for _ in range(200):
+                    broadside.fireAtTarget(self.target, ShipGlobals.BROADSIDE_RIGHT)
+                    points = broadside.sendUpdate.call_args.args[1][2]
+                    aimed += sum(abs(point[1] + 300) < 3 for point in points)
+                    self.taskMgr.doMethodLater.reset_mock()
+
+                rates.append(aimed / 600)
+
+        self.assertGreater(rates[0], rates[1] + 0.1)
+        self.assertGreater(rates[1], 0.3)
+        self.assertLess(rates[0], 0.7)
+
+    def test_broadside_wire_points_match_the_tracked_shots(self):
+        broadside, grid = self.makeBroadside()
+        with patch('random.random', return_value=0.0), \
+                patch('random.uniform', return_value=0.14), \
+                patch('random.choice', return_value=1):
+            broadside.fireAtTarget(self.target, ShipGlobals.BROADSIDE_RIGHT)
+
+        args = broadside.sendUpdate.call_args.args[1]
+        dc = DCFile()
+        self.assertTrue(dc.read('astron/dclass/otp.dc'))
+        self.assertTrue(dc.read('astron/dclass/pirates.dc'))
+        field = dc.getClassByName('DistributedShipBroadside').getFieldByName('doBroadside')
+        packer = DCPacker()
+        packer.beginPack(field)
+        field.packArgs(packer, args)
+        self.assertTrue(packer.endPack())
+        unpacker = DCPacker()
+        unpacker.setUnpackData(packer.getBytes())
+        unpacker.beginUnpack(field)
+        decoded = field.unpackArgs(unpacker)
+        self.assertTrue(unpacker.endUnpack())
+        self.assertEqual(decoded[1], args[1])
+        self.assertEqual(decoded[2], args[2])
+        self.assertEqual(decoded[4], args[4])
+        for index, scheduled in enumerate(self.taskMgr.doMethodLater.call_args_list):
+            point = scheduled.kwargs['extraArgs'][6]
+            expected = Point3(*decoded[2][index]) + Point3(*grid.getZoneCellOrigin(decoded[3]))
+            self.assertLess((point - expected).length(), 0.001)
+
+    def test_broadside_hits_real_hull_collision_when_assets_are_available(self):
+        path = Filename('models/shipparts/interceptorL1-collisions.bam')
+        if not VirtualFileSystem.getGlobalPtr().resolveFilename(path, getModelPath().getValue()):
+            self.skipTest('ship collision assets are not installed')
+
+        broadside, grid = self.makeBroadside()
+        broadside.rightBroadside = [1, 1, 0]
+        self.target.handleShipDamage = Mock()
+        with patch('pirates.battle.DistributedShipBroadsideAI._loadShipModel', side_effect=_loadShipModel), \
+                patch('random.random', side_effect=[0.0, 1.0]), \
+                patch('random.uniform', return_value=0.0), \
+                patch('random.choice', return_value=0):
+            self.assertTrue(broadside.fireAtTarget(self.target, ShipGlobals.BROADSIDE_RIGHT))
+
+        scheduled = self.launchBroadsideShots()
+        self.assertEqual(len(scheduled), 2)
+        elapsed = self.runBroadsideShot(scheduled[0])
+        self.assertLessEqual(elapsed, 1.0)
+        self.runBroadsideShot(scheduled[1])
+        self.target.handleShipDamage.assert_called_once()
+
+    def test_broadside_misses_when_ship_moves_before_impact(self):
+        broadside, grid = self.makeBroadside()
+        self.target.handleShipDamage = Mock()
+        with patch('random.random', return_value=0.0), \
+                patch('random.uniform', return_value=0.0), \
+                patch('random.choice', return_value=0):
+            broadside.fireAtTarget(self.target, ShipGlobals.BROADSIDE_RIGHT)
+
+        impacts = self.launchBroadsideShots()
+        self.target.setPos(grid, 700, 0, 0)
+        for scheduled in impacts:
+            self.runBroadsideShot(scheduled)
+        self.target.handleShipDamage.assert_not_called()
+
+    def test_broadside_leads_and_hits_a_steadily_moving_ship(self):
+        broadside, grid = self.makeBroadside()
+        self.target.handleShipDamage = Mock()
+        with patch('random.random', return_value=0.0), \
+                patch('random.uniform', return_value=0.0), \
+                patch('random.choice', return_value=0):
+            broadside.fireAtTarget(self.target, ShipGlobals.BROADSIDE_RIGHT, Vec3(30, 0, 0))
+
+        self.target.setPos(grid, 515, 0, 0)
+        impacts = self.launchBroadsideShots()
+        for shot in impacts:
+            self.target.setPos(grid, 515, 0, 0)
+            self.runBroadsideShot(shot, lambda elapsed: self.target.setPos(grid, 515 + 30 * elapsed, 0, 0))
+        self.assertEqual(self.target.handleShipDamage.call_count, 3)
+
+    def test_broadside_only_fires_enabled_ports_at_npc_ship(self):
+        broadside, grid = self.makeBroadside(NPCShipAI)
+        broadside.rightBroadside = [1, 0, 1]
+        broadside.rightBroadsideEnabledState = [1, 1, 0]
+        self.target.takeDamage = Mock()
+        with patch('random.random', return_value=0.0), \
+                patch('random.uniform', return_value=0.0), \
+                patch('random.choice', return_value=0):
+            self.assertTrue(broadside.fireAtTarget(self.target, ShipGlobals.BROADSIDE_RIGHT))
+
+        scheduled = self.launchBroadsideShots()
+        self.assertEqual(len(scheduled), 1)
+        self.runBroadsideShot(scheduled[0])
+        self.target.takeDamage.assert_called_once()
+        self.assertEqual(self.target.takeDamage.call_args.kwargs, {'applyModifiers': False})
+
+    def test_broadside_cannon_disabled_before_launch_cannot_damage(self):
+        broadside, grid = self.makeBroadside()
+        with patch('random.random', return_value=0.0), \
+                patch('random.uniform', return_value=0.0), \
+                patch('random.choice', return_value=1):
+            broadside.fireAtTarget(self.target, ShipGlobals.BROADSIDE_RIGHT)
+
+        broadside.rightBroadsideEnabledState = [0, 0, 0]
+        self.assertEqual(self.launchBroadsideShots(), [])
+
+    def test_broadside_does_not_fire_without_collision_assets(self):
+        broadside, grid = self.makeBroadside()
+        with patch('pirates.battle.DistributedShipBroadsideAI._loadShipModel', return_value=None):
+            self.assertFalse(broadside.fireAtTarget(self.target, ShipGlobals.BROADSIDE_RIGHT))
+
+        broadside.sendUpdate.assert_not_called()
+        self.taskMgr.doMethodLater.assert_not_called()
+
+    def test_broadside_does_not_fire_with_an_empty_collision_model(self):
+        broadside, grid = self.makeBroadside()
+        with patch('pirates.battle.DistributedShipBroadsideAI._loadShipModel', return_value=NodePath('empty')):
+            self.assertFalse(broadside.fireAtTarget(self.target, ShipGlobals.BROADSIDE_RIGHT))
+
+        broadside.sendUpdate.assert_not_called()
+
+    def test_broadside_does_not_damage_a_protected_or_removed_target(self):
+        broadside, grid = self.makeBroadside()
+        self.target.handleShipDamage = Mock()
+        with patch('random.random', return_value=0.0), \
+                patch('random.uniform', return_value=0.0), \
+                patch('random.choice', return_value=0):
+            broadside.fireAtTarget(self.target, ShipGlobals.BROADSIDE_RIGHT)
+
+        impacts = self.launchBroadsideShots()
+        self.target.hasSpawnBuff = lambda: True
+        self.runBroadsideShot(impacts[0])
+        self.target.hasSpawnBuff = lambda: False
+        del self.target.air.doId2do[self.target.doId]
+        self.runBroadsideShot(impacts[1])
+        broadside.air = None
+        self.runBroadsideShot(impacts[2])
+        self.target.handleShipDamage.assert_not_called()
 
     def test_damage_engages_attacker(self):
         fsm = self.makeShips()
         fsm.onDamageReceived(self.target.doId, 50)
         self.ship.b_setGameState.assert_called_once_with('AttackChase', 0)
+
+
+class BroadsideClientTests(unittest.TestCase):
+
+    def test_disabled_port_does_not_hide_later_cannon_shots(self):
+        import types
+
+        shipModule = types.ModuleType('pirates.ship.DistributedShip')
+        shipModule.DistributedShip = type('DistributedShip', (), {})
+        spec = importlib.util.spec_from_file_location('pirates.battle._broadside_test',
+            'pirates/battle/DistributedShipBroadside.py')
+        module = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {'pirates.ship.DistributedShip': shipModule}):
+            spec.loader.exec_module(module)
+
+        disabled = Mock(isEnabled=Mock(return_value=False))
+        enabled = Mock(isEnabled=Mock(return_value=True))
+        grid = SimpleNamespace(getZoneCellOrigin=lambda zone: (0, 0, 0))
+        for side in (ShipGlobals.BROADSIDE_LEFT, ShipGlobals.BROADSIDE_RIGHT):
+            broadside = SimpleNamespace(localAvatarUsingWeapon=False,
+                cr=SimpleNamespace(activeWorld=SimpleNamespace(worldGrid=grid)),
+                leftPlayShots=[], rightPlayShots=[], leftBroadside=[disabled, enabled],
+                rightBroadside=[disabled, enabled], setCannonAnim=Mock(),
+                _DistributedShipBroadside__requestAttack=Mock())
+            with patch.object(module, 'Sequence', return_value=Mock()) as sequence:
+                module.DistributedShipBroadside.doBroadside(broadside, side, [0, 0],
+                    [(10, 10, 10), (20, 20, 20)], 100, 1)
+
+            self.assertEqual(sequence.call_count, 1)
+            sequence.return_value.start.assert_called_once_with(0.0)
 
 
 class FlagshipBoardingTests(_TaskPatchedTestCase):
