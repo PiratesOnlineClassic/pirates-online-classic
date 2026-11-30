@@ -49,7 +49,8 @@ buttons to zoom in or out.
 cannot be removed. Wearing or removing an item updates the pirate's appearance.
 Wardrobe changes are unavailable while playing parlor games.
 Enter a name or color in the search field and press Enter to filter the selected
-slot; **Clear** shows all items again.
+slot; **Clear** shows all items again. Scroll the item list with the mouse
+wheel or scrollbar.
 
 This page supports the owned equipment shown in those lists. Outfit presets,
 color editing and a shop/acquisition flow are not

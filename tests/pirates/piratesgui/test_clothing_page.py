@@ -264,9 +264,29 @@ page.searchEntry.commandFunc(None)
 assert page.selectedItem == (shirt, 2)
 page.clearSearch()
 assert page.searchEntry.get() == '' and len(page.itemRows) == 2
+base.messenger.send('press-wheel_down-%s' % page.itemRows[0].guiId)
+assert page.itemFrame.verticalScroll['value'] == 0
 page.setWardrobe([[shirt, color, 0] for color in range(10)], [80000])
+rowWheel = 'press-wheel_down-%s' % page.itemRows[0].guiId
+base.messenger.send(rowWheel)
+assert page.itemFrame.verticalScroll['value'] > 0
+base.messenger.send('press-wheel_up-%s' % page.itemRows[0].guiId)
+assert page.itemFrame.verticalScroll['value'] == 0
+page.refreshItems()
+assert not page.isAccepting(rowWheel)
+base.messenger.send('press-wheel_down-%s' % page.itemFrame.guiId)
+assert page.itemFrame.verticalScroll['value'] > 0
 page.itemFrame.verticalScroll['value'] = 1
 assert page.itemFrame.verticalScroll['value'] == 1
+page.selectSlot(ClothingGlobals.HAT)
+assert page.itemFrame.verticalScroll['value'] == 0
+page.selectSlot(ClothingGlobals.SHIRT)
+page.itemFrame.verticalScroll['value'] = 1
+page.setMode('trinkets')
+assert page.itemFrame.verticalScroll['value'] == 0
+page.setMode('garb')
+page.selectSlot(ClothingGlobals.SHIRT)
+page.itemFrame.verticalScroll['value'] = 1
 page.searchEntry.enterText(page.getClothingLabel(shirt, 2))
 page.searchEntry.commandFunc(None)
 assert page.itemFrame.verticalScroll['value'] == 0
@@ -381,8 +401,16 @@ class Avatar:
 base.localAvatar = Avatar()
 builtins.localAvatar = base.localAvatar
 from pirates.piratesgui.ClothingPage import ClothingPage
+from pirates.makeapirate import ClothingGlobals
 page = ClothingPage()
 page.show()
+hat = next(uid for uid, item in ClothingGlobals.UNIQUE_ID.items() if item[0] == ClothingGlobals.HAT)
+page.setWardrobe([[hat, color, 0] for color in range(10)], [])
+for _ in range(4): base.graphicsEngine.renderFrame()
+firstRowPosition = page.itemRows[0].getPos(page)
+base.messenger.send('press-wheel_down-%s' % page.itemRows[0].guiId)
+for _ in range(4): base.graphicsEngine.renderFrame()
+assert page.itemRows[0].getPos(page) != firstRowPosition
 buffer = page.previewBuffer._SceneBuffer__buffer
 assert page.previewBuffer.camera.node().getScene() == page.previewScene
 assert buffer.getDisplayRegion(1).getCamera() == page.previewBuffer.camera

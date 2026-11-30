@@ -140,6 +140,8 @@ class ClothingPage(InventoryPage.InventoryPage):
             verticalScroll_image_pos=(0.96, 0, -0.11),
             verticalScroll_image_scale=(0.32, 1, 0.7),
             verticalScroll_resizeThumb=0)
+        self.accept('press-wheel_up-%s' % self.itemFrame.guiId, self.scrollItems, [-0.1])
+        self.accept('press-wheel_down-%s' % self.itemFrame.guiId, self.scrollItems, [0.1])
         self.status = DirectLabel(parent=self, relief=None, text='',
                                   text_fg=PiratesGuiGlobals.TextFG1, text_scale=0.025,
                                   text_align=TextNode.ACenter, text_wordwrap=28,
@@ -189,6 +191,7 @@ class ClothingPage(InventoryPage.InventoryPage):
             return
         self.mode = mode
         self.selectedItem = None
+        self.itemFrame.verticalScroll['value'] = 0
         self.createSlotButtons()
         if mode == 'tattoos':
             self.requestWardrobe()
@@ -197,6 +200,7 @@ class ClothingPage(InventoryPage.InventoryPage):
     def selectSlot(self, slot):
         self.selectedSlot = slot
         self.selectedItem = None
+        self.itemFrame.verticalScroll['value'] = 0
         self.refreshItems()
 
     @staticmethod
@@ -361,10 +365,20 @@ class ClothingPage(InventoryPage.InventoryPage):
         self.searchEntry.enterText('')
         self.applySearch('')
 
+    def scrollItems(self, amount):
+        frame = self.itemFrame['frameSize']
+        canvas = self.itemFrame['canvasSize']
+        if canvas[3] - canvas[2] <= frame[3] - frame[2]:
+            return
+        scroll = self.itemFrame.verticalScroll
+        scroll['value'] = max(0, min(1, scroll['value'] + amount))
+
     def refreshItems(self, *args):
         if getattr(self, 'destroyed', False):
             return
         for row in self.itemRows:
+            self.ignore('press-wheel_up-%s' % row.guiId)
+            self.ignore('press-wheel_down-%s' % row.guiId)
             row.destroy()
         self.itemRows = []
         if not hasattr(self, 'itemFrame'):
@@ -404,6 +418,8 @@ class ClothingPage(InventoryPage.InventoryPage):
                                command=self.selectItem, extraArgs=[item])
             if item is None:
                 row['state'] = DGG.DISABLED
+            self.accept('press-wheel_up-%s' % row.guiId, self.scrollItems, [-0.1])
+            self.accept('press-wheel_down-%s' % row.guiId, self.scrollItems, [0.1])
             self.itemRows.append(row)
         canvasHeight = max(0.1, len(rows) * 0.1)
         self.itemFrame['canvasSize'] = (0, 0.94, -canvasHeight, 0)
