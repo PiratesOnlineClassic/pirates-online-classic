@@ -1,3 +1,4 @@
+import re
 from panda3d.core import *
 from direct.showbase import DirectObject
 from direct.gui.DirectGui import *
@@ -100,6 +101,16 @@ SkillComboReq = {
     InventoryType.CutlassCleave: PLocalizer.ComboReqSlash,
     InventoryType.CutlassFlourish: PLocalizer.ComboReqCleave,
     InventoryType.CutlassStab: PLocalizer.ComboReqFlourish}
+
+_FormatPattern = re.compile(r'%[-+ #0]*\d*(?:\.\d+)?([a-zA-Z%])')
+
+def formatSkillDescription(text, stats):
+    # The skill data doesn't always supply a stat for every placeholder in
+    # the localized text (or supplies extras), so match them up rather than
+    # letting a tooltip raise.
+    count = sum(1 for match in _FormatPattern.finditer(text) if match.group(1) != '%')
+    stats = tuple(stats[:count]) + (0,) * (count - len(stats))
+    return text % stats
 
 def getGeomScale(repId, skillId = 0):
     if repId == InventoryType.PistolRep and WeaponGlobals.getSkillLevel(skillId) == 2:
@@ -418,41 +429,40 @@ class SkillButton(DirectFrame):
         if mpDamage < 0:
             description += ' ' + PLocalizer.DealsMpDamage
         effectId = WeaponGlobals.getSkillEffectFlag(self.skillId)
-        if effectId:
-            description += ' ' + SkillEffectDescriptions.get(effectId)[0]
+        if effectId in SkillEffectDescriptions:
+            description += ' ' + SkillEffectDescriptions[effectId][0]
         upgradeInfo = ''
         if self.skillId == InventoryType.SailBroadsideLeft or self.skillId == InventoryType.SailBroadsideRight:
             if damageMod > 0:
                 description += ' ' + PLocalizer.BroadsideDesc
-            if self.skillId == InventoryType.CannonShoot and rechargeMod:
-                description += ' ' + PLocalizer.CannonShootDesc
-            if self.skillId == InventoryType.DollAttune:
-                description += ' ' + PLocalizer.MultiAttuneDesc
-            if WeaponGlobals.getSkillInterrupt(self.skillId):
-                description += ' ' + PLocalizer.InterruptDesc
-            if WeaponGlobals.getSkillUnattune(self.skillId):
-                description += ' ' + PLocalizer.UnattuneDesc
-            if self.showUpgrade and self.skillRank < 5:
-                if self.skillRank > 0:
-                    upgradeInfo = skillInfo[2]
-                    if upgradeInfo == '':
-                        if damage < 0:
-                            upgradeInfo += PLocalizer.UpgradesDamage
-                        else:
-                            if damage > 0:
-                                upgradeInfo += PLocalizer.UpgradesHealing
-                        if mpDamage < 0:
-                            upgradeInfo += ' ' + PLocalizer.UpgradesMpDamage
-                        if effectId:
-                            entry = SkillEffectDescriptions.get(effectId)
-                            if len(entry) > 1:
-                                if not damage:
-                                    upgradeInfo += PLocalizer.UpgradesDuration
+        if self.skillId == InventoryType.CannonShoot and rechargeMod:
+            description += ' ' + PLocalizer.CannonShootDesc
+        if self.skillId == InventoryType.DollAttune:
+            description += ' ' + PLocalizer.MultiAttuneDesc
+        if WeaponGlobals.getSkillInterrupt(self.skillId):
+            description += ' ' + PLocalizer.InterruptDesc
+        if WeaponGlobals.getSkillUnattune(self.skillId):
+            description += ' ' + PLocalizer.UnattuneDesc
+        if self.showUpgrade and self.skillRank < 5:
+            if self.skillRank > 0:
+                upgradeInfo = skillInfo[2]
+                if upgradeInfo == '':
+                    if damage < 0:
+                        upgradeInfo += PLocalizer.UpgradesDamage
+                    elif damage > 0:
+                        upgradeInfo += PLocalizer.UpgradesHealing
+                    if mpDamage < 0:
+                        upgradeInfo += ' ' + PLocalizer.UpgradesMpDamage
+                    if effectId in SkillEffectDescriptions:
+                        entry = SkillEffectDescriptions[effectId]
+                        if len(entry) > 1:
+                            if not damage:
+                                upgradeInfo += PLocalizer.UpgradesDuration
                             else:
                                 upgradeInfo += ' ' + PLocalizer.And
                             upgradeInfo += ' ' + entry[1]
                     upgradeInfo += '!'
-            elif len(upgradeInfo) >= 4:
+            elif len(skillInfo) >= 4:
                 upgradeInfo = skillInfo[3]
             else:
                 upgradeInfo = PLocalizer.ClickToLearn
@@ -513,7 +523,7 @@ class SkillButton(DirectFrame):
         if self.skillRank:
             rankText = DirectFrame(parent = self, relief = None, text = PLocalizer.makeHeadingString(PLocalizer.Rank + ' %s' % self.skillRank, 2), text_align = TextNode.ARight, text_scale = PiratesGuiGlobals.TextScaleSmall, text_fg = PiratesGuiGlobals.TextFG2, text_wordwrap = 15, text_shadow = (0, 0, 0, 1), pos = (0.45, 0, 0), textMayChange = 1, sortOrder = 92, state = DGG.DISABLED)
         
-        helpText = DirectFrame(parent = self, relief = None, text = skillDesc % stats, text_align = TextNode.ALeft, text_scale = PiratesGuiGlobals.TextScaleSmall, text_fg = PiratesGuiGlobals.TextFG2, text_wordwrap = 15, textMayChange = 1, state = DGG.DISABLED, sortOrder = 91)
+        helpText = DirectFrame(parent = self, relief = None, text = formatSkillDescription(skillDesc, stats), text_align = TextNode.ALeft, text_scale = PiratesGuiGlobals.TextScaleSmall, text_fg = PiratesGuiGlobals.TextFG2, text_wordwrap = 15, textMayChange = 1, state = DGG.DISABLED, sortOrder = 91)
         height = -(helpText.getHeight() + 0.01)
         width = 0.5
         self.helpFrame = BorderFrame(parent = self, state = DGG.DISABLED, frameSize = (-0.04, width, height, 0.05), pos = (0, 0, -0.12), sortOrder = 90)
