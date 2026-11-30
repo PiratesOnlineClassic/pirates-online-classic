@@ -1048,9 +1048,15 @@ class SteeredShipGridZoneTests(unittest.TestCase):
         crew = SimpleNamespace(doId=42)
         air.doId2do[crew.doId] = crew
         ship = makeShip(air=air, crew=[42])
-        ship.reparentTo(oceanGrid)
+
+        # like the grid parent, the ship hangs off the origin of a cell far from the
+        # centre of the grid, so it's own position is relative to that cell...
+        cellOrigin = oceanGrid.attachNewNode('cellOrigin')
+        cellOrigin.setPos(oceanGrid.cellWidth * 5, oceanGrid.cellWidth * 3, 0)
+        ship.reparentTo(cellOrigin)
         ship.getParentObj = lambda: oceanGrid
-        ship.zoneId = oceanGrid.getZoneFromXYZ((0, 0, 0))
+        ship.zoneId = oceanGrid.getZoneFromXYZ(cellOrigin.getPos())
+        ship.setPos(10, 10, 0)
         ship.b_setLocation = Mock()
 
         with patch.object(builtins, 'taskMgr', Mock(), create=True) as taskMgr:
@@ -1060,18 +1066,134 @@ class SteeredShipGridZoneTests(unittest.TestCase):
         self.assertEqual(name, 'updateGridZone-1000')
         task = Mock()
 
-        # still in the cell the ship launched in, nothing to do...
+        # still in the cell the ship is in, nothing to do, even though it's position
+        # relative to that cell would put it in the middle of the grid...
         self.assertIs(callback(task), task.again)
+        callback(task)
         ship.b_setLocation.assert_not_called()
 
-        # sailed a full cell east, the ship moves into that cell so everyone sees it there...
-        ship.setPos(oceanGrid.cellWidth, 0, 0)
+        # sailed a full cell east, the helmsman's client gets the first chance to move it...
+        ship.setPos(oceanGrid.cellWidth + 10, 10, 0)
+        callback(task)
+        ship.b_setLocation.assert_not_called()
+
+        # still there on the next check, the ship moves into that cell so everyone sees it there...
         callback(task)
         ship.b_setLocation.assert_called_once_with(
-            oceanGrid.doId, oceanGrid.getZoneFromXYZ((oceanGrid.cellWidth, 0, 0)))
+            oceanGrid.doId, oceanGrid.getZoneFromXYZ(ship.getPos(oceanGrid)))
+        self.assertEqual(oceanGrid.getZoneFromXYZ(ship.getPos(oceanGrid)), ship.zoneId + 1)
 
-        # the crew's own clients look after what they can see on the ocean...
-        gridManager.handleLocationChanged.assert_not_called()
+    def test_steered_ship_leaves_moving_it_to_the_helmsmans_client(self):
+        # the helmsman's client moved the ship into the next cell before it's position
+        # caught up, the ship must not be dragged back into the cell it left...
+        oceanGrid = self.makeOceanGrid()
+        ship = makeShip(air=makeAir(worldGridManager=Mock()), crew=[42])
+        ship.reparentTo(oceanGrid)
+        ship.getParentObj = lambda: oceanGrid
+        ship.zoneId = oceanGrid.getZoneFromXYZ((oceanGrid.cellWidth + 10, 0, 0))
+        ship.setPos(oceanGrid.cellWidth - 10, 0, 0)
+        ship.b_setLocation = Mock()
+
+        with patch.object(builtins, 'taskMgr', Mock(), create=True) as taskMgr:
+            ship.setClientController(42)
+            callback = taskMgr.doMethodLater.call_args[0][1]
+
+        task = Mock()
+        callback(task)
+        ship.setPos(oceanGrid.cellWidth + 10, 0, 0)
+        callback(task)
+        callback(task)
+        ship.b_setLocation.assert_not_called()
+
+    def test_crew_interest_follows_the_ship_into_each_cell(self):
+        # the crew's clients only see a single cell of their own, if the cells around
+        # the ship stayed where they boarded the client agent would delete the ship
+        # from under them once it sailed out of those cells...
+        from pirates.distributed.DistributedCharterableObjectAI import DistributedCharterableObjectAI
+        from pirates.movement.DistributedMovingObjectAI import DistributedMovingObjectAI
+
+        def setLocation(obj, parentId, zoneId):
+            obj.parentId = parentId
+            obj.zoneId = zoneId
+
+        oceanGrid = self.makeOceanGrid()
+        gridManager = Mock()
+        air = makeAir(worldGridManager=gridManager, getMsgType=Mock(return_value=0))
+        crew = SimpleNamespace(doId=42)
+        air.doId2do[crew.doId] = crew
+        ship = makeShip(air=air, crew=[42, 43], parentId=oceanGrid.doId, zoneId=0)
+        ship.getParentObj = lambda: oceanGrid
+        zoneId = oceanGrid.getZoneFromXYZ((oceanGrid.cellWidth * 5, 0, 0))
+
+        with patch.object(DistributedMovingObjectAI, 'setLocation', setLocation), \
+                patch.object(DistributedCharterableObjectAI, 'setLocation', Mock()):
+            ship.setLocation(oceanGrid.doId, zoneId)
+            gridManager.handleLocationChanged.assert_called_once_with(oceanGrid, crew, zoneId)
+
+            # put away ships leave the grid's cells, there's nothing to follow...
+            gridManager.handleLocationChanged.reset_mock()
+            ship.setLocation(oceanGrid.doId, 0)
+            gridManager.handleLocationChanged.assert_not_called()
+
+    def relocate(self, ship, zoneId, sender):
+        from otp.distributed.MsgTypes import STATESERVER_OBJECT_CHANGING_LOCATION
+        from pirates.distributed.DistributedCharterableObjectAI import DistributedCharterableObjectAI
+        from pirates.movement.DistributedMovingObjectAI import DistributedMovingObjectAI
+
+        def setLocation(obj, parentId, zoneId):
+            obj.parentId = parentId
+            obj.zoneId = zoneId
+
+        ship.air.getMsgType = Mock(return_value=STATESERVER_OBJECT_CHANGING_LOCATION)
+        ship.air.getMsgSender = Mock(return_value=sender)
+        with patch.object(DistributedMovingObjectAI, 'setLocation', setLocation), \
+                patch.object(DistributedCharterableObjectAI, 'setLocation', Mock()):
+            ship.setLocation(ship.parentId, zoneId)
+
+    def test_helmsmans_client_agent_is_told_where_it_moved_the_ship(self):
+        # the client agent ignores the location change the helmsman's own client
+        # made, without this it deletes the ship once the cell it last knew of the
+        # ship in leaves the helmsman's interest...
+        from direct.distributed.PyDatagram import PyDatagram
+        from otp.distributed.MsgTypes import STATESERVER_OBJECT_CHANGING_LOCATION
+
+        oceanGrid = self.makeOceanGrid()
+        air = makeAir(worldGridManager=Mock(), ourChannel=401000000, send=Mock())
+        ship = makeShip(air=air, crew=[42], parentId=oceanGrid.doId, zoneId=2331)
+        ship.getParentObj = lambda: oceanGrid
+        helmsman = (7 << 32) | 42
+
+        self.relocate(ship, 2332, helmsman)
+        air.send.assert_called_once()
+        expected = PyDatagram()
+        expected.addServerHeader(helmsman, air.ourChannel, STATESERVER_OBJECT_CHANGING_LOCATION)
+        for value in (ship.doId, oceanGrid.doId, 2332, oceanGrid.doId, 2331):
+            expected.addUint32(value)
+        self.assertEqual(air.send.call_args[0][0].getMessage(), expected.getMessage())
+
+        # location changes made by us or by anyone not on board reach everyone's client agent...
+        air.send.reset_mock()
+        self.relocate(ship, 2333, air.ourChannel)
+        self.relocate(ship, 2334, (8 << 32) | 99)
+        air.send.assert_not_called()
+
+    def test_ocean_grid_leaves_a_steered_ship_to_its_helmsman(self):
+        # our position for a steered ship lags behind the helmsman's, the grid
+        # would drag it back into the cell the helmsman just moved it out of...
+        oceanGrid = self.makeOceanGrid()
+        ship = Mock(doId=1000, clientControllerDoId=42)
+        ship.getPos.return_value = (0, 0, 0)
+        oceanGrid.handleAvatarZoneChange(ship)
+        ship.b_setLocation.assert_not_called()
+
+        explicitZone = oceanGrid.getZoneFromXYZ((oceanGrid.cellWidth, 0, 0))
+        oceanGrid.handleAvatarZoneChange(ship, explicitZone)
+        ship.b_setLocation.assert_called_once_with(oceanGrid.doId, explicitZone)
+
+        ship.b_setLocation.reset_mock()
+        ship.clientControllerDoId = 0
+        oceanGrid.handleAvatarZoneChange(ship)
+        ship.b_setLocation.assert_called_once_with(oceanGrid.doId, oceanGrid.getZoneFromXYZ((0, 0, 0)))
 
     def test_boarding_at_sea_opens_the_cells_around_the_ship(self):
         # the Black Pearl and the tutorial ships put their crew on board without a

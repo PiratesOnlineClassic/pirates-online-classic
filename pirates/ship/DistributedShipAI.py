@@ -1,5 +1,7 @@
 from direct.directnotify import DirectNotifyGlobal
 from direct.distributed.ClockDelta import *
+from direct.distributed.PyDatagram import PyDatagram
+from otp.distributed.MsgTypes import STATESERVER_OBJECT_CHANGING_LOCATION
 
 from pirates.battle.Teamable import Teamable
 from pirates.piratesbase import FreebooterAI
@@ -74,6 +76,7 @@ class DistributedShipAI(PosHprBroadcasterAI, DistributedMovingObjectAI, Distribu
         self.wishName = ''
         self.wishNameState = ''
         self.clientControllerDoId = 0
+        self.pendingGridZoneId = 0
         self.captainId = 0
         self.deployState = 0
         self.skillEffects = []
@@ -522,8 +525,51 @@ class DistributedShipAI(PosHprBroadcasterAI, DistributedMovingObjectAI, Distribu
         DistributedCharterableObjectAI.handleChildLeave(self, childObj, zoneId)
 
     def setLocation(self, parentId, zoneId):
+        oldParentId, oldZoneId = self.parentId, self.zoneId
         DistributedMovingObjectAI.setLocation(self, parentId, zoneId)
         DistributedCharterableObjectAI.setLocation(self, parentId, zoneId)
+        self._confirmClientRelocation(oldParentId, oldZoneId)
+        self._updateCrewGridInterest()
+
+    def _confirmClientRelocation(self, oldParentId, oldZoneId):
+        # The helmsman's client moves the ship into each ocean cell it sails into itself.
+        # Astron's client agent ignores the location change that comes back from the state
+        # server for that, as it was sent from the client's own channel, so it still thinks
+        # the ship is in the cell it was in before. As soon as that cell leaves the client's
+        # interest the client agent deletes the ship out from under the helmsman, so tell
+        # the helmsman's client agent where the ship really is now...
+        if self.air.getMsgType() != STATESERVER_OBJECT_CHANGING_LOCATION:
+            return
+
+        sender = self.air.getMsgSender()
+        if not sender >> 32 or (sender & 0xFFFFFFFF) not in self.crew:
+            return
+
+        if (oldParentId, oldZoneId) == (self.parentId, self.zoneId):
+            return
+
+        dg = PyDatagram()
+        dg.addServerHeader(sender, self.air.ourChannel, STATESERVER_OBJECT_CHANGING_LOCATION)
+        dg.addUint32(self.doId)
+        dg.addUint32(self.parentId)
+        dg.addUint32(self.zoneId)
+        dg.addUint32(oldParentId or 0)
+        dg.addUint32(oldZoneId or 0)
+        self.air.send(dg)
+
+    def _updateCrewGridInterest(self):
+        # The crew are parented to the ship, so their own location never changes while
+        # it sails. Their ocean cell interest has to follow the ship from cell to cell, or
+        # the ship sails out of the cells opened around where they boarded, and the client
+        # agent deletes it from under them as soon as it changes to a cell they don't see...
+        parentObj = self.getParentObj()
+        if not isinstance(parentObj, DistributedOceanGridAI) or not parentObj.isValidZone(self.zoneId):
+            return
+
+        for avatarId in list(self.crew):
+            avatar = self.air.doId2do.get(avatarId)
+            if avatar is not None:
+                self.air.worldGridManager.handleLocationChanged(parentObj, avatar, self.zoneId)
 
     def delete(self):
         self.clearSkillEffectTasks()
@@ -970,6 +1016,7 @@ class DistributedShipAI(PosHprBroadcasterAI, DistributedMovingObjectAI, Distribu
         # the helmsman's client only sends us the ship's position, keep the ship
         # in the ocean cell it has sailed into so everyone sees it where it is...
         taskMgr.remove(self.uniqueName('updateGridZone'))
+        self.pendingGridZoneId = 0
         if clientControllerDoId:
             taskMgr.doMethodLater(self.GridZoneCheckPeriod, self.__updateGridZone,
                 self.uniqueName('updateGridZone'))
@@ -977,18 +1024,26 @@ class DistributedShipAI(PosHprBroadcasterAI, DistributedMovingObjectAI, Distribu
     def __updateGridZone(self, task):
         oceanGrid = self.getParentObj()
         if not isinstance(oceanGrid, DistributedOceanGridAI):
+            self.pendingGridZoneId = 0
             return task.again
 
-        zoneId = oceanGrid.getZoneFromXYZ(self.getPos())
-        if zoneId != self.zoneId and oceanGrid.isValidZone(zoneId):
-            self.b_setLocation(oceanGrid.doId, zoneId)
+        # the ship hangs off the origin of the cell it is in, so it's own position is
+        # relative to that cell, the cell it has sailed into comes from it's position
+        # on the ocean grid itself...
+        zoneId = oceanGrid.getZoneFromXYZ(self.getPos(oceanGrid))
+        if zoneId == self.zoneId or not oceanGrid.isValidZone(zoneId):
+            self.pendingGridZoneId = 0
+            return task.again
 
-        return task.again
+        # the helmsman's client moves the ship into the next cell itself as it crosses,
+        # only follow the ship's position once it has stayed in another cell for a whole
+        # check, so we never fight the client over a position that is still in flight...
+        if zoneId != self.pendingGridZoneId:
+            self.pendingGridZoneId = zoneId
+            return task.again
 
-        zoneId = oceanGrid.getZoneFromXYZ(self.getPos())
-        if zoneId != self.zoneId and oceanGrid.isValidZone(zoneId):
-            self.b_setLocation(oceanGrid.doId, zoneId)
-
+        self.pendingGridZoneId = 0
+        self.b_setLocation(oceanGrid.doId, zoneId)
         return task.again
 
     def d_setClientController(self, clientControllerDoId):

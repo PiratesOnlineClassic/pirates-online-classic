@@ -1586,11 +1586,15 @@ class DistributedShip(DistributedMovingObject, DistributedCharterableObject, Zon
             self.storeCamParams(curParams)
         else:
             self.notify.warning('disableShipControls: no orbitCam subject, cannot preserve ship camera settings')
-        controls = self.controlManager.currentControls
-        if controls:
-            controls.disableAvatarControls()
+        # disable() deletes the control manager before the local avatar leaves
+        # the wheel, so it can already be gone when the ship is deleted mid-sail...
+        if self.controlManager:
+            controls = self.controlManager.currentControls
+            if controls:
+                controls.disableAvatarControls()
 
-        self.controlManager.disable()
+            self.controlManager.disable()
+
         localAvatar.controlManager.enable()
         localAvatar.controlManager.use('walk', localAvatar)
         localAvatar.startListenAutoRun()

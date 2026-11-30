@@ -62,6 +62,10 @@ classes in `pirates/world/`), so as you move, the AI's
 `WorldGridManagerAI` moves your interest to the cells around you, and you only
 receive what's nearby.
 
+While a ship sails, the AI moves each crew member's ocean interest with it. For
+client-initiated ship moves, the AI also confirms the new location to the
+helmsman's client agent, which ignores the state server's echo from that client.
+
 ## The UberDOG
 
 The UberDOG runs the services listed under `uberdogs:` in

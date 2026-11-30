@@ -113,5 +113,43 @@ class ShipTeleportClientTests(unittest.TestCase):
         self.assertFalse(self.loading.state)
 
 
+class ShipControlsCleanupTests(unittest.TestCase):
+
+    def setUp(self):
+        shipModule = teleportModule.DistributedShip
+        self.avatar = Mock()
+        self.avatar.cameraFSM.getOrbitCamera.return_value.getSubject.return_value = None
+        self.avatar.currentWeaponId = 101
+        self.worldGrid = SimpleNamespace(visAvatar=None)
+        base = SimpleNamespace(
+            cr=SimpleNamespace(activeWorld=SimpleNamespace(worldGrid=self.worldGrid)),
+            localAvatar=self.avatar)
+        for name, value in (('base', base), ('localAvatar', self.avatar)):
+            patcher = patch.object(shipModule, name, value, create=True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.disableShipControls = shipModule.DistributedShip.disableShipControls
+        self.ship = SimpleNamespace(controlManager=None, notify=Mock())
+
+    def assertAvatarControlsRestored(self):
+        self.avatar.controlManager.enable.assert_called_once_with()
+        self.avatar.controlManager.use.assert_called_once_with('walk', self.avatar)
+        self.avatar.startListenAutoRun.assert_called_once_with()
+        self.assertIs(self.worldGrid.visAvatar, self.avatar)
+        self.avatar.guiMgr.combatTray.skillTray.hideSkillTray.assert_called_once_with()
+        self.avatar.guiMgr.combatTray.initCombatTray.assert_called_once_with(101)
+
+    def test_ship_deleted_after_control_manager_is_removed(self):
+        self.disableShipControls(self.ship)
+        self.assertAvatarControlsRestored()
+
+    def test_active_ship_controls_are_disabled_before_restoring_avatar(self):
+        self.ship.controlManager = Mock()
+        self.disableShipControls(self.ship)
+        self.ship.controlManager.currentControls.disableAvatarControls.assert_called_once_with()
+        self.ship.controlManager.disable.assert_called_once_with()
+        self.assertAvatarControlsRestored()
+
+
 if __name__ == '__main__':
     unittest.main()
