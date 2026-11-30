@@ -711,17 +711,19 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
 
         self.air.accessoriesManager.getClothing(self.doId, clothingLoaded)
 
-    # LocalPirateGameFSM disables the sea chest during these states.
+    # Match the sea chest's disabled states and block parlor interactions.
     WardrobeBlockedStates = (
         'WeaponReceive', 'NPCInteract', 'TeleportOut', 'TeleportIn', 'DoorInteract',
-        'Cutscene', 'ShipBoarding', 'Ensnared', 'Death', 'ThrownInJail', 'DoorKicking')
+        'Cutscene', 'ShipBoarding', 'Ensnared', 'Death', 'ThrownInJail', 'DoorKicking',
+        'ParlorGame')
     WardrobeBusyMessage = 'You cannot change your wardrobe right now. Please try again later.'
     WardrobeMissingMessage = 'That item is no longer in your wardrobe. Refresh your wardrobe and try again.'
     WardrobeInvalidMessage = 'That wardrobe change is not allowed.'
 
     def canChangeWardrobe(self):
         return self.air.doId2do.get(self.doId) is self and \
-            self.gameFSM.getCurrentOrNextState() not in self.WardrobeBlockedStates
+            self.gameFSM.getCurrentOrNextState() not in self.WardrobeBlockedStates and \
+            not getattr(self, '_parlorGameTables', None)
 
     def rejectWardrobeChange(self, message):
         if self.air.doId2do.get(self.doId) is self:

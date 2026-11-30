@@ -1,6 +1,7 @@
 import os
 import unittest
-from unittest.mock import Mock
+from collections import defaultdict
+from unittest.mock import Mock, patch
 
 from panda3d.direct import DCFile, DCPacker
 
@@ -10,8 +11,10 @@ from tests.pirates.economy.test_accessories_shop_ai import storeClothing, storeJ
 from pirates.economy.AvatarAccessoriesManagerAI import AvatarAccessoriesManagerAI, packClothing
 from pirates.economy.DistributedShopKeeperAI import DistributedShopKeeperAI
 from pirates.makeapirate import ClothingGlobals, JewelryGlobals, TattooGlobals
+from pirates.minigame.DistributedGameTableAI import DistributedGameTableAI
 from pirates.pirate import AvatarTypes
 from pirates.pirate.HumanDNAAI import HumanDNAAI
+from pirates.pirate.PlayerPirateGameFSMAI import PlayerPirateGameFSMAI
 
 
 class WardrobeTests(unittest.TestCase):
@@ -20,6 +23,7 @@ class WardrobeTests(unittest.TestCase):
         HumanDNAAI.__init__(self.player, 'm')
         self.player.DISLid = 123
         self.player.air.doId2do = {self.player.doId: self.player}
+        self.player.air.dclassesByName = defaultdict(Mock)
         self.player.air.getAvatarExitEvent = Mock(return_value='avatar-exit')
         self.player.air.writeServerEvent = Mock()
         self.player.air.systemMessage = Mock()
@@ -253,6 +257,82 @@ class WardrobeTests(unittest.TestCase):
         self.player.sendUpdate.assert_not_called()
         self.player.air.systemMessage.assert_called_once()
         self.assertIn('cannot change your wardrobe', self.player.air.systemMessage.call_args.args[0])
+
+    def test_parlor_game_blocks_wardrobe_changes(self):
+        uid, = storeTattoos(SHOP_ID, TattooGlobals.ZONE2)
+        self.player.gameFSM = PlayerPirateGameFSMAI(self.player.air, self.player)
+        self.player.gameFSM.request('ParlorGame')
+        self.player.requestWardrobeClothing(self.hat, self.color, ClothingGlobals.HAT)
+        self.player.requestWardrobeJewelry(JewelryGlobals.LEAR, self.earring)
+        self.player.requestWardrobeTattoo(TattooGlobals.ZONE2, uid)
+
+        self.manager.sendUpdate.assert_not_called()
+        self.assertEqual(self.player.air.systemMessage.call_count, 3)
+        self.player.gameFSM.destroy()
+
+    def test_entering_parlor_game_during_wardrobe_load_blocks_changes(self):
+        uid, = storeTattoos(SHOP_ID, TattooGlobals.ZONE2)
+        requests = [
+            (lambda: self.player.requestWardrobeClothing(self.hat, self.color, ClothingGlobals.HAT),
+             lambda: self.respondClothing([(self.hat, self.color, 0)])),
+            (lambda: self.player.requestWardrobeJewelry(JewelryGlobals.LEAR, self.earring),
+             lambda: self.respondJewelry([self.earring])),
+            (lambda: self.player.requestWardrobeTattoo(TattooGlobals.ZONE2, uid),
+             lambda: self.respondTattoos([uid])),
+        ]
+        for request, respond in requests:
+            self.player.gameFSM.getCurrentOrNextState.return_value = 'LandRoam'
+            request()
+            self.player.gameFSM.getCurrentOrNextState.return_value = 'ParlorGame'
+            respond()
+        self.assertEqual(self.player.air.systemMessage.call_count, 3)
+        self.player.sendUpdate.assert_not_called()
+
+    def test_server_seat_blocks_wardrobe_before_client_state_and_after_load(self):
+        table = DistributedGameTableAI(self.player.air)
+        table.doId = 5000
+        table.sendUpdate = Mock()
+        table.acceptOnce = Mock()
+        table.ignore = Mock()
+        uid, = storeTattoos(SHOP_ID, TattooGlobals.ZONE2)
+        requests = [
+            (lambda: self.player.requestWardrobeClothing(self.hat, self.color, ClothingGlobals.HAT),
+             lambda: self.respondClothing([(self.hat, self.color, 0)])),
+            (lambda: self.player.requestWardrobeJewelry(JewelryGlobals.LEAR, self.earring),
+             lambda: self.respondJewelry([self.earring])),
+            (lambda: self.player.requestWardrobeTattoo(TattooGlobals.ZONE2, uid),
+             lambda: self.respondTattoos([uid])),
+        ]
+        for request, respond in requests:
+            request()
+            table.avatarSit(self.player, 0)
+            respond()
+            request()
+            table.avatarStand(self.player, 0)
+
+        self.assertEqual(self.player.air.systemMessage.call_count, 6)
+        self.assertEqual(self.manager.sendUpdate.call_count, 3)
+        self.player.sendUpdate.assert_not_called()
+        self.player.requestWardrobeClothing(self.hat, self.color, ClothingGlobals.HAT)
+        self.respondClothing([(self.hat, self.color, 0)])
+        self.assertEqual(self.player.getHatIdx(), ClothingGlobals.UNIQUE_ID[self.hat][1])
+
+    def test_server_seat_tracking_survives_other_table_exit_and_cleans_up(self):
+        tables = [DistributedGameTableAI(self.player.air) for _ in range(2)]
+        for index, table in enumerate(tables):
+            table.doId = 5000 + index
+            table.sendUpdate = Mock()
+            table.acceptOnce = Mock()
+            table.ignore = Mock()
+            table.avatarSit(self.player, 0)
+        tables[0]._avatarUnexpectedExit(self.player)
+        self.player.requestWardrobeClothing(self.hat, self.color, ClothingGlobals.HAT)
+        self.manager.sendUpdate.assert_not_called()
+        with patch('pirates.minigame.DistributedGameTableAI.DistributedInteractiveAI.delete'):
+            tables[1].delete()
+        self.player.requestWardrobeClothing(self.hat, self.color, ClothingGlobals.HAT)
+        self.respondClothing([(self.hat, self.color, 0)])
+        self.assertEqual(self.player.getHatIdx(), ClothingGlobals.UNIQUE_ID[self.hat][1])
 
     def test_removal_and_jewelry_report_state_change_during_load(self):
         requests = [

@@ -47,6 +47,7 @@ arrows at the bottom of the preview to turn your pirate, and the `+` and `-`
 buttons to zoom in or out.
 **Remove** clears a removable slot; pants and a female pirate's starting shirt
 cannot be removed. Wearing or removing an item updates the pirate's appearance.
+Wardrobe changes are unavailable while playing parlor games.
 Enter a name or color in the search field and press Enter to filter the selected
 slot; **Clear** shows all items again.
 

@@ -42,6 +42,7 @@ class DistributedGameTableAI(DistributedInteractiveAI):
             seat = self.seats[seatIndex]
             if self.isPlayerSeat(seatIndex):
                 self.ignore(seat.getDeleteEvent())
+                seat._parlorGameTables.discard(self.doId)
 
         DistributedInteractiveAI.delete(self)
 
@@ -198,6 +199,9 @@ class DistributedGameTableAI(DistributedInteractiveAI):
             return
 
         self.seats[seatIndex] = avatar
+        if not hasattr(avatar, '_parlorGameTables'):
+            avatar._parlorGameTables = set()
+        avatar._parlorGameTables.add(self.doId)
         self.acceptOnce(avatar.getDeleteEvent(), self._avatarUnexpectedExit, extraArgs=[avatar])
         self.sendUpdate('avatarSit', [avatar.doId, seatIndex])
         self.sendUpdate('setAvatarSeat', [self.getAvatarSeat()])
@@ -209,6 +213,7 @@ class DistributedGameTableAI(DistributedInteractiveAI):
 
         self.ignore(avatar.getDeleteEvent())
         self.seats[seatIndex] = None
+        avatar._parlorGameTables.discard(self.doId)
         self.sendUpdate('avatarStand', [avatar.doId, seatIndex])
         self.sendUpdate('setAvatarSeat', [self.getAvatarSeat()])
 
