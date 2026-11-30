@@ -1,7 +1,21 @@
 #!/usr/bin/env bash
-# Deploys new commits: fast-forwards the checkout to the remote branch and
-# restarts the server (Astron, UberDOG, then the AI). Does nothing when there
-# is no new commit, and refuses to deploy over local commits or changes.
+# Deploys new commits. poc-update.timer runs this every minute: when the remote
+# branch has a new commit, it moves the checkout to that commit, installs
+# requirements.txt if it changed and restarts the server (Astron, UberDOG, then
+# the AI). Without a new commit it does nothing, except keep the installed
+# updater and systemd units in step with the checkout.
+#
+# Local work never blocks a deploy, and nothing is deleted:
+# - changes to tracked files are stashed (see `git stash list`);
+# - commits that aren't on the remote branch are kept on a branch named
+#   poc-update-backup-<time>;
+# - another checked-out branch is left as it is, and the deploy branch is
+#   checked out instead;
+# - untracked files in the way of new tracked files are renamed to
+#   <file>.poc-update-<time>;
+# - files in the checkout owned by another user (say, after a `sudo git pull`)
+#   are given back to POC_USER, so git can update them.
+#
 # install.sh copies this script outside the checkout, so a missing or broken
 # checkout is cloned again instead of stopping deploys for good.
 set -euo pipefail
@@ -13,6 +27,11 @@ POC_BRANCH="${POC_BRANCH:-master}"
 POC_USER="${POC_USER:-}"
 POC_PYTHON="${POC_PYTHON:-python3}"
 POC_SERVICE="${POC_SERVICE:-poc-server.service}"
+POC_UPDATE_BIN="${POC_UPDATE_BIN:-/usr/local/sbin/poc-update}"
+POC_UNIT_DIR="${POC_UNIT_DIR:-/etc/systemd/system}"
+# Set by bootstrap.sh: only bring the checkout up to date; install.sh does the rest.
+POC_SYNC_ONLY="${POC_SYNC_ONLY:-0}"
+STAMP="$(date +%Y%m%d%H%M%S)"
 
 log() {
     echo "poc-update: $*"
@@ -26,57 +45,127 @@ as_user() {
     fi
 }
 
+# Works whoever owns the checkout, gives up on a stalled connection instead of
+# hanging (which would stop every later deploy), and can stash without a
+# configured identity.
 repo() {
-    as_user git -C "$ROOT" "$@"
+    as_user git -c safe.directory="$ROOT" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
+        -c user.name=poc-update -c user.email=poc-update@localhost -C "$ROOT" "$@"
+}
+
+# Replaces $2 with $1 if they differ. The rename keeps a running copy intact.
+replace() {
+    local src="$1" dest="$2" mode="$3"
+    if cmp -s "$src" "$dest"; then
+        rm -f "$src"
+        return 1
+    fi
+    chmod "$mode" "$src"
+    mv -f "$src" "$dest"
+}
+
+# Installs this checkout's updater and systemd units if they changed, so
+# changes to them deploy like everything else, and keeps the timer enabled.
+refresh_installed() {
+    local here="$ROOT/deploy/linux" unit changed=0
+    [ "$POC_SYNC_ONLY" != 1 ] || return 0
+    if [ -f "$here/poc-update.sh" ]; then
+        cp "$here/poc-update.sh" "$POC_UPDATE_BIN.new"
+        if replace "$POC_UPDATE_BIN.new" "$POC_UPDATE_BIN" 755; then
+            log "installed the new updater at $POC_UPDATE_BIN"
+        fi
+    fi
+    [ -n "$POC_USER" ] || return 0
+    for unit in poc-server.service poc-update.service poc-update.timer; do
+        [ -f "$here/$unit" ] || continue
+        sed -e "s|@ROOT@|$ROOT|g" -e "s|@USER@|$POC_USER|g" "$here/$unit" > "$POC_UNIT_DIR/$unit.new"
+        if replace "$POC_UNIT_DIR/$unit.new" "$POC_UNIT_DIR/$unit" 644; then
+            log "installed the new $unit"
+            changed=1
+        fi
+    done
+    if [ "$changed" = 1 ]; then
+        systemctl daemon-reload
+        # Applies a changed schedule; --no-block because this runs from the timer.
+        systemctl restart --no-block poc-update.timer
+    fi
+    systemctl is-enabled --quiet poc-update.timer || systemctl enable --quiet poc-update.timer
+    systemctl is-enabled --quiet "$POC_SERVICE" || systemctl enable --quiet "$POC_SERVICE"
+}
+
+restart_server() {
+    [ "$POC_SYNC_ONLY" != 1 ] || return 0
+    systemctl restart "$POC_SERVICE"
 }
 
 exec 9>"${POC_LOCK_FILE:-/run/lock/poc-update.lock}"
-flock -n 9 || exit 0
+if [ "$POC_SYNC_ONLY" = 1 ]; then
+    flock -w 900 9
+else
+    flock -n 9 || exit 0
+fi
 
 if [ ! -e "$ROOT/.git" ]; then
     if [ -e "$ROOT" ]; then
-        aside="$ROOT.broken-$(date +%Y%m%d%H%M%S)"
+        aside="$ROOT.broken-$STAMP"
         log "$ROOT is not a git checkout; moving it to $aside"
         mv "$ROOT" "$aside"
     fi
     log "cloning $POC_REPO_URL ($POC_BRANCH) into $ROOT"
     as_user git clone --quiet --branch "$POC_BRANCH" "$POC_REPO_URL" "$ROOT"
     log "deploying $(repo log -1 --format='%h %s')"
-    install -m 755 "$ROOT/deploy/linux/poc-update.sh" /usr/local/sbin/poc-update
-    systemctl restart "$POC_SERVICE"
+    refresh_installed
+    restart_server
     exit 0
 fi
 
-branch="$(repo symbolic-ref --quiet --short HEAD || true)"
-if [ "$branch" != "$POC_BRANCH" ]; then
-    log "checkout is on '${branch:-detached HEAD}', not $POC_BRANCH; not deploying"
-    exit 1
+if [ -n "$POC_USER" ] && [ "$(id -u)" -eq 0 ] &&
+    [ -n "$(find "$ROOT" -xdev ! -user "$POC_USER" -print -quit)" ]; then
+    log "giving $POC_USER back the files in $ROOT owned by other users"
+    chown -R "$POC_USER": "$ROOT"
 fi
 
-repo fetch --quiet "$POC_REMOTE" "$POC_BRANCH"
+repo fetch --quiet "$POC_REMOTE" "+refs/heads/$POC_BRANCH:refs/remotes/$POC_REMOTE/$POC_BRANCH"
+target="$(repo rev-parse "refs/remotes/$POC_REMOTE/$POC_BRANCH^{commit}")"
 current="$(repo rev-parse HEAD)"
-target="$(repo rev-parse FETCH_HEAD)"
-[ "$current" != "$target" ] || exit 0
-
-if ! repo merge-base --is-ancestor HEAD FETCH_HEAD; then
-    log "local commits are not on $POC_REMOTE/$POC_BRANCH; not deploying"
-    exit 1
+if [ "$current" = "$target" ]; then
+    refresh_installed
+    exit 0
 fi
+branch="$(repo symbolic-ref --quiet --short HEAD || true)"
+log "new commit $(repo log -1 --format='%h %s' "$target")"
+
 if [ -n "$(repo status --porcelain --untracked-files=no)" ]; then
-    log "the checkout has local changes; not deploying"
-    exit 1
+    repo stash push --quiet --message "poc-update $STAMP: local changes before deploying ${target:0:8}"
+    log "stashed local changes to tracked files; see: git -C $ROOT stash list"
+fi
+if [ "$branch" != "$POC_BRANCH" ]; then
+    log "the checkout is on '${branch:-detached HEAD}'; switching it to $POC_BRANCH"
+fi
+if { [ "$branch" = "$POC_BRANCH" ] || [ -z "$branch" ]; } &&
+    ! repo merge-base --is-ancestor HEAD "$target"; then
+    repo branch "poc-update-backup-$STAMP" HEAD
+    log "HEAD has commits that aren't on $POC_REMOTE/$POC_BRANCH; kept them on branch poc-update-backup-$STAMP"
 fi
 
-if ! repo diff --quiet HEAD FETCH_HEAD -- requirements.txt; then
+while IFS= read -r -d '' path; do
+    if [ -e "$ROOT/$path" ] || [ -L "$ROOT/$path" ]; then
+        log "moving the untracked $path aside to $path.poc-update-$STAMP"
+        as_user mv "$ROOT/$path" "$ROOT/$path.poc-update-$STAMP"
+    fi
+done < <(repo diff -z --name-only --no-renames --diff-filter=A HEAD "$target")
+
+if [ "$POC_SYNC_ONLY" != 1 ] && ! repo diff --quiet HEAD "$target" -- requirements.txt; then
     log "installing updated requirements"
     requirements="$(mktemp)"
     trap 'rm -f "$requirements"' EXIT
-    repo show FETCH_HEAD:requirements.txt > "$requirements"
+    repo show "$target:requirements.txt" > "$requirements"
     chmod a+r "$requirements"
     as_user "$POC_PYTHON" -m pip install --quiet -r "$requirements"
 fi
 
-repo merge --ff-only --quiet FETCH_HEAD
+repo checkout --quiet --force -B "$POC_BRANCH" "$target"
+repo branch --quiet --set-upstream-to="$POC_REMOTE/$POC_BRANCH" "$POC_BRANCH" 2>/dev/null || true
 log "deploying $(repo log -1 --format='%h %s')"
-install -m 755 "$ROOT/deploy/linux/poc-update.sh" /usr/local/sbin/poc-update
-systemctl restart "$POC_SERVICE"
+refresh_installed
+restart_server

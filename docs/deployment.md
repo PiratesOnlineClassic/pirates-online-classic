@@ -10,9 +10,11 @@
   in a row (15 seconds apart), or logs an error while still running (see
   [Errors](#errors));
 - checks the remote every minute and, when a new commit has been pushed,
-  fast-forwards the checkout, installs `requirements.txt` if it changed, and
-  restarts the server. If the checkout is missing or isn't a git checkout, it's
-  moved aside (to `pirates-online-classic.broken-<time>`) and cloned again.
+  moves the checkout to it, installs `requirements.txt` if it changed, and
+  restarts the server. Each check also installs the checkout's updater and unit
+  files if they changed and keeps the timer enabled, so changes to `deploy/linux`
+  deploy too. If the checkout is missing or isn't a git checkout, it's moved
+  aside (to `pirates-online-classic.broken-<time>`) and cloned again.
 
 Everything that has to survive a fresh clone lives next to the checkout, in the
 user's home:
@@ -34,8 +36,24 @@ curl -fsSL https://raw.githubusercontent.com/PiratesOnlineClassic/pirates-online
 ```
 
 It creates the `pirates` user (set `POC_USER` to change it), clones the game
-into its home if it isn't there, and runs `install.sh`, which sets up the rest.
-It's safe to run again.
+into its home if it isn't there or brings an existing checkout up to date with
+the latest updater, and runs `install.sh`, which sets up the rest. It's safe to
+run again.
+
+### Servers set up before deploys ran reliably
+
+Older updaters skipped every deploy once the checkout had local changes, local
+commits or another branch checked out, and didn't install newer copies of
+themselves. Repair such a server once, as root, by rerunning the bootstrap
+command above (it keeps `/etc/default/poc-server`, `~/data` and
+`~/personal.prc`). Then check that the timer is waiting less than a minute and
+that the deploy worked:
+
+```bash
+systemctl list-timers poc-update.timer
+journalctl -u poc-update -n 50
+git -C ~pirates/pirates-online-classic log -1 --oneline
+```
 
 To install from an existing checkout instead, set the server up as in
 [Setup](setup.md): a checkout owned by a normal user and your private settings
@@ -145,7 +163,15 @@ first error after each `starting` line.
 | Deploy now | `sudo systemctl start poc-update` |
 | Pause deploys | `sudo systemctl stop poc-update.timer` |
 
-A restart disconnects every player. Deploys only fast-forward the configured
-branch: if the checkout has local commits or changes to tracked files, or is on
-another branch, the deploy is skipped and logged, and the running server is left
-alone. Keep server-only settings in ignored files such as `config/personal.prc`.
+A restart disconnects every player. Deploys always move the checkout to the
+configured branch, but never throw local work away; each step is logged:
+
+- changes to tracked files are stashed (`git stash list` in the checkout);
+- commits that aren't on the remote branch are kept on a
+  `poc-update-backup-<time>` branch, and another checked-out branch is left as
+  it is;
+- untracked files in the way of new files are renamed to `<file>.poc-update-<time>`;
+- files in the checkout owned by another user, say after a `sudo git pull`, are
+  given back to the server's user.
+
+Keep server-only settings outside the checkout, in `~/personal.prc`.
