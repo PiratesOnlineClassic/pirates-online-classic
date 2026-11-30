@@ -40,7 +40,7 @@ def test_skill_rank_zero_hides_previous_upgrade_dots(monkeypatch):
     monkeypatch.setattr(builtins.base, 'localAvatar', avatar, raising=False)
     rings = {index: Mock() for index in range(10)}
     page = SimpleNamespace(
-        tabBar=Mock(), lastUserSelectedTab=None, localMods={}, skillFrames={skill: Mock()},
+        tabBar=Mock(), lastUserSelectedTab=None, skillFrames={skill: Mock()},
         dots={skill: rings}, repMeter=Mock(), unspent={}, EXCLUDED_SKILLS=[],
         MAX_UPGRADE_DOTS=5, dataChanged=True, setRep=Mock(),
         getUnspent=lambda: InventoryType.UnspentCutlass,
@@ -52,29 +52,38 @@ def test_skill_rank_zero_hides_previous_upgrade_dots(monkeypatch):
             patch.object(skill_page_module.RadialMenu, 'PassiveSkills', return_value=[]), \
             patch.object(skill_page_module.Freebooter, 'getPaidStatus', return_value=True):
         skill_page_module.SkillPage.update(page, InventoryType.CutlassRep)
+        assert page.createFrame.call_args.args[1] == 1
         for dot in rings.values():
             dot.hide.assert_called_once()
         quantities[skill] = 3
         skill_page_module.SkillPage.update(page, InventoryType.CutlassRep)
+        assert page.createFrame.call_args.args[1] == 3
         for index in range(5):
             rings[index].show.assert_called_once()
         for index in (5, 6):
             rings[index].show.assert_called_once()
 
 
-def test_confirmed_skill_update_releases_optimistic_rank(monkeypatch):
+def test_skill_spend_waits_for_inventory_updates(monkeypatch):
     skill = InventoryType.CutlassSweep
-    inventory = SimpleNamespace(getStackQuantity=Mock(return_value=2))
-    monkeypatch.setattr(builtins, 'localAvatar',
-                        SimpleNamespace(getInventory=lambda: inventory), raising=False)
-    page = SimpleNamespace(localMods={skill: 3}, currentRep=InventoryType.CutlassRep,
-                           dataChanged=False, update=Mock())
+    inventory = SimpleNamespace(
+        getStackQuantity=lambda item: {skill: 2, InventoryType.UnspentCutlass: 1}.get(item, 0),
+        getStackLimit=Mock(return_value=6))
+    avatar = SimpleNamespace(
+        getInventory=lambda: inventory, getDoId=lambda: 1,
+        style=SimpleNamespace(tutorial=1000), spendSkillPoint=Mock())
+    monkeypatch.setattr(builtins, 'localAvatar', avatar, raising=False)
+    monkeypatch.setattr(builtins.base, 'localAvatar', avatar, raising=False)
+    button = Mock()
+    page = SimpleNamespace(
+        currentRep=InventoryType.CutlassRep, skillFrames={skill: button},
+        getUnspent=lambda: InventoryType.UnspentCutlass, _SkillPage__handleFreeDialog=Mock())
 
-    skill_page_module.SkillPage.updateSkillUnlock(page, skill)
-    assert page.localMods[skill] == 3
-    inventory.getStackQuantity.return_value = 3
-    skill_page_module.SkillPage.updateSkillUnlock(page, skill)
-    assert skill not in page.localMods
+    with patch.object(skill_page_module.Freebooter, 'getPaidStatus', return_value=True):
+        skill_page_module.SkillPage.addPoint(page, skill)
+
+    avatar.spendSkillPoint.assert_called_once_with(skill)
+    button.setSkillRank.assert_not_called()
 
 
 def test_grenade_skill_inventory_events_refresh_the_gui():

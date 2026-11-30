@@ -43,7 +43,6 @@ class SkillPage(InventoryPage.InventoryPage):
         self.lastUserSelectedTab = None
         self.dataChanged = True
         self.spentDialog = None
-        self.localMods = {}
         ornament = loader.loadModel('models/gui/gui_skill_window')
         ornament.find('**/pPlane81').detachNode()
         ornament.find('**/pPlane83').detachNode()
@@ -153,8 +152,6 @@ class SkillPage(InventoryPage.InventoryPage):
         self.repMeter.update(inv.getReputation(repId))
         unSpentId = self.getUnspent()
         amt = inv.getStackQuantity(unSpentId)
-        if unSpentId in self.localMods:
-            amt = self.localMods[unSpentId]
         self.unspent['text'] = PLocalizer.SkillPageUnspentPoints % amt
         if amt > 0:
             self.unspent['text_fg'] = (0.8, 1, 0.8, 1)
@@ -179,8 +176,6 @@ class SkillPage(InventoryPage.InventoryPage):
         count = 0
         for skill in totalComboSkills:
             skillPts = inv.getStackQuantity(skill)
-            if skill in self.localMods:
-                skillPts = self.localMods[skill]
             showIcon = skill in comboSkills or skillPts > 0
             freeLock = False
             if not Freebooter.getPaidStatus(base.localAvatar.getDoId()):
@@ -203,8 +198,6 @@ class SkillPage(InventoryPage.InventoryPage):
         count = 0
         for skill in totalActiveSkills:
             skillPts = inv.getStackQuantity(skill)
-            if skill in self.localMods:
-                skillPts = self.localMods[skill]
             xMod, yMod = self.ringOffset(count)
             xMod *= 0.9
             yMod *= 0.9
@@ -234,8 +227,6 @@ class SkillPage(InventoryPage.InventoryPage):
         count = 0
         for skill in totalPassiveSkills:
             skillPts = inv.getStackQuantity(skill)
-            if skill in self.localMods:
-                skillPts = self.localMods[skill]
             showIcon = skill in passiveSkills or skillPts > 0
             freeLock = False
             if not Freebooter.getPaidStatus(base.localAvatar.getDoId()):
@@ -313,14 +304,10 @@ class SkillPage(InventoryPage.InventoryPage):
                 messenger.send('skillImprovementAttempted')
         unSpentId = self.getUnspent()
         unSp = inv.getStackQuantity(unSpentId)
-        if unSpentId in self.localMods:
-            unSp = self.localMods[unSpentId]
         if unSp < 1:
             return
         if inv.getStackLimit(skillId):
             curAmt = inv.getStackQuantity(skillId)
-            if skillId in self.localMods:
-                curAmt = self.localMods[skillId]
             if curAmt > 5:
                 return
             else:
@@ -353,9 +340,6 @@ class SkillPage(InventoryPage.InventoryPage):
                 return
         messenger.send('skillImprovementAttempted')
         localAvatar.spendSkillPoint(skillId)
-        self.localMods[skillId] = curAmt
-        self.localMods[unSpentId] = unSp - 1
-        self.skillFrames[skillId].setSkillRank(curAmt - 1)
 
     def createFrame(self, skillId, skillPts, upgradeMode=0, freeLock=False, showIcon=True):
         skillRank = max(0, skillPts - 1)
@@ -396,16 +380,10 @@ class SkillPage(InventoryPage.InventoryPage):
         return self.currentRep
 
     def updateUnspent(self, category, value):
-        if category in self.localMods:
-            del self.localMods[category]
         self.dataChanged = True
         self.update(self.currentRep)
 
     def updateSkillUnlock(self, skillId):
-        inventory = localAvatar.getInventory()
-        if inventory and skillId in self.localMods and \
-                inventory.getStackQuantity(skillId) == self.localMods[skillId]:
-            del self.localMods[skillId]
         self.dataChanged = True
         self.update(self.currentRep)
 

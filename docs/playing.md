@@ -31,7 +31,7 @@ aiming does not itself fire a shot. Grenade charging and wand spell charging
 and fizzles are also visible to nearby players. Switching cannon ammunition
 starts a reload before the next shot. Switching weapons or ammunition cancels
 the current charge; after an interruption, a held attack must charge again.
-Trainer skill resets take effect when the server confirms the transaction.
+Skill training and trainer skill resets appear when server inventory updates arrive.
 On the weapons page, **Ammunition** shows stored ammunition and learned finite
 ammunition types, including current stock and pouch-adjusted capacity. Some
 attacks use unlimited ammunition regardless of stored stock.

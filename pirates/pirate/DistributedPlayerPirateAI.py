@@ -946,6 +946,11 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
 
         return None, None
 
+    def rejectSkillPoint(self):
+        self.air.systemMessage(
+            'Unable to train that skill. Check your available skill points and try again.',
+            self.GetPuppetConnectionChannel(self.doId))
+
     def spendSkillPoint(self, skillId):
         if not self._isSenderSelf('spendSkillPoint', skillId=skillId):
             return
@@ -955,6 +960,7 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
             self.notify.debug('Cannot spend skill point %d for avatar %d, '
                 'no inventory present' % (skillId, self.doId))
 
+            self.rejectSkillPoint()
             return
 
         repId, unspentId = self.getSkillTrack(skillId)
@@ -962,6 +968,7 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
             self.notify.debug('Cannot spend skill point for skill %d,'
                 'has no unspent category!' % skillId)
 
+            self.rejectSkillPoint()
             return
 
         unspentStackQuantity = inventory.getStackQuantity(unspentId)
@@ -972,6 +979,7 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
             self.notify.debug('Cannot update stack %d, player has no skill points; unspentStackQuantity=%d!' % (
                 unspentId, unspentStackQuantity))
 
+            self.rejectSkillPoint()
             return
 
         # skills are unlocked by leveling up the weapon, a skill that has
@@ -980,6 +988,7 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
             self.notify.debug('Cannot update stack %d, skill %d is not unlocked!' % (
                 unspentId, skillId))
 
+            self.rejectSkillPoint()
             return
 
         # check to see if the player can purchase anymore stacks
@@ -988,6 +997,7 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
             self.notify.debug('Cannot update stack %d, stack limit reached; skillQuantity=%d, skillLimit=5' % (
                 unspentId, skillQuantity))
 
+            self.rejectSkillPoint()
             return
 
         # in the tutorial a new pirate is shown how to train Sweep, the first
@@ -997,6 +1007,7 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
             self.notify.debug('Cannot update stack %d, skill %d trained before Sweep in the tutorial!' % (
                 unspentId, skillId))
 
+            self.rejectSkillPoint()
             return
 
         # freebooters may only train the skills free to use, up to a
@@ -1006,6 +1017,7 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
             self.notify.debug('Cannot update stack %d, freebooter %d may not train skill %d; skillQuantity=%d!' % (
                 unspentId, self.doId, skillId, skillQuantity))
 
+            self.rejectSkillPoint()
             return
 
         # combo skills must be learned in the order they are chained...
@@ -1013,6 +1025,7 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
             self.notify.debug('Cannot update stack %d, previous combo skill %d was never learned!' % (
                 unspentId, skillId - 1))
 
+            self.rejectSkillPoint()
             return
 
         # update the player's skill quantity and their skill

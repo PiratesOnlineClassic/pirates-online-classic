@@ -130,6 +130,7 @@ def makePlayer(doId=100, stacks=None, hp=100, maxHp=100, mojo=50, maxMojo=100, s
     player.sendUpdateToAvatarId = Mock()
     player.gameFSM = Mock(getCurrentOrNextState=Mock(return_value=state))
     player.air = SimpleNamespace(getAvatarIdFromSender=Mock(return_value=doId), logPotentialHacker=Mock(),
+        systemMessage=Mock(),
         battleMgr=Mock(getModifiedRechargeTime=Mock(return_value=50.0)),
         inventoryManager=Mock(getInventory=Mock(return_value=player.inventory)))
     return player
@@ -289,6 +290,31 @@ class RegenerationTests(unittest.TestCase):
 
 
 class SkillPointTests(unittest.TestCase):
+
+    def test_rejected_skill_spend_notifies_owner(self):
+        for stacks in (
+                {InventoryType.UnspentCutlass: 1, InventoryType.CutlassSweep: 6},
+                {InventoryType.UnspentCutlass: 0, InventoryType.CutlassSweep: 2},
+                {InventoryType.UnspentCutlass: 1, InventoryType.CutlassSweep: 0}):
+            with self.subTest(stacks=stacks):
+                player = makePlayer(stacks=stacks)
+                player.spendSkillPoint(InventoryType.CutlassSweep)
+                player.air.systemMessage.assert_called_once()
+                message, channel = player.air.systemMessage.call_args.args
+                self.assertIn('skill', message)
+                self.assertEqual(channel, player.GetPuppetConnectionChannel(player.doId))
+                self.assertEqual(player.inventory.stacks, stacks)
+
+    def test_skill_spend_message_only_sent_for_owner_rejection(self):
+        player = makePlayer(stacks={InventoryType.UnspentCutlass: 1, InventoryType.CutlassSweep: 2})
+        player.air.getAvatarIdFromSender.return_value = player.doId + 1
+        player.spendSkillPoint(InventoryType.CutlassSweep)
+        player.air.systemMessage.assert_not_called()
+
+        player.air.getAvatarIdFromSender.return_value = player.doId
+        player.spendSkillPoint(InventoryType.CutlassSweep)
+        self.assertEqual(player.inventory.getStackQuantity(InventoryType.CutlassSweep), 3)
+        player.air.systemMessage.assert_not_called()
 
     def test_combo_skills_are_learned_in_order(self):
         player = makePlayer(stacks={InventoryType.UnspentCutlass: 2, InventoryType.CutlassSlash: 1,
