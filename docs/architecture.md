@@ -98,8 +98,10 @@ the server's `PLocalizer` language (currently only English is shipped). The
 existing trade rejection fields and the lookout failure's restart flag are
 unchanged, so released clients keep processing state updates while displaying
 the new notices. On a rejected offer, the AI also resends the authoritative
-offer to its owner to undo older clients' optimistic edits. A rebuilt client
-handles trade rejection events locally and avoids mutating that cached offer.
+offer to its owner to undo older clients' optimistic edits. The server is the
+sole source of trade rejection notices; a rebuilt client only resets its
+pending offer and avoids mutating that cached offer. Deploy the server first:
+older servers do not send these notices to rebuilt clients.
 
 ## The AI
 
