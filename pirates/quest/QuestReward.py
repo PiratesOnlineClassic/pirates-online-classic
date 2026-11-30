@@ -400,7 +400,7 @@ class WandUpgradeReward(QuestReward):
         if self.amount in PLocalizer.InventoryTypeNames:
             return PLocalizer.InventoryTypeNames.get(self.amount)
         else:
-            return PLocalizer.DollRewardDesc
+            return PLocalizer.StaffRewardDesc
 
 
 class DaggerReward(QuestReward):
