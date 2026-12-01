@@ -19,9 +19,11 @@ class DistributedFormation(DistributedSmoothNode.DistributedSmoothNode, FSM.FSM)
         self.setupCollisions()
 
     def disable(self):
-        DistributedSmoothNode.DistributedSmoothNode.disable(self)
-        self.cleanupCollisions()
+        # the smoother is gone once DistributedSmoothNode is disabled, so a fleet that
+        # sails out of view while formed has to stop smoothing first:
         self.stopSmooth()
+        self.cleanupCollisions()
+        DistributedSmoothNode.DistributedSmoothNode.disable(self)
     
     def setState(self, stateName, timeStamp):
         print('DistributedFormation.setState %s' % stateName)

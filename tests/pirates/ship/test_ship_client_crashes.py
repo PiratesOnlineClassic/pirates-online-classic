@@ -13,6 +13,7 @@ with patch.object(builtins.loader, 'loadModel', MagicMock()), \
         patch.object(WeaponGlobals, 'getAttackHullHP', Mock(return_value=0)), \
         patch.object(WeaponGlobals, 'getAttackSailHP', Mock(return_value=0)):
     from pirates.ship.DistributedShip import DistributedShip
+    from pirates.ship.DistributedFormation import DistributedFormation
     from pirates.pvp.SiegeManager import SiegeManager
 
 
@@ -33,6 +34,31 @@ class ShipWakeTests(unittest.TestCase):
                 ship = self.makeShip()
                 ship.createWake()
                 self.assertIsNone(ship.wake)
+
+
+class FormationDisableTests(unittest.TestCase):
+
+    def test_disable_while_formed_stops_smoothing_first(self):
+        # a fleet sailing out of view is disabled while it is still smoothing,
+        # DistributedSmoothNode.disable deletes the smoother stopSmooth needs:
+        from direct.distributed.DistributedSmoothNode import DistributedSmoothNode
+
+        formation = DistributedFormation.__new__(DistributedFormation)
+        formation.doId = 100000262
+        formation.cSphere = None
+        formation.cSphereNodePath = None
+        formation.smoothStarted = 1
+        formation.smoother = Mock()
+        formation.isLocal = lambda: False
+        formation.taskName = lambda name: '%s-%d' % (name, formation.doId)
+
+        def disable(node):
+            del node.smoother
+
+        with patch.object(DistributedSmoothNode, 'disable', disable):
+            formation.disable()
+
+        self.assertEqual(formation.smoothStarted, 0)
 
 
 class SiegeManagerDeleteTests(unittest.TestCase):
