@@ -843,6 +843,17 @@ class GameFSMShipAITests(_TaskPatchedTestCase):
         self.assertAlmostEqual(abs(self.ship.getH()), turnRates[0] * fsm.MovePeriod, places=3)
         self.assertAlmostEqual(self.ship.getPos().length(), speeds[1] * fsm.MovePeriod, places=3)
 
+    def test_ai_speeds_are_kept_within_the_hull_top_speed(self):
+        # the AI speed table has a war frigate chasing at 125, faster than the 96 it's hull sails at:
+        fsm = self.makeShips()
+        self.ship.shipClass = ShipGlobals.SKEL_DEATH_OMEN
+        speeds, turnRates = ShipGlobals.getAIShipSpeed(ShipGlobals.SKEL_DEATH_OMEN)
+        hullMaxSpeed = ShipGlobals.getHullStats(ShipGlobals.SKEL_DEATH_OMEN)['maxSpeed']
+        self.assertGreater(speeds[2], hullMaxSpeed)
+
+        self.assertAlmostEqual(fsm._getShipSpeed(combatMode=True), hullMaxSpeed)
+        self.assertAlmostEqual(fsm._getShipSpeed(), hullMaxSpeed * speeds[1] / speeds[2])
+
     def test_ship_sails_in_ocean_grid_space_from_a_cell_origin(self):
         # like DistributedNodeAI.setLocation, the ship sits under the cell origin of
         # it's grid zone, so it's own position is relative to that cell...

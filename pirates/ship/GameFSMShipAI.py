@@ -171,6 +171,15 @@ class GameFSMShipAI(FSM.FSM):
         if not speeds or not turnRates:
             speeds, turnRates = self.DefaultSpeeds
 
+        # the AI speed table has ships chasing faster than their hull can sail, so it is
+        # scaled down to keep a ship's fastest AI speed within the hull's top speed, the
+        # same top speed a player sailing that hull gets:
+        hullStats = ShipGlobals.getHullStats(self.ship.shipClass)
+        hullMaxSpeed = hullStats.get('maxSpeed') if hullStats else None
+        if hullMaxSpeed and speeds[2] > hullMaxSpeed:
+            scale = hullMaxSpeed / speeds[2]
+            speeds = [speed * scale for speed in speeds]
+
         return speeds, turnRates
 
     def _getShipSpeed(self, combatMode=False):
