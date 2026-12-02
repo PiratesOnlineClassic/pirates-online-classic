@@ -57,7 +57,8 @@ class TouchControlsTests(unittest.TestCase):
         self.window = SimpleNamespace(getXSize=lambda: 2778, getYSize=lambda: 1284,
                                       getProperties=lambda: self.properties)
         self.game = SimpleNamespace(state='LandRoam', isInTransition=lambda: False)
-        self.gui = SimpleNamespace(state='Interface', ignoreAllKeys=False)
+        self.gui = SimpleNamespace(state='Interface', ignoreAllKeys=False,
+                                   combatTray=SimpleNamespace(triggerSkillTraySkill=Mock()))
         self.avatar = SimpleNamespace(gameFSM=self.game, guiMgr=self.gui,
                                       cameraFSM=SimpleNamespace(getCurrentCamera=lambda: None))
         for name, value in (('DirectFrame', FakeFrame),
@@ -119,6 +120,12 @@ class TouchControlsTests(unittest.TestCase):
         self.controls._end(1, 0, 0)
         self.assertFalse(self.inputState.isSet('forward'))
         self.assertEqual(self.controls.frames['move'].options['pos'], (homeX, 0, homeZ))
+
+    def test_tap_far_from_the_stick_does_not_start_movement(self):
+        x, y = self.position('move', dx=-0.2, dz=-0.55)
+        self.controls._begin(1, x, y)
+        self.assertEqual(self.controls.touches[1][0], 'swipe')
+        self.assertFalse(any(self.inputState.isSet(name) for name in self.controls.STICK_INPUTS))
 
     def test_mostly_forward_push_does_not_turn(self):
         self.controls._begin(1, *self.position('move', dx=0.04, dz=0.12))
@@ -527,7 +534,7 @@ class TouchControlsTests(unittest.TestCase):
             'Emote': ({'move', 'look', 'jump', 'chat'}, None),
             'WaterRoam': ({'move', 'look', 'use', 'chat'}, None),
             'WaterTreasureRoam': ({'move', 'look', 'use', 'chat'}, None),
-            'ShipPilot': ({'move', 'look', 'back', 'chat'}, None),
+            'ShipPilot': ({'move', 'look', 'jump', 'use', 'back', 'chat'}, None),
             'Cannon': ({'move', 'look', 'action', 'back', 'chat'}, 'FIRE'),
         }
         self.assertEqual(set(expected), set(self.controls.ACTIVE_STATES))
@@ -538,6 +545,20 @@ class TouchControlsTests(unittest.TestCase):
             self.assertEqual(shown, names, state)
             if label:
                 self.assertEqual(self.controls.frames['action'].options['text'], label)
+        self.assertEqual(self.controls.frames['look'].options['text'], 'AIM')
+
+    def test_ship_helm_has_separate_port_and_starboard_broadside_buttons(self):
+        from pirates.uberdog.UberDogGlobals import InventoryType
+
+        self.setState('ShipPilot')
+        with patch.object(TouchControls.messenger, 'send'):
+            self.controls._begin(1, *self.position('jump'))
+            self.controls._begin(2, *self.position('use'))
+        self.assertEqual(self.controls.frames['jump'].options['text'], 'PORT')
+        self.assertEqual(self.controls.frames['use'].options['text'], 'STBD')
+        self.gui.combatTray.triggerSkillTraySkill.assert_has_calls([
+            unittest.mock.call(InventoryType.SailBroadsideLeft),
+            unittest.mock.call(InventoryType.SailBroadsideRight)])
 
     def test_hidden_button_is_not_pressed_and_tap_becomes_swipe(self):
         self.setState('WaterRoam')

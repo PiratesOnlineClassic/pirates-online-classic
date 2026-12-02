@@ -41,6 +41,7 @@ class MapPage(InventoryPage.InventoryPage):
     
     def show(self, *args, **kwargs):
         super(self.__class__, self).show(*args, **kwargs)
+        self.shardPanel.hideIfShown()
         self.switchMode(self.mode, True)
     
     def slideOpenCallback(self):

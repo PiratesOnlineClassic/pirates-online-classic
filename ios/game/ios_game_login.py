@@ -55,7 +55,7 @@ def check_for_update(fetch, alert, open_url, version):
     current = version_tuple(version)
     latest = version_tuple(info.get("version", ""))
     minimum = version_tuple(info.get("minimumVersion", ""))
-    install = info.get("installUrl", "")
+    install = info.get("pageUrl") or info.get("installUrl", "")
     if current is None or not install:
         return
     required = minimum is not None and current < minimum
@@ -64,10 +64,10 @@ def check_for_update(fetch, alert, open_url, version):
     shown = info.get("version") or "a newer version"
     while True:
         if required:
-            alert("Update Required", f"Version {shown} is required to keep playing. Tap Update, "
-                  "then Install when iOS asks.", ["Update"])
-        elif alert("Update Available", f"Version {shown} is ready to install. Tap Update, then "
-                   "Install when iOS asks.", ["Update", "Later"]) == 1:
+            alert("Update Required", f"Version {shown} is required to keep playing. Tap Update "
+                  "to open the install options.", ["Update"])
+        elif alert("Update Available", f"Version {shown} is ready. Tap Update to open the "
+                   "install options.", ["Update", "Later"]) == 1:
             return
         open_url(install)
         if not required:

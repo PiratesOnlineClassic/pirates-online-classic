@@ -48,6 +48,7 @@ class TouchControls(DirectObject):
     # Touches in this lower-left zone (fraction of screen width, height above
     # the screen's bottom edge) start a floating stick under the finger...
     MOVE_ZONE = (0.4, 1.2)
+    MOVE_ZONE_RADIUS = 0.34
     # ...except on the chat button strip at the safe bottom-left corner.
     CHAT_BAR_ZONE = (0.25, 0.16)
     # HUD scale range the layout follows (Options > GUI scale).
@@ -70,7 +71,7 @@ class TouchControls(DirectObject):
         'Emote': ('walk', ('move', 'look', 'jump', 'chat')),
         'WaterRoam': ('walk', ('move', 'look', 'use', 'chat')),
         'WaterTreasureRoam': ('walk', ('move', 'look', 'use', 'chat')),
-        'ShipPilot': ('ship', ('move', 'look', 'back', 'chat')),
+        'ShipPilot': ('ship', ('move', 'look', 'jump', 'use', 'back', 'chat')),
         'Cannon': ('cannon', ('move', 'look', 'action', 'back', 'chat')),
     }
     ACTIVE_STATES = frozenset(MODES)
@@ -248,6 +249,9 @@ class TouchControls(DirectObject):
             if touch[0] != 'swipe' and touch[0] not in self.visible:
                 self._end(pointer, 0, 0)
         self.frames['action']['text'] = self.ACTION_LABELS.get(state, self.AREAS['action'][4])
+        self.frames['look']['text'] = 'AIM' if state == 'Cannon' else self.AREAS['look'][4]
+        self.frames['jump']['text'] = 'PORT' if state == 'ShipPilot' else self.AREAS['jump'][4]
+        self.frames['use']['text'] = 'STBD' if state == 'ShipPilot' else self.AREAS['use'][4]
         self._showFrames()
 
     def _setActive(self, active):
@@ -292,7 +296,9 @@ class TouchControls(DirectObject):
         held = {touch[0] for touch in self.touches.values()}
         _, left, bottom, _ = self.context[3]
         scale = self.uiScale
-        if (not candidates and 'move' in self.visible and 'move' not in held
+        moveX, moveZ = self.centers['move']
+        inStickZone = math.hypot(px - moveX, pz - moveZ) <= self.MOVE_ZONE_RADIUS
+        if (not candidates and inStickZone and 'move' in self.visible and 'move' not in held
                 and px <= width * self.MOVE_ZONE[0] and pz <= self.MOVE_ZONE[1] * scale
                 and not (px <= left + self.CHAT_BAR_ZONE[0] * scale
                          and pz <= bottom + self.CHAT_BAR_ZONE[1] * scale)):
@@ -312,9 +318,21 @@ class TouchControls(DirectObject):
             self.frames['move'].setPos(*self._framePos('move', cx, cz))
             self._moveStick(px - cx, pz - cz)
         elif name == 'jump':
-            self._setInput('jump', True)
+            if self.state == 'ShipPilot':
+                self._fireBroadside('port')
+            else:
+                self._setInput('jump', True)
+        elif name == 'use' and self.state == 'ShipPilot':
+            self._fireBroadside('starboard')
         elif name in self.BUTTON_EVENTS:
             messenger.send(self.BUTTON_EVENTS[name])
+
+    def _fireBroadside(self, side):
+        from pirates.uberdog.UberDogGlobals import InventoryType
+
+        skill = (InventoryType.SailBroadsideLeft if side == 'port'
+                 else InventoryType.SailBroadsideRight)
+        self.avatar.guiMgr.combatTray.triggerSkillTraySkill(skill)
 
     def _framePos(self, name, cx, cz):
         if self.AREAS[name][0] == 'left':
@@ -431,9 +449,10 @@ class TouchControls(DirectObject):
             self._moveStick(0, 0)
             self.stickCenter = self.centers['move']
             self.frames['move'].setPos(*self._framePos('move', *self.stickCenter))
-        elif touch[0] == 'jump':
+        elif touch[0] == 'jump' and self.state != 'ShipPilot':
             self._setInput('jump', False)
-        elif touch[0] in self.BUTTON_EVENTS:
+        elif touch[0] in self.BUTTON_EVENTS and not (
+                touch[0] == 'use' and self.state == 'ShipPilot'):
             messenger.send(self.BUTTON_EVENTS[touch[0]] + '-up')
 
     def _releaseAll(self):

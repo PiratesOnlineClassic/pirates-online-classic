@@ -50,6 +50,7 @@ class SignInTests(unittest.TestCase):
 
 class UpdateTests(unittest.TestCase):
     INSTALL = "itms-services://?action=download-manifest&url=x"
+    PAGE = "https://www.piratesclassic.online/ios"
 
     def run_check(self, info, choices, version="1.0.0"):
         alerts, opened = [], []
@@ -68,22 +69,25 @@ class UpdateTests(unittest.TestCase):
         return alerts, opened, result[0]
 
     def test_up_to_date_or_unreachable_keeps_playing_silently(self):
-        for info in ({"version": "1.0.0", "installUrl": self.INSTALL}, {"version": "", "installUrl": ""}):
+        for info in ({"version": "1.0.0", "installUrl": self.INSTALL, "pageUrl": self.PAGE},
+                     {"version": "", "installUrl": ""}):
             self.assertEqual(self.run_check(info, []), ([], [], "returned"))
         login.check_for_update(lambda: (_ for _ in ()).throw(OSError()), None, None, "1.0.0")
 
     def test_newer_build_is_offered_and_can_wait(self):
-        info = {"version": "1.0.2", "minimumVersion": "1.0.0", "installUrl": self.INSTALL}
+        info = {"version": "1.0.2", "minimumVersion": "1.0.0", "installUrl": self.INSTALL,
+                "pageUrl": self.PAGE}
         self.assertEqual(self.run_check(info, [1]), ([("Update Available", ["Update", "Later"])], [], "returned"))
         alerts, opened, result = self.run_check(info, [0])
-        self.assertEqual((opened, result), ([self.INSTALL], "returned"))
+        self.assertEqual((opened, result), ([self.PAGE], "returned"))
 
     def test_below_minimum_never_lets_the_game_start(self):
-        info = {"version": "1.2.0", "minimumVersion": "1.1.0", "installUrl": self.INSTALL}
+        info = {"version": "1.2.0", "minimumVersion": "1.1.0", "installUrl": self.INSTALL,
+                "pageUrl": self.PAGE}
         alerts, opened, result = self.run_check(info, [0, 0])
         self.assertEqual(result, "blocked")
         self.assertEqual(alerts[0], ("Update Required", ["Update"]))
-        self.assertEqual(opened, [self.INSTALL, self.INSTALL])
+        self.assertEqual(opened, [self.PAGE, self.PAGE])
 
 
 if __name__ == "__main__":

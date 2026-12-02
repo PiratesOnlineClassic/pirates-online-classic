@@ -123,9 +123,13 @@ class PiratesBase(OTPBase):
                 break
         
         options.automaticGrapghicsApiSelection(base.pipe)
-        if use_recommended_options:
+        # Desktop GPU recommendations turn off the GLES2 shaders used for sky and water.
+        if use_recommended_options and sys.platform != 'ios':
             options.recommendedOptions(base.pipe, False)
             options.log('Recommended Game Options')
+        if sys.platform == 'ios':
+            options.shader = 1
+            options.runtime()
         
         overwrite_options = True
         options.verifyOptions(base.pipe, overwrite_options)
