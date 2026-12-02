@@ -164,17 +164,18 @@ class CannonCamera(CameraMode.CameraMode, NodePath, ParamObj):
             dx *= dt
             dy *= dt
             self.keyboardDelta = (dx, dy)
-            self.__moveCamera(dx, dy)
+            self.adjustAim(dx, dy)
         return Task.cont
 
     def _mouseUpdateTask(self, task):
         if 1:
             dx, dy = self.mouseDelta
-            self.__moveCamera(dx, dy)
+            self.adjustAim(dx, dy)
 
         return Task.cont
 
-    def __moveCamera(self, dx, dy):
+    def adjustAim(self, dx, dy):
+        """Apply window-pixel deltas using the existing aim limits and inversion."""
         if base.options.mouse_look:
             dy = -dy
         ship = self.cannonProp.ship

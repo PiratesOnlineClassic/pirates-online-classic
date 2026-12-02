@@ -25,18 +25,34 @@ class PrepareTests(unittest.TestCase):
         good_renderer = '_supports_bgr = has_extension("GL_EXT_texture_format_BGRA8888");'
         old_renderer = (good_renderer[:-1] +
                         ' || has_extension("GL_APPLE_texture_format_BGRA8888");')
-        good_pointer = "_pointers[id] = data;\npointer.set_pressure(0.0);\npointer.set_phase(PointerPhase::ended);"
+        good_pointer = ("_pointers[id] = data;\npointer.set_pressure(0.0);\n"
+                        "pointer.set_phase(PointerPhase::ended);\npointer.set_in_window(false);")
+        good_pointer_data = ("public:\n  INLINE bool get_primary() const;\nPUBLISHED:\n"
+                             "  INLINE double get_x() const;\n  INLINE double get_y() const;\n"
+                             "  INLINE bool get_in_window() const;\n")
+        good_touch = ('"poc-touch-begin"\n"poc-touch-cancel"\n'
+                      'UIApplicationWillResignActiveNotification\n')
         good_direct = "        len = p.rawUnpackUint16() // 4\n"
+        good_selection = "        if base.direct:\n        elif base.direct:\n"
         digest = hashlib.sha256(b"python").hexdigest()
 
-        def verify(cache, renderer, target="simulator", pointer=good_pointer, direct=good_direct):
+        def verify(cache, renderer, target="simulator", pointer=good_pointer,
+                   direct=good_direct, touch=good_touch, pointer_data=good_pointer_data,
+                   selection=good_selection):
             def read_text(path, *args, **kwargs):
                 if path.name == "CMakeCache.txt":
                     return cache
+                if path.name == "pointerData.h":
+                    return pointer_data
                 if path.name == "glGraphicsStateGuardian_src.cxx":
                     return renderer
                 if path.name == "inputDevice.cxx":
                     return pointer
+                if path.name == "eaglGraphicsWindow.mm":
+                    return touch
+                if path.name == "DirectSelection.py":
+                    self.assertEqual(path.parent.parent.parent.name, target)
+                    return selection
                 if path.name == "DistributedObject.py":
                     self.assertEqual(path.parent.parent.parent.name, target)
                     return direct
@@ -58,10 +74,30 @@ class PrepareTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pointer event"):
             verify(good_cache, good_renderer, pointer=good_pointer.replace(
                 "pointer.set_phase(PointerPhase::ended);", ""))
+        unpublished = good_pointer_data.replace("PUBLISHED:\n", "").replace(
+            "public:\n", "PUBLISHED:\npublic:\n")
+        for pointer_data, pointer in (
+                (unpublished, good_pointer),
+                (good_pointer_data.replace("get_in_window", "get_primary"), good_pointer),
+                (good_pointer_data, good_pointer.replace("pointer.set_in_window(false);", ""))):
+            with self.subTest(pointer_data=pointer_data, pointer=pointer):
+                with self.assertRaisesRegex(ValueError, "getInWindow"):
+                    verify(good_cache, good_renderer, pointer=pointer, pointer_data=pointer_data)
+        for marker in ('"poc-touch-begin"', '"poc-touch-cancel"',
+                       "UIApplicationWillResignActiveNotification"):
+            with self.subTest(missing_touch_marker=marker):
+                with self.assertRaisesRegex(ValueError, "EAGL multitouch"):
+                    verify(good_cache, good_renderer, touch=good_touch.replace(marker, ""))
         with self.assertRaisesRegex(ValueError, "auto-interest"):
             verify(good_cache, good_renderer, direct=good_direct.replace("//", "/"))
         with self.assertRaisesRegex(ValueError, "auto-interest"):
             verify(good_cache, good_renderer, direct="        # " + good_direct.lstrip())
+        # Panda's iOS pin still reads the unset `direct` builtin, so every
+        # in-world mouse1/touch target pick raised NameError and ended the game.
+        with self.assertRaisesRegex(ValueError, "DirectSelection"):
+            verify(good_cache, good_renderer, selection=good_selection.replace("base.direct", "direct"))
+        with self.assertRaisesRegex(ValueError, "DirectSelection"):
+            verify(good_cache, good_renderer, selection=good_selection + "        if direct:\n")
         with self.assertRaisesRegex(ValueError, "strict TLS"):
             verify(good_cache.replace("-DPANDA_IOS_STRICT_TLS=1", ""), good_renderer)
         with self.assertRaisesRegex(ValueError, "iphonesimulator"):
@@ -139,6 +175,15 @@ class PrepareTests(unittest.TestCase):
             prepare.stage_audio(source, dest, prc)
         copy.assert_not_called()
         prc.write_text.assert_not_called()
+
+    def test_server_host_rejects_values_that_are_not_plain_hosts(self):
+        self.assertEqual(prepare.server_host("192.168.1.75"), "192.168.1.75")
+        self.assertEqual(prepare.server_host("dev-mac.local"), "dev-mac.local")
+        for value in ("", "-host", "host:6667", "a;b", "a b", "http://host"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "server host"):
+                prepare.server_host(value)
+        with self.assertRaisesRegex(ValueError, "server host"):
+            prepare.stage(Path("/nonexistent"), *[Path("/nonexistent")] * 5, server="a;b")
 
     def test_rejects_existing_and_in_tree_workspaces(self):
         args = [Path("/nonexistent")] * 5

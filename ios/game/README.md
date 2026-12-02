@@ -8,8 +8,11 @@ build to a remote server or use real credentials. The account name is fixed
 to `ios-simulator-smoke`.
 
 The host runs CPython and Panda on the UIKit main thread and experimentally
-pumps the UIKit run loop from Panda. Touch input, lifecycle, audible output, production
-authentication, certificates and real network play are not established.
+pumps the UIKit run loop from Panda. Each frame drains every pending UIKit
+source (bounded per frame), so touch moves arrive live rather than one per
+frame lagging behind the finger. Physical-device touch input, lifecycle,
+audible output, production authentication, certificates and real network play
+are not established.
 An isolated simulator retry crashed in `EAGLGraphicsWindow::open_window`;
 startup is not yet reliable.
 The host pauses Panda's frame loop while UIKit reports the application
@@ -17,6 +20,10 @@ inactive, continuing to pump UIKit until it becomes active again. This guard
 has simulator-build and standalone simulator CPython unit coverage with mocked
 activity states only; real interruptions, background suspension, reconnects
 and resume are not verified.
+The host also contains a game-local UIKit text editor for existing DirectEntry
+fields; see [Native text input](#native-text-input). It does not change desktop
+DirectGUI. Multitouch gameplay uses the separate engine touch bridge and
+[on-screen controls](#on-screen-controls).
 The optional engine MP3 build is packaged automatically when enabled; without
 it, MP3 music and effects are unavailable. Strict Panda HTTPS verification remains
 enabled, but Panda requires an explicitly configured maintained CA bundle;
@@ -33,7 +40,8 @@ does not exercise HTTPS.
   into a private workspace, retaining its `Python.xcframework` and `testbed`.
 * Build the optional codec/TLS engine as described there: `build-deps.sh`,
   then `PANDA_IOS_DEPS=... build-simulator.sh`. The engine must contain the
-  integrated APPLE BGRA, pointer event and Direct auto-interest fixes,
+  integrated APPLE BGRA, pointer event, EAGL multitouch/focus cancellation and
+  Direct auto-interest fixes,
   JPEG/PNG/FreeType, GLES2/EAGL, and strict TLS.
   The staging script checks these options and the framework fingerprint. Do
   not use the default engine without those dependencies. For MP3 support,
@@ -123,14 +131,108 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s ios/game -p 'test_*.py
 bash -n ios/game/*.sh
 ```
 
+## Native text input
+
+`ios_game_keyboard.py` observes the actual `PGItem.getFocusItem()` and resolves
+it through DirectGUI's live widget registry, including DirectEntry subclasses
+such as typed chat. It does not replace focus callbacks or patch the engine.
+Focusing a visible, enabled entry opens a native text field above the game.
+UIKit owns composition, selection and the software keyboard; only committed
+text is transferred, as Unicode code points, through the window's real
+`GraphicsWindowInputDevice.keystroke` and paired Backspace/Enter button events.
+Panda therefore retains entry width/overflow checks, capitalization,
+type/erase handlers and existing submit commands. The native editor mirrors
+Panda's resulting text after input traverses the data/event loop.
+
+Return submits through Panda once, then drops focus after event traversal.
+The native **Hide** button dismisses without submitting or clearing text.
+Entry focus loss, hiding, disabling or destruction removes the editor.
+Application interruption resigns the native responder; resuming must not
+reopen it until the entry is focused again. Queued input is tagged with a
+focus session so a field switch cannot send stale text to another field.
+No text is logged by the bridge. Password-like `obscured` entries use UIKit
+secure text entry.
+
+This is a single-line native editor, also used for the game's two-line pirate
+name display; Return is submit, not newline. The keyboard can cover game UI;
+automatic game-camera/layout avoidance is not implemented. Unicode transport
+does not guarantee glyph availability or that game/server name/chat policies
+accept every character. Unit coverage exercises Unicode replacement/deletion,
+queued submit ordering, stale focus and dismissal; it does not certify
+physical-device input, IME candidate selection, dictation or accessibility.
+These require interactive simulator/device checks.
+
+## On-screen controls
+
+The local avatar creates the overlay automatically on iOS. Set
+`want-touch-controls #f` to disable it; desktop input is unchanged.
+Rebuild the engine with the EAGL multitouch patch before staging the game.
+Staging rejects engines missing the touch bridge or focus-loss cancellation.
+The controls consume independent `poc-touch-begin/move/end/cancel` pointer
+events, not simulated keyboard presses for movement:
+
+* Left stick: forward/reverse and turn; while using a cannon, aim. A touch
+  anywhere in the lower-left zone that misses other controls centers a
+  floating stick under the finger; the base follows a drag past its rim and
+  returns home on release. Directions use 8 sectors, so a mostly-forward push
+  does not turn.
+* **LOOK**, or a swipe starting outside every control: drag to rotate the
+  walking/sailing camera horizontally (touch never tilts it up/down) or aim
+  a cannon, retaining the cannon's aim limits and inversion setting. Swipes only turn after a small slop so
+  short taps still click the world/GUI. A camera swiped aside while standing
+  eases back behind the pirate once they move.
+* **ACT**: existing Control action (draw/use the equipped weapon or fire).
+* **JUMP**: held jump input.
+* **USE**: existing Shift proximity interaction (for example, boarding or
+  using a nearby cannon).
+* **BACK**: existing Escape action (for example, leave a cannon or helm).
+* **CHAT**: existing Enter action; opens typed chat, which raises the iOS
+  keyboard through the native keyboard bridge.
+
+The controls are translucent and only appear in roam, battle, ship-pilot and
+cannon states. Make-a-Pirate and other menus use ordinary taps on their
+existing buttons.
+
+Touch targets extend slightly beyond the visible discs. When target padding
+overlaps, the nearest center relative to its disc radius wins. This is
+forgiving geometric targeting inspired by touch keyboards, not Apple's private
+prediction algorithm, learned behavior, or automatic gameplay actions.
+The suppression frames cover the same padded regions so near-miss touches
+do not also click/fire into the scene. Each finger keeps its initial control
+until release/cancellation; another finger cannot steal a held control.
+Buttons highlight while held and the stick shows its clamped position.
+Separate engage/release deadzones prevent stick jitter near a threshold.
+
+Controls hide and release their inputs during cutscenes, transitions, modal
+interfaces, visible/enabled keyboard focus, and reported window focus loss.
+Focus left on a destroyed entry (Panda keeps reporting it) does not count, and
+`guiMgr.ignoreAllKeys` (set by the tutorial for GUI hotkeys) does not block
+movement.
+Changes of gameplay mode or viewport size cancel current gestures; touch again
+to resume. Movement
+uses a separate InputState source, so releasing a touch does not clear a held
+hardware key. The overlay is destroyed with the local avatar.
+
+Run the controller regressions with:
+
+```sh
+python3 -m unittest tests.pirates.piratesgui.test_touch_controls
+```
+
+These regressions cover targeting, simultaneous controls, cancellation,
+orientation changes, focus/modal gating, camera deltas and input balancing.
+They do not certify physical-device ergonomics, safe-area placement, or
+end-to-end live gameplay; those still require interactive device testing.
+
 ## Unsigned iPhoneOS compile-only app
 
 This separate path builds and audits an **unsigned** arm64 iPhoneOS `.app`.
-It does not sign, provision, install or run the app. It is not a distributable
-IPA, a signing workaround, or evidence of physical-device readiness. The
-bootstrap still targets `127.0.0.1`; a phone's loopback is the phone itself,
-not the development server on the Mac. Device networking and authentication
-are not configured or verified. Do not enter real credentials.
+The build itself does not sign, provision or install the app; see
+"Installing on your own iPhone" below. It is not a distributable IPA.
+The bootstrap targets `127.0.0.1` unless `POC_IOS_SERVER` names another host;
+a phone's loopback is the phone itself, not the development server on the
+Mac. Device builds log in as `ios-device-dev` so they do not displace the
+simulator's `ios-simulator-smoke` session. Do not enter real credentials.
 
 Follow `../engine/README.md` to build iPhoneOS dependencies and a device engine
 using `PANDA_IOS_TARGET=device` and `ios/engine/build-device.sh`. For MP3,
@@ -154,3 +256,45 @@ byte-for-byte packaged inputs. An appropriate authorized signing and
 provisioning workflow would be required for installation or distribution;
 this tooling intentionally does not provide one. Distribution also requires
 all applicable licenses and notices, including FFmpeg's LGPL obligations.
+
+### Installing on your own iPhone (development only)
+
+1. Sign in to Xcode (Settings → Accounts) with your Apple ID; a free personal
+   team works. Enable Developer Mode on the phone and trust this Mac.
+2. Create a development provisioning profile for
+   `org.piratesonlineclassic.iosdev` that includes the phone, for example by
+   running any Xcode app with that bundle identifier on the phone once.
+3. Expose the loopback server's client port on this Mac's LAN address (only
+   port 6667 is forwarded; Astron's internal ports stay on loopback), and keep
+   it running while playing:
+
+   ```sh
+   ios/game/forward-lan.py "$(ipconfig getifaddr en0)"
+   ```
+
+4. Build with the Mac's LAN address, then sign a copy, install and launch:
+
+   ```sh
+   POC_IOS_SERVER="$(ipconfig getifaddr en0)" ios/game/build-device.sh "$WORK/device-app" ...
+   ios/game/install-device.py "$WORK/device-app" --device "Caleb’s iPhone"
+   ```
+
+`install-device.py` leaves the audited unsigned app untouched. It signs a copy
+in `$WORK/device-app/Signed` with the only Apple Development identity (or
+`--identity`) and the newest matching profile (or `--profile`), then uses
+`devicectl` to install and launch it. The phone must be on the same network;
+iOS asks for local-network permission on first launch.
+
+Launch normally (not with `devicectl --console` or a debugger attached; touches
+were not delivered under the console). Each run writes
+`Documents/PiratesOnlineClassic/logs/ios-<time>-<pid>.log` (newest 10 kept)
+with output, tracebacks, stall stack dumps, touch/movement events and a
+heartbeat including the touch controls' gating state. Copy them with:
+
+```sh
+xcrun devicectl device copy from --device "$UDID" --domain-type appDataContainer \
+  --domain-identifier org.piratesonlineclassic.iosdev \
+  --source Documents/PiratesOnlineClassic/logs --destination "$OUT"
+```
+
+Set `POC_IOS_CONSOLE_OUTPUT=1` to keep output on the console instead.

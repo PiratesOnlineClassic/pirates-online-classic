@@ -1,0 +1,310 @@
+diff --git a/panda/src/display/graphicsStateGuardian.cxx b/panda/src/display/graphicsStateGuardian.cxx
+--- a/panda/src/display/graphicsStateGuardian.cxx
++++ b/panda/src/display/graphicsStateGuardian.cxx
+@@ -57,6 +57,7 @@
+ #include "colorScaleAttrib.h"
+ #include "clipPlaneAttrib.h"
+ #include "fogAttrib.h"
++#include "alphaTestAttrib.h"
+ #include "config_pstatclient.h"
+ 
+ #include <limits.h>
+@@ -1264,6 +1265,57 @@ fetch_specified_part(Shader::ShaderMatInput part, InternalName *name,
+     }
+     return;
+   }
++  case Shader::SMO_ffp_state: {
++    // (alpha compare func, alpha reference, fog mode or -1, unused)
++    const AlphaTestAttrib *target_alpha = (const AlphaTestAttrib *)
++      _target_rs->get_attrib_def(AlphaTestAttrib::get_class_slot());
++    const FogAttrib *target_fog = (const FogAttrib *)
++      _target_rs->get_attrib_def(FogAttrib::get_class_slot());
++    Fog *fog = target_fog->get_fog();
++    PN_stdfloat fog_mode = (fog != nullptr) ? (PN_stdfloat)fog->get_mode() : -1.0f;
++    into[0].set(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
++                (PN_stdfloat)target_alpha->get_mode(),
++                target_alpha->get_reference_alpha(), fog_mode, 0);
++    return;
++  }
++  case Shader::SMO_ffp_texmodes: {
++    // One code per stage: 0 skip, 1 modulate, 2 decal, 3 replace, 4 add,
++    // 5 blend.
++    LVecBase4 modes(0, 0, 0, 0);
++    const TextureAttrib *ta;
++    if (_target_rs->get_attrib(ta)) {
++      int num_stages = std::min(4, (int)ta->get_num_on_stages());
++      for (int i = 0; i < num_stages; ++i) {
++        TextureStage *ts = ta->get_on_stage(i);
++        switch (ts->get_mode()) {
++        case TextureStage::M_modulate:
++        case TextureStage::M_modulate_glow:
++        case TextureStage::M_modulate_gloss:
++        case TextureStage::M_combine:
++          modes[i] = 1;
++          break;
++        case TextureStage::M_decal:
++          modes[i] = 2;
++          break;
++        case TextureStage::M_replace:
++          modes[i] = 3;
++          break;
++        case TextureStage::M_add:
++          modes[i] = 4;
++          break;
++        case TextureStage::M_blend:
++        case TextureStage::M_blend_color_scale:
++          modes[i] = 5;
++          break;
++        default:
++          break;
++        }
++      }
++    }
++    into[0].set(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
++                modes[0], modes[1], modes[2], modes[3]);
++    return;
++  }
+   case Shader::SMO_tex_is_alpha_i: {
+     // This is a hack so we can support both F_alpha and other formats in the
+     // default shader, to fix font rendering in GLES2
+diff --git a/panda/src/glstuff/glGraphicsStateGuardian_src.cxx b/panda/src/glstuff/glGraphicsStateGuardian_src.cxx
+--- a/panda/src/glstuff/glGraphicsStateGuardian_src.cxx
++++ b/panda/src/glstuff/glGraphicsStateGuardian_src.cxx
+@@ -169,22 +169,46 @@ static const string default_vshader =
+   "in vec2 p3d_MultiTexCoord0;\n"
+   "out vec2 texcoord;\n"
+   "out vec4 color;\n"
++  "uniform mat4 p3d_ModelViewProjectionMatrix;\n"
++  "uniform vec4 p3d_ColorScale;\n"
++  "void main(void) {\n"
++  "  gl_Position = p3d_ModelViewProjectionMatrix * p3d_Vertex;\n"
++  "  texcoord = p3d_MultiTexCoord0;\n"
++  "  color = p3d_Color * p3d_ColorScale;\n"
++  "}\n";
+ #else
++  // Emulates the parts of the fixed-function pipeline that models rely on:
++  // up to four texture stages with texture matrices, plus fog.
+   "#version 100\n"
+-  "precision mediump float;\n"
+   "attribute vec4 p3d_Vertex;\n"
+   "attribute vec4 p3d_Color;\n"
+-  "attribute vec2 p3d_MultiTexCoord0;\n"
+-  "varying vec2 texcoord;\n"
++  "attribute vec4 p3d_MultiTexCoord0;\n"
++  "attribute vec4 p3d_MultiTexCoord1;\n"
++  "attribute vec4 p3d_MultiTexCoord2;\n"
++  "attribute vec4 p3d_MultiTexCoord3;\n"
++  "varying vec2 texcoord0;\n"
++  "varying vec2 texcoord1;\n"
++  "varying vec2 texcoord2;\n"
++  "varying vec2 texcoord3;\n"
+   "varying lowp vec4 color;\n"
+-#endif
++  "varying float fogdist;\n"
+   "uniform mat4 p3d_ModelViewProjectionMatrix;\n"
++  "uniform mat4 p3d_ModelViewMatrix;\n"
++  "uniform mat4 p3d_TextureMatrix[4];\n"
+   "uniform vec4 p3d_ColorScale;\n"
++  "vec2 stage_uv(mat4 texmat, vec4 uv) {\n"
++  "  return (texmat * vec4(uv.xy, 0.0, 1.0)).xy;\n"
++  "}\n"
+   "void main(void) {\n"
+   "  gl_Position = p3d_ModelViewProjectionMatrix * p3d_Vertex;\n"
+-  "  texcoord = p3d_MultiTexCoord0;\n"
++  "  texcoord0 = stage_uv(p3d_TextureMatrix[0], p3d_MultiTexCoord0);\n"
++  "  texcoord1 = stage_uv(p3d_TextureMatrix[1], p3d_MultiTexCoord1);\n"
++  "  texcoord2 = stage_uv(p3d_TextureMatrix[2], p3d_MultiTexCoord2);\n"
++  "  texcoord3 = stage_uv(p3d_TextureMatrix[3], p3d_MultiTexCoord3);\n"
+   "  color = p3d_Color * p3d_ColorScale;\n"
++  "  fogdist = abs((p3d_ModelViewMatrix * p3d_Vertex).z);\n"
+   "}\n";
++#endif
+ 
+ #ifndef OPENGLES
+ // This version of the shader is used if vertices-float64 is enabled.
+@@ -240,26 +264,74 @@ static const string default_fshader =
+   "out vec4 p3d_FragColor;\n"
+   "uniform sampler2D p3d_Texture0;\n"
+   "uniform vec4 p3d_TexAlphaOnly;\n"
++  "void main(void) {\n"
++  "  p3d_FragColor = texture(p3d_Texture0, texcoord);\n"
++  "  p3d_FragColor += p3d_TexAlphaOnly;\n" // Hack for text rendering
++  "  p3d_FragColor *= color;\n"
++  "}\n";
+ #else
+   "#version 100\n"
+   "precision mediump float;\n"
+-  "varying vec2 texcoord;\n"
++  "varying highp vec2 texcoord0;\n"
++  "varying highp vec2 texcoord1;\n"
++  "varying highp vec2 texcoord2;\n"
++  "varying highp vec2 texcoord3;\n"
+   "varying lowp vec4 color;\n"
++  "varying highp float fogdist;\n"
+   "uniform lowp sampler2D p3d_Texture0;\n"
++  "uniform lowp sampler2D p3d_Texture1;\n"
++  "uniform lowp sampler2D p3d_Texture2;\n"
++  "uniform lowp sampler2D p3d_Texture3;\n"
+   "uniform lowp vec4 p3d_TexAlphaOnly;\n"
+-#endif
++  // x = alpha compare func, y = alpha reference, z = fog mode (-1 = off)
++  "uniform vec4 p3d_FFPState;\n"
++  // 0 = skip, 1 = modulate, 2 = decal, 3 = replace, 4 = add, 5 = blend
++  "uniform vec4 p3d_FFPTexModes;\n"
++  "struct FogParameters { vec4 color; float density; float start; float end; float scale; };\n"
++  "uniform FogParameters p3d_Fog;\n"
++  "vec4 apply_stage(vec4 prev, vec4 tex, float mode) {\n"
++  "  if (mode < 0.5) return prev;\n"
++  "  if (mode < 1.5) return prev * tex;\n"
++  "  if (mode < 2.5) return vec4(mix(prev.rgb, tex.rgb, tex.a), prev.a);\n"
++  "  if (mode < 3.5) return tex;\n"
++  "  if (mode < 4.5) return vec4(min(prev.rgb + tex.rgb, 1.0), prev.a * tex.a);\n"
++  "  return vec4(prev.rgb * (1.0 - tex.rgb), prev.a * tex.a);\n"
++  "}\n"
++  "bool alpha_passes(float a) {\n"
++  "  float func = p3d_FFPState.x;\n"
++  "  float ref = p3d_FFPState.y;\n"
++  "  if (func < 0.5 || func > 7.5) return true;\n"
++  "  if (func < 1.5) return false;\n"
++  "  if (func < 2.5) return a < ref;\n"
++  "  if (func < 3.5) return abs(a - ref) < 0.002;\n"
++  "  if (func < 4.5) return a <= ref;\n"
++  "  if (func < 5.5) return a > ref;\n"
++  "  if (func < 6.5) return abs(a - ref) >= 0.002;\n"
++  "  return a >= ref;\n"
++  "}\n"
+   "void main(void) {\n"
+-#ifndef OPENGLES
+-  "  p3d_FragColor = texture(p3d_Texture0, texcoord);\n"
+-  "  p3d_FragColor += p3d_TexAlphaOnly;\n" // Hack for text rendering
+-  "  p3d_FragColor *= color;\n"
+-#else
+-  "  gl_FragColor = texture2D(p3d_Texture0, texcoord);\n"
+-  "  gl_FragColor += p3d_TexAlphaOnly;\n" // Hack for text rendering
+-  "  gl_FragColor *= color;\n"
+-#endif
++  "  vec4 c = color;\n"
++  "  c = apply_stage(c, texture2D(p3d_Texture0, texcoord0) + p3d_TexAlphaOnly, p3d_FFPTexModes.x);\n"
++  "  if (p3d_FFPTexModes.y > 0.5) c = apply_stage(c, texture2D(p3d_Texture1, texcoord1), p3d_FFPTexModes.y);\n"
++  "  if (p3d_FFPTexModes.z > 0.5) c = apply_stage(c, texture2D(p3d_Texture2, texcoord2), p3d_FFPTexModes.z);\n"
++  "  if (p3d_FFPTexModes.w > 0.5) c = apply_stage(c, texture2D(p3d_Texture3, texcoord3), p3d_FFPTexModes.w);\n"
++  "  if (!alpha_passes(c.a)) discard;\n"
++  "  if (p3d_FFPState.z > -0.5) {\n"
++  "    float f;\n"
++  "    if (p3d_FFPState.z < 0.5) {\n"
++  "      f = (p3d_Fog.end - fogdist) * p3d_Fog.scale;\n"
++  "    } else if (p3d_FFPState.z < 1.5) {\n"
++  "      f = exp(-p3d_Fog.density * fogdist);\n"
++  "    } else {\n"
++  "      float d = p3d_Fog.density * fogdist;\n"
++  "      f = exp(-d * d);\n"
++  "    }\n"
++  "    c.rgb = mix(p3d_Fog.color.rgb, c.rgb, clamp(f, 0.0, 1.0));\n"
++  "  }\n"
++  "  gl_FragColor = c;\n"
+   "}\n";
+ #endif
++#endif
+ 
+ 
+ /**
+diff --git a/panda/src/glstuff/glShaderContext_src.cxx b/panda/src/glstuff/glShaderContext_src.cxx
+--- a/panda/src/glstuff/glShaderContext_src.cxx
++++ b/panda/src/glstuff/glShaderContext_src.cxx
+@@ -23,6 +23,7 @@
+ #include "materialAttrib.h"
+ #include "shaderAttrib.h"
+ #include "fogAttrib.h"
++#include "alphaTestAttrib.h"
+ #include "lightAttrib.h"
+ #include "clipPlaneAttrib.h"
+ #include "bamCache.h"
+@@ -909,7 +910,14 @@ reflect_uniform(int i, char *name_buffer, GLsizei name_buflen) {
+           // As a big fat hack, we multiply by four on macOS, because this is
+           // hard to fix on the 1.10 branch.  We'll have a proper fix on the
+           // master branch.
+-#ifdef __APPLE__
++#ifdef OPENGLES
++          // Query each element's location instead of guessing the stride.
++          std::string element = param_name + "[" + format_string(bind._index) + "]";
++          bind._id._seqno = _glgsg->_glGetUniformLocation(_glsl_program, element.c_str());
++          if (bind._id._seqno < 0) {
++            continue;
++          }
++#elif defined(__APPLE__)
+           bind._id._seqno = p + bind._index * 4;
+ #else
+           bind._id._seqno = p + bind._index;
+@@ -1322,6 +1330,23 @@ reflect_uniform(int i, char *name_buffer, GLsizei name_buflen) {
+       _slider_table_size = param_size;
+       return;
+     }
++    if (noprefix == "FFPState" || noprefix == "FFPTexModes") {
++      if (param_type != GL_FLOAT_VEC4) {
++        GLCAT.error() << "p3d_" << noprefix << " should be vec4\n";
++        return;
++      }
++      Shader::ShaderMatSpec bind;
++      bind._id = arg_id;
++      bind._func = Shader::SMF_first;
++      bind._part[0] = (noprefix == "FFPState") ? Shader::SMO_ffp_state
++                                               : Shader::SMO_ffp_texmodes;
++      bind._arg[0] = nullptr;
++      bind._part[1] = Shader::SMO_identity;
++      bind._arg[1] = nullptr;
++      bind._piece = Shader::SMP_row3;
++      _shader->cp_add_mat_spec(bind);
++      return;
++    }
+     if (noprefix == "TexAlphaOnly") {
+       Shader::ShaderMatSpec bind;
+       bind._id = arg_id;
+@@ -2004,6 +2029,10 @@ set_state_and_transform(const RenderState *target_rs,
+         target_rs->get_attrib(FogAttrib::get_class_slot())) {
+       altered |= Shader::SSD_fog;
+     }
++    if (state_rs->get_attrib(AlphaTestAttrib::get_class_slot()) !=
++        target_rs->get_attrib(AlphaTestAttrib::get_class_slot())) {
++      altered |= Shader::SSD_alpha_test;
++    }
+     if (state_rs->get_attrib(LightAttrib::get_class_slot()) !=
+         target_rs->get_attrib(LightAttrib::get_class_slot())) {
+       altered |= Shader::SSD_light;
+diff --git a/panda/src/gobj/shader.cxx b/panda/src/gobj/shader.cxx
+--- a/panda/src/gobj/shader.cxx
++++ b/panda/src/gobj/shader.cxx
+@@ -500,6 +500,12 @@ cp_dependency(ShaderMatInput inp) {
+   if (inp == SMO_tex_is_alpha_i || inp == SMO_texcolor_i) {
+     dep |= SSD_texture | SSD_frame;
+   }
++  if (inp == SMO_ffp_state) {
++    dep |= SSD_alpha_test | SSD_fog;
++  }
++  if (inp == SMO_ffp_texmodes) {
++    dep |= SSD_texture;
++  }
+ 
+   return dep;
+ }
+diff --git a/panda/src/gobj/shader.h b/panda/src/gobj/shader.h
+--- a/panda/src/gobj/shader.h
++++ b/panda/src/gobj/shader.h
+@@ -216,6 +216,10 @@ public:
+     // Color of an M_blend texture stage.
+     SMO_texcolor_i,
+ 
++    // Fixed-function emulation for the GLES2 default shader.
++    SMO_ffp_state,
++    SMO_ffp_texmodes,
++
+     SMO_INVALID
+   };
+ 
+@@ -314,6 +318,7 @@ public:
+     SSD_projection    = 0x800,
+     SSD_texture      = 0x1000,
+     SSD_view_transform= 0x2000,
++    SSD_alpha_test    = 0x4000,
+   };
+ 
+   enum ShaderBug {

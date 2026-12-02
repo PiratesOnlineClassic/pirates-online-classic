@@ -17,15 +17,17 @@ def main():
     parser.add_argument("engine", type=Path, help="Engine workspace from build-simulator.sh")
     parser.add_argument("python", type=Path, help="The same Python.xcframework used for the build")
     parser.add_argument("simulator", help="Dedicated booted simulator UUID")
-    parser.add_argument("work", type=Path, help="New probe directory outside the checkout")
-    parser.add_argument("--eagl", action="store_true", help="Test native EAGL end/cancel handling")
+    parser.add_argument("work", type=Path,
+                        help="New probe directory outside the checkout or inside the engine workspace")
+    parser.add_argument("--eagl", action="store_true",
+                        help="Test native EAGL multitouch queue, release and lifecycle handling")
     args = parser.parse_args()
     if args.work.expanduser().exists() or args.work.expanduser().is_symlink():
         parser.error("Probe directory must be a new path")
     work = args.work.expanduser().resolve()
-    if work == REPO or REPO in work.parents:
-        parser.error("Probe directory must be outside the game worktree")
     engine = args.engine.expanduser().resolve()
+    if (work == REPO or REPO in work.parents) and engine not in work.parents:
+        parser.error("Probe directory in the game worktree must be inside the engine workspace")
     build = engine / "simulator"
     frameworks = args.python.expanduser().resolve() / "ios-arm64_x86_64-simulator"
     python_binary = frameworks / "Python.framework/Python"

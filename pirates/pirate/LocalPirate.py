@@ -394,7 +394,7 @@ class LocalPirate(DistributedPlayerPirate, LocalAvatar):
     def announceGenerate(self):
         if TouchControls.shouldEnableTouchControls(base.config):
             self.touchControls = TouchControls.TouchControls(
-                base.a2dBottomLeft, base.a2dBottomRight)
+                base.a2dBottomLeft, base.a2dBottomRight, self)
         self.invInterest = self.addInterest(2, 'localAvatar-inventory')
         if self.guildId:
             self.cr.guildManager.addInterest(self.guildId, self.uniqueName('guild'))

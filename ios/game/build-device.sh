@@ -7,7 +7,7 @@ if [ "$#" -ne 6 ]; then
 fi
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-python3 "$SCRIPT_DIR/prepare.py" --target device "$1" "$2" "$3" "$4" "$5" "$6"
+python3 "$SCRIPT_DIR/prepare.py" --target device --server "${POC_IOS_SERVER:-127.0.0.1}" "$1" "$2" "$3" "$4" "$5" "$6"
 WORK="$(cd "$1" && pwd -P)"
 xcodebuild -quiet -project "$WORK/iOSTestbed.xcodeproj" -scheme iOSTestbed \
   -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \

@@ -165,3 +165,6 @@ local/
 *.eg
 # Claude Code local state and agent worktrees
 .claude/
+
+# Local iOS build caches
+.ios-keyboard-work/

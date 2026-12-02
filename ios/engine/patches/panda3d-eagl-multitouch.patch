@@ -1,0 +1,201 @@
+diff --git a/panda/src/eagldisplay/eaglGraphicsWindow.h b/panda/src/eagldisplay/eaglGraphicsWindow.h
+index f296cedf..d32659b1 100644
+--- a/panda/src/eagldisplay/eaglGraphicsWindow.h
++++ b/panda/src/eagldisplay/eaglGraphicsWindow.h
+@@ -56,7 +56,8 @@ private:
+   PT(EAGLGraphicsBuffer) _backing_buffer;
+ 
+   void create_framebuffer(EAGLGraphicsStateGuardian *guardian);
+-  void release_touches(NSSet<UITouch *> *touch_set);
++  void release_touches(NSSet<UITouch *> *touch_set, bool cancelled);
++  void cancel_touches();
+   void destroy_framebuffer(EAGLGraphicsStateGuardian *guardian);
+   
+ //  virtual void set_properties_now(WindowProperties &properties);
+@@ -68,7 +69,9 @@ protected:
+   PandaEAGLView *_view;
+ 
+   NSMutableSet<NSNumber *> *_touchIDPool;
++  NSMapTable<UITouch *, NSNumber *> *_touchIDs;
+   UITouch *_primary_touch;
++  id _resign_active_observer;
+ 
+   PT(GraphicsWindowInputDevice) _input;
+ 
+diff --git a/panda/src/eagldisplay/eaglGraphicsWindow.mm b/panda/src/eagldisplay/eaglGraphicsWindow.mm
+index 11cc3ad3..730a40ec 100644
+--- a/panda/src/eagldisplay/eaglGraphicsWindow.mm
++++ b/panda/src/eagldisplay/eaglGraphicsWindow.mm
+@@ -13,22 +13,15 @@
+ 
+ #include "eaglGraphicsWindow.h"
+ 
+-#import <objc/runtime.h>
+-
+ #include "eaglGraphicsStateGuardian.h"
+ #include "mouseButton.h"
++#include "throw_event.h"
+ 
+ #include "config_eagldisplay.h"
+ // #import "iOSNSNotificationHandler.h"
+ 
+ TypeHandle EAGLGraphicsWindow::_type_handle;
+ 
+-// See https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocAssociativeReferences.html
+-// for what this is doing. Since UITouches don't come with an ID (or any member
+-// that can meaningfully be converted to one), we can attach our own using the
+-// Objective-C runtime.
+-static char touch_id_key;
+-
+ /**
+  *
+  */
+@@ -44,6 +37,17 @@
+ {
+   _view = nil;
+   _primary_touch = nil;
++  _touchIDs = [NSMapTable strongToStrongObjectsMapTable];
++  // UIKit normally cancels touches on focus loss, but not for every overlay;
++  // never leave a held virtual control behind when the app resigns active.
++  EAGLGraphicsWindow *window = this;
++  _resign_active_observer = [NSNotificationCenter.defaultCenter
++    addObserverForName:UIApplicationWillResignActiveNotification
++                object:nil
++                 queue:nil
++            usingBlock:^(NSNotification *notification) {
++              window->cancel_touches();
++            }];
+ 
+   _input =
+     GraphicsWindowInputDevice::pointer_only(this, "device");
+@@ -66,6 +70,8 @@
+  */
+ EAGLGraphicsWindow::
+ ~EAGLGraphicsWindow() {
++  [NSNotificationCenter.defaultCenter removeObserver:_resign_active_observer];
++  cancel_touches();
+ }
+ 
+ /**
+@@ -207,6 +213,7 @@
+ 
+ void EAGLGraphicsWindow::
+ close_window() {
++  cancel_touches();
+   if (_gsg != (GraphicsStateGuardian *)NULL) {
+     EAGLGraphicsStateGuardian *eaglgsg = DCAST(EAGLGraphicsStateGuardian, _gsg);
+     if (eaglgsg != NULL && eaglgsg->_context != nil) {
+@@ -249,26 +256,29 @@
+ void EAGLGraphicsWindow::
+ touches_began(NSSet<UITouch *> *touch_set) {
+   [touch_set enumerateObjectsUsingBlock:^(UITouch *touch, BOOL *stop) {
+-    if (objc_getAssociatedObject(touch, &touch_id_key) != nil) {
++    if ([_touchIDs objectForKey:touch] != nil) {
+       return;
+     }
++    // GraphicsWindowInputDevice reports pointer 0 as the emulated mouse, so
++    // the primary touch must own it for DirectGUI hit testing/suppression.
+     NSNumber *next_id = [_touchIDPool anyObject];
++    if (_primary_touch == nil && [_touchIDPool containsObject:@0]) {
++      next_id = @0;
++    }
+     if (next_id == nil) {
+       return;
+     }
+     [_touchIDPool removeObject:next_id];
+ 
+-    objc_setAssociatedObject(touch,
+-                             &touch_id_key,
+-                             next_id,
+-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++    [_touchIDs setObject:next_id forKey:touch];
+ 
+     CGPoint point = [touch locationInView:_view];
+-    NSLog(@"%d, %d", point.x, point.y);
+     float scale = _view.layer.contentsScale;
+ 
+     _input->add_pointer(PointerType::finger, [next_id intValue], _primary_touch == nil);
+     _input->update_pointer([next_id intValue], point.x * scale, point.y * scale, 1.0, PointerPhase::began);
++    throw_event("poc-touch-begin", [next_id intValue],
++                (double)(point.x * scale), (double)(point.y * scale));
+ 
+     if (_primary_touch == nil) {
+       _primary_touch = touch;
+@@ -279,7 +289,7 @@
+ void EAGLGraphicsWindow::
+ touches_moved(NSSet<UITouch *> *touch_set) {
+   [touch_set enumerateObjectsUsingBlock:^(UITouch *touch, BOOL *stop) {
+-    NSNumber *touch_id = (NSNumber *)objc_getAssociatedObject(touch, &touch_id_key);
++    NSNumber *touch_id = [_touchIDs objectForKey:touch];
+     if (touch_id == nil) {
+       return;
+     }
+@@ -288,34 +298,49 @@
+     float scale = _view.layer.contentsScale;
+ 
+     _input->update_pointer([touch_id intValue], point.x * scale, point.y * scale, 1.0, PointerPhase::moved);
++    throw_event("poc-touch-move", [touch_id intValue],
++                (double)(point.x * scale), (double)(point.y * scale));
+   }];
+ }
+ 
+ void EAGLGraphicsWindow::
+ touches_ended(NSSet<UITouch *> *touch_set) {
+-  release_touches(touch_set);
++  release_touches(touch_set, false);
+ }
+ 
+ void EAGLGraphicsWindow::
+ touches_cancelled(NSSet<UITouch *> *touch_set) {
+-  // The pinned mouse/input consumers recognize ended as the release phase.
+-  release_touches(touch_set);
++  release_touches(touch_set, true);
+ }
+ 
+ void EAGLGraphicsWindow::
+-release_touches(NSSet<UITouch *> *touch_set) {
++release_touches(NSSet<UITouch *> *touch_set, bool cancelled) {
+   [touch_set enumerateObjectsUsingBlock:^(UITouch *touch, BOOL *stop) {
+-    NSNumber *touch_id = (NSNumber *)objc_getAssociatedObject(touch, &touch_id_key);
++    NSNumber *touch_id = [_touchIDs objectForKey:touch];
+     if (touch_id == nil) {
+       return;
+     }
+ 
++    CGPoint point = [touch locationInView:_view];
++    float scale = _view.layer.contentsScale;
++    throw_event(cancelled ? "poc-touch-cancel" : "poc-touch-end",
++                [touch_id intValue],
++                (double)(point.x * scale), (double)(point.y * scale));
++
++    if (cancelled && touch == _primary_touch) {
++      // The emulated mouse1-up must stay balanced, but MouseWatcher clicks a
++      // held PGButton/DirectButton when the up happens over it. Move pointer
++      // 0 one window size beyond the top-left first; with the button held,
++      // MouseWatcher only keeps the pressed region preferred while over it,
++      // so the release is delivered as outside and hover is cleared.
++      CGSize size = _view.layer.bounds.size;
++      _input->update_pointer([touch_id intValue], -size.width * scale,
++                             -size.height * scale, 1.0, PointerPhase::moved);
++    }
++
++    // Keep the legacy primary mouse release phase for DirectGUI.
+     _input->remove_pointer([touch_id intValue]);
+-    
+-    objc_setAssociatedObject(touch,
+-                             &touch_id_key,
+-                             nil,
+-                             OBJC_ASSOCIATION_ASSIGN);
++    [_touchIDs removeObjectForKey:touch];
+ 
+     if (_primary_touch == touch) {
+       _primary_touch = nil;
+@@ -323,3 +348,8 @@
+     [_touchIDPool addObject:touch_id];
+   }];
+ }
++
++void EAGLGraphicsWindow::
++cancel_touches() {
++  release_touches([NSSet setWithArray:[[_touchIDs keyEnumerator] allObjects]], true);
++}

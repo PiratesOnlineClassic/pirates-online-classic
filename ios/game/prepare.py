@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import json
 import plistlib
 import re
 import shutil
@@ -16,6 +17,13 @@ LIBS = ("p3dtool", "p3prc", "p3interrogatedb", "pandaexpress", "panda",
         "p3direct", "pandaphysics", "pandafx", "pandagles2", "p3openal_audio")
 DEPS = ("requests", "urllib3", "idna", "certifi", "charset_normalizer", "semidbm")
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store", ".git")
+USERNAMES = {"simulator": "ios-simulator-smoke", "device": "ios-device-dev"}
+
+
+def server_host(value):
+    if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", value):
+        raise ValueError(f"Invalid game server host: {value!r}")
+    return value
 
 
 def ignore_game_files(directory, names):
@@ -49,9 +57,24 @@ def check_engine(engine, framework, target="simulator"):
             re.search(r'(?m)^\s*pointer\.set_pressure\(0\.0\);\s*'
                       r'^\s*pointer\.set_phase\(PointerPhase::ended\);', pointer)):
         raise ValueError("Engine is missing the pointer event fixes")
+    pointer_data = (engine / "source/panda/src/putil/pointerData.h").read_text()
+    if not (re.search(r"PUBLISHED:(?:(?!public:|protected:).)*?"
+                      r"INLINE double get_x\(\) const;\s*"
+                      r"INLINE double get_y\(\) const;\s*"
+                      r"INLINE bool get_in_window\(\) const;", pointer_data, re.S) and
+            "pointer.set_in_window(false);" in pointer):
+        raise ValueError("Engine is missing the PointerData getX/getY/getInWindow compatibility fix; rebuild the engine")
+    touch = (engine / "source/panda/src/eagldisplay/eaglGraphicsWindow.mm").read_text()
+    if not all(marker in touch for marker in (
+            '"poc-touch-begin"', '"poc-touch-cancel"',
+            "UIApplicationWillResignActiveNotification")):
+        raise ValueError("Engine is missing the EAGL multitouch/focus cancellation fixes; rebuild the engine")
     direct = (engine / target / "direct/distributed/DistributedObject.py").read_text()
     if len(re.findall(r"(?m)^[ \t]*len = p\.rawUnpackUint16\(\)[ \t]*//[ \t]*4[ \t]*$", direct)) != 1:
         raise ValueError("Engine Direct package is missing the Python 3 auto-interest fix; rebuild the engine")
+    selection = (engine / target / "direct/directtools/DirectSelection.py").read_text()
+    if re.search(r"(?m)^[ \t]*(?:el)?if direct:", selection) or "if base.direct:" not in selection:
+        raise ValueError("Engine Direct package is missing the DirectSelection base.direct fix; rebuild the engine")
     slice_name = "ios-arm64_x86_64-simulator" if target == "simulator" else "ios-arm64"
     binary = framework / slice_name / "Python.framework/Python"
     expected = (engine / "python-link/python.sha256").read_text().strip()
@@ -126,7 +149,8 @@ def project_script(text, target):
     return text.replace(setting, f"PRODUCT_BUNDLE_IDENTIFIER = {BUNDLE_ID};")
 
 
-def stage(work, framework, template, engine, resources, deps, target="simulator"):
+def stage(work, framework, template, engine, resources, deps, target="simulator", server="127.0.0.1"):
+    server = server_host(server)
     if work.exists() or work.is_symlink():
         raise ValueError("Build workspace must be a new path")
     work = work.resolve()
@@ -155,10 +179,12 @@ def stage(work, framework, template, engine, resources, deps, target="simulator"
         (work / "utils-unsigned.sh").write_text(helper)
     app = work / "iOSTestbed"
     shutil.copy2(HERE / "AppDelegate.m", app / "AppDelegate.m")
+    shutil.copy2(HERE / "IOSKeyboard.inc", app / "IOSKeyboard.inc")
     plist = app / "iOSTestbed-Info.plist"
     with plist.open("rb") as stream:
         data = plistlib.load(stream)
     data["CFBundleIdentifier"] = BUNDLE_ID
+    data["NSLocalNetworkUsageDescription"] = "Connects to your development game server on the local network."
     with plist.open("wb") as stream:
         plistlib.dump(data, stream, sort_keys=False)
 
@@ -177,6 +203,10 @@ def stage(work, framework, template, engine, resources, deps, target="simulator"
         shutil.copytree(resources / phase, app / "app/resources" / phase, ignore=IGNORE)
     shutil.copy2(HERE / "ios_game_boot.py", app / "app/ios_game_boot.py")
     shutil.copy2(HERE / "ios_game_lifecycle.py", app / "app/ios_game_lifecycle.py")
+    shutil.copy2(HERE / "ios_game_keyboard.py", app / "app/ios_game_keyboard.py")
+    shutil.copy2(HERE / "ios_game_log.py", app / "app/ios_game_log.py")
+    shutil.copy2(HERE / "ios_game_uikit.py", app / "app/ios_game_uikit.py")
+    (game / "ios_client.json").write_text(json.dumps({"server": server, "username": USERNAMES[target]}))
 
     package_dir = app / "app_packages"
     for name in DEPS:
@@ -213,11 +243,14 @@ def stage(work, framework, template, engine, resources, deps, target="simulator"
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=("simulator", "device"), default="simulator")
+    parser.add_argument("--server", default="127.0.0.1",
+                        help="game server host the app connects to (default: 127.0.0.1)")
     for arg in ("work", "framework", "template", "engine", "resources", "deps"):
         parser.add_argument(arg, type=lambda value: Path(value).expanduser().absolute())
     args = parser.parse_args()
     try:
-        stage(args.work, args.framework, args.template, args.engine, args.resources, args.deps, args.target)
+        stage(args.work, args.framework, args.template, args.engine, args.resources, args.deps,
+              args.target, args.server)
     except (OSError, ValueError) as error:
         parser.exit(1, f"Cannot prepare simulator game: {error}\n")
 

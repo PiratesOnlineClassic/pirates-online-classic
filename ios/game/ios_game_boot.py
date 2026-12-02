@@ -1,7 +1,9 @@
-"""Loopback-only iOS development host; not a release launcher."""
+"""iOS development host; not a release launcher."""
 
+import builtins
 import ctypes
 import importlib.util
+import json
 import os
 import shutil
 import sys
@@ -14,13 +16,22 @@ bundle_game = os.path.join(app, "game")
 documents = os.path.join(os.path.expanduser("~"), "Documents")
 game_dir = os.path.join(documents, "PiratesOnlineClassic")
 resources_dir = os.path.join(app, "resources")
+with open(os.path.join(bundle_game, "ios_client.json")) as stream:
+    client_config = json.load(stream)
+server = client_config["server"]
+username = client_config["username"]
 
 os.makedirs(game_dir, exist_ok=True)
 shutil.copytree(os.path.join(bundle_game, "config"), os.path.join(game_dir, "config"), dirs_exist_ok=True)
 os.makedirs(os.path.join(game_dir, "build"), exist_ok=True)
 shutil.copy2(os.path.join(bundle_game, "build", "client_main.py"), os.path.join(game_dir, "build", "client_main.py"))
 open(os.path.join(game_dir, "config", "personal.prc"), "w").close()
-os.makedirs(os.path.join(game_dir, "logs"), exist_ok=True)
+sys.path.insert(0, app)
+from ios_game_log import GameLog, InputTrace
+
+game_log = GameLog(os.path.join(game_dir, "logs"))
+if os.environ.get("POC_IOS_CONSOLE_OUTPUT") != "1":
+    game_log.capture_output()
 
 
 def replace_link(path, target):
@@ -37,13 +48,12 @@ replace_link(os.path.join(documents, "resources"), resources_dir)
 
 os.environ["PANDA_PRC_DIR"] = os.path.join(packages, "panda3d", "etc", "panda3d")
 os.environ["POC_GAME_DIR"] = game_dir
-os.environ["POC_USERNAME"] = "ios-simulator-smoke"
-os.environ["POC_GAMESERVER"] = "127.0.0.1"
+os.environ["POC_USERNAME"] = username
+os.environ["POC_GAMESERVER"] = server
 os.environ.pop("POC_TOKEN", None)
 os.chdir(game_dir)
 sys.path.insert(0, game_dir)
 sys.path.insert(0, packages)
-sys.path.insert(0, app)
 
 import requests
 from panda3d import core
@@ -92,16 +102,37 @@ default_mode = ctypes.c_void_p.in_dll(cf, "kCFRunLoopDefaultMode")
 
 from direct.task.Task import TaskManager
 from ios_game_lifecycle import pump_until_active
+from ios_game_keyboard import create_bridge
+
+keyboard_bridge = create_bridge()
 
 application_is_active = ctypes.CDLL(None).POCIOSApplicationIsActive
 application_is_active.argtypes = []
 application_is_active.restype = ctypes.c_int
 
 
+input_trace = None
+
+
+def is_active():
+    if application_is_active():
+        return True
+    game_log.pause()
+    return False
+
+
 def pump_uikit(self, frame_start_time, next_task_time):
+    global input_trace
+    game_log.heartbeat()
+    if input_trace is None and getattr(builtins, "base", None) is not None:
+        from direct.showbase.InputStateGlobal import inputState
+        input_trace = InputTrace(game_log, builtins.base, inputState)
+    if input_trace is not None:
+        input_trace.tick()
+    keyboard_bridge.tick()
     pump_until_active(
         lambda duration: run_loop(default_mode, duration, True),
-        application_is_active,
+        is_active,
         time.sleep,
     )
 
@@ -112,6 +143,12 @@ spec = importlib.util.spec_from_file_location("poc_ios_client_main", path)
 client_main = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(client_main)
 client_main.has_console = lambda: True
-sys.argv = [path, "--game-dir", game_dir, "--username", "ios-simulator-smoke", "--server", "127.0.0.1"]
+sys.argv = [path, "--game-dir", game_dir, "--username", username, "--server", server]
 print("IOS_GAME_ENTRYPOINT_START", flush=True)
-client_main.main()
+try:
+    client_main.main()
+except BaseException:
+    game_log.exception("client_main")
+    raise
+finally:
+    game_log.write("client_main returned")

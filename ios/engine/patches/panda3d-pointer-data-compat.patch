@@ -1,0 +1,89 @@
+diff --git a/panda/src/putil/pointerData.h b/panda/src/putil/pointerData.h
+--- a/panda/src/putil/pointerData.h
++++ b/panda/src/putil/pointerData.h
+@@ -53,8 +53,6 @@
+ 
+   static PointerData make_primary_mouse();
+ 
+-  INLINE double get_x() const;
+-  INLINE double get_y() const;
+   INLINE bool get_primary() const;
+   INLINE int get_id() const;
+   INLINE PointerType get_type() const;
+@@ -64,15 +62,22 @@
+   INLINE void set_type(PointerType type);
+   void set_pressure(double pressure);
+   INLINE void set_phase(PointerPhase phase);
++  INLINE void set_in_window(bool in_window);
+ 
+   void output(std::ostream &out) const;
+ 
+ PUBLISHED:
++  // Desktop GraphicsWindow::get_pointer() callers use these accessors.
++  INLINE double get_x() const;
++  INLINE double get_y() const;
++  INLINE bool get_in_window() const;
++
+   MAKE_PROPERTY(x, get_x);
+   MAKE_PROPERTY(y, get_y);
+   MAKE_PROPERTY(type, get_type);
+   MAKE_PROPERTY(primary, get_primary);
+   MAKE_PROPERTY(id, get_id);
++  MAKE_PROPERTY(in_window, get_in_window);
+   MAKE_PROPERTY(pressure, get_pressure, set_pressure);
+ 
+   INLINE void update(double x, double y, double pressure, PointerPhase phase);
+@@ -99,6 +104,10 @@
+   double _xpos = 0.0;
+   double _ypos = 0.0;
+ 
++  // True from the pointer's latest update until it is removed (for touch,
++  // while the finger is down).
++  bool _in_window = false;
++
+   PointerType _type = PointerType::unknown;
+ 
+   /**
+diff --git a/panda/src/putil/pointerData.I b/panda/src/putil/pointerData.I
+--- a/panda/src/putil/pointerData.I
++++ b/panda/src/putil/pointerData.I
+@@ -28,6 +28,20 @@
+ }
+ 
+ /**
++ * Returns true while the pointer is in the window; for a touch, while the
++ * finger is down.
++ */
++INLINE bool PointerData::
++get_in_window() const {
++  return _in_window;
++}
++
++INLINE void PointerData::
++set_in_window(bool in_window) {
++  _in_window = in_window;
++}
++
++/**
+  * Returns a unique identifier for this pointer.  This is for tracking
+  * individual fingers.  This value should not be assumed to have a specific
+  * meaning other than that there will not be two different pointers active
+@@ -76,6 +90,7 @@
+   _ypos = y;
+   _pressure = pressure;
+   _phase = phase;
++  _in_window = true;
+ }
+ 
+ INLINE void PointerData::
+diff --git a/panda/src/device/inputDevice.cxx b/panda/src/device/inputDevice.cxx
+--- a/panda/src/device/inputDevice.cxx
++++ b/panda/src/device/inputDevice.cxx
+@@ -208,6 +208,7 @@
+   PointerData &pointer = _pointers.at(id);
+   pointer.set_pressure(0.0);
+   pointer.set_phase(PointerPhase::ended);
++  pointer.set_in_window(false);
+ 
+   throw_event(pointer);
+ }

@@ -40,11 +40,75 @@ game's check/X buttons and panel borders in the simulator.
 metadata, and releasing a pointer must preserve phase `ended` after setting
 pressure to zero. The shared build driver always applies it for both simulator
 and device; no separate game-side pointer patch is needed for these builds.
+`patches/panda3d-pointer-data-compat.patch` restores the desktop Python API
+of `GraphicsWindow.getPointer()`: the iOS branch no longer published
+`PointerData.getX()`, `getY()` or `getInWindow()`, so the game's existing
+callers (for example Make-a-Pirate's drag-to-rotate on every `mouse1`) raised
+`AttributeError` and stopped the frame loop on the first tap. `getInWindow()`
+is true from a pointer's latest update until it is removed; for a touch, while
+the finger is down.
 `patches/panda3d-eagl-cancellation.patch` routes normal endings and cancellations
 through the same guarded release path. It clears the matching primary touch,
 removes the touch-ID association and recycles the ID only after queuing release.
 Duplicate/untracked callbacks and touches exceeding the existing five-ID pool
 are ignored rather than manufacturing pointer zero or recycling an invalid ID.
+`patches/panda3d-eagl-multitouch.patch` builds on that release fix and queues
+all tracked fingers into Panda's native event queue, bypassing the pinned
+`MouseAndKeyboard` primary-pointer filter. The regular EventManager forwards
+these events to messenger; no Python UI patch is required to produce them:
+
+```text
+poc-touch-begin(pointer_id, x_pixels, y_pixels)
+poc-touch-move(pointer_id, x_pixels, y_pixels)
+poc-touch-end(pointer_id, x_pixels, y_pixels)
+poc-touch-cancel(pointer_id, x_pixels, y_pixels)
+```
+
+`pointer_id` is an integer stable from begin through end/cancel; coordinates
+are doubles (Python floats), in framebuffer pixels measured from the top-left,
+with positive x rightwards and y downwards. Coordinates use
+`locationInView * layer.contentsScale`, including the final release/cancel
+location. IDs are window-local, drawn from the existing five-ID pool, and may
+be reused after release. Callback order is preserved in the FIFO event queue;
+UIKit's unordered set does not define ordering among fingers in one callback.
+Delivery to messenger occurs when the application's normal EventManager drains
+that queue, not synchronously inside UIKit.
+
+Cancellation has its own messenger event, while legacy InputDevice release
+remains phase `ended` so primary mouse/DirectGUI taps retain their existing
+behavior. Secondary fingers never become mouse buttons. Duplicate begins and
+unknown move/end/cancel callbacks are ignored, as are excess fingers when the
+pool is full. Active touch ownership is per-window, not a global association
+on UIKit objects; window close/destruction cancels and releases outstanding
+touches. `UIApplicationWillResignActiveNotification` (Control Center,
+notification banners, calls, app switching) also cancels every tracked touch
+with `poc-touch-cancel`, even where UIKit would not; later callbacks for those
+fingers are ignored. While the app is inactive the game's UIKit pump does not
+run Panda frames, so the queued cancels reach messenger on the next frame.
+
+The primary touch (the first finger when no primary is active) always owns
+pointer ID 0 when the pool allows. The pinned `GraphicsWindowInputDevice`
+reports the lowest pointer ID as the emulated mouse position, so this keeps
+the `MouseAndKeyboard` mouse1 press, the `MouseWatcher` hit position and
+DirectGUI `suppressMouse` regions on the same finger. Only that finger
+generates mouse1 down/up; after it lifts, the mouse position remains at its
+last location until another new finger becomes primary. Secondary fingers
+are delivered only through `poc-touch-*` and never press DirectGUI regions.
+Mouse1 up is never suppressed by MouseWatcher (stock behavior), so a
+cancelled primary (UIKit cancel, resign-active, window close/destruction)
+first moves pointer 0 one window size beyond the top-left with an ordinary
+`moved` update, then releases it. MouseWatcher therefore delivers the balanced
+mouse1-up as *outside* the held region: a held PGButton/DirectButton returns to
+ready without clicking and no region keeps hover. `MouseWatcherNode.hasMouse()`
+stays true with that out-of-window position until the next primary touch,
+like a desktop mouse dragged off the window. The existing out-of-window path
+was not usable: pointers are never erased, so `get_pointer_in_window()` stays
+true, and MouseWatcher processes buttons before `set_no_mouse()` in a frame
+anyway. `poc-touch-cancel` still carries the real final touch location.
+Secondary fingers are untouched. This does not implement a Python touch UI.
+`ios/game/prepare.py` rejects engines whose `eaglGraphicsWindow.mm` lacks the
+`"poc-touch-begin"`, `"poc-touch-cancel"` and
+`UIApplicationWillResignActiveNotification` markers; rebuild after updating.
 `patches/panda3d-direct-auto-interests.patch` restores Python 3 integer division
 when decoding the Direct `AutoInterest` field's byte length. It matches the
 verified Panda3D 1.10.16 implementation; without it, this pin passes a float to
@@ -332,7 +396,7 @@ not execution.
 Without the pointer patch, the pinned engine retained `reused_as_primary=0`
 and emitted release phase `began` (0), not `ended` (2).
 
-### Synthetic EAGL cancellation regression
+### Synthetic EAGL multitouch and cancellation regression
 
 Use the same runner with `--eagl`, a new output directory and a dedicated
 booted simulator:
@@ -343,6 +407,9 @@ python3 ios/engine/run-pointer-smoke.py --eagl \
   "$SIM" "$YOUR_IOS_WORKSPACE/eagl-cancel-probe"
 ```
 
+Probe output must be outside the checkout or inside the selected generated
+engine workspace, and must not already exist.
+
 This mode links the engine's actual EAGL/GLES object files into a headless
 native executable because the EAGL C++ classes are hidden inside the plugin.
 It calls the real handlers using ordinary `NSObject` stand-ins, **not real or
@@ -352,14 +419,28 @@ to verify an emulated mouse1 down is paired with exactly one up.
 The cases cover a nonzero primary touch ID, cancellation while a secondary
 remains active, secondary-only cancellation, acquisition of a new primary,
 normal ending, repeated/late callbacks, duplicate begins, ID reuse and pool
-exhaustion. Success ends with `PANDA_IOS_EAGL_SYNTHETIC_CANCEL_OK 1`.
+exhaustion. The multitouch extension checks exact event names, integer/double
+parameter types, fractional scaled coordinates (including distinct final
+locations), FIFO interleaving of two fingers before one data-graph frame,
+secondary-finger delivery without additional mouse buttons, window-local
+ownership, close/destructor cancellation, release of retained touch objects,
+primary-touch ownership of the emulated mouse pointer (including handoff to a
+new primary while a secondary is held) and resign-active cancellation with
+late-callback rejection and observer removal on destruction. A real
+`MouseAndKeyboard` -> `MouseWatcher` -> `PGButton` data graph checks that a
+normal tap clicks, while a UIKit-cancelled (with a secondary still held) or
+resign-active-cancelled press does not click, clears hover and leaves the
+secondary pointer intact, and a later tap clicks again
+(`PANDA_IOS_EAGL_PGBUTTON_CANCEL`). Success ends with `PANDA_IOS_EAGL_SYNTHETIC_MULTITOUCH_OK 1` (and the original
+cancellation success marker).
 
-The engine intentionally reports cancellation as phase `ended`: the pinned
+The legacy InputDevice intentionally reports cancellation as phase `ended`: the pinned
 mouse, watcher and gesture consumers do not consistently handle phase
 `cancelled`. It does not automatically promote an already-active secondary
 touch; the next new touch can become primary, matching normal release behavior.
-This is release normalization, not a complete gesture-cancellation policy or a
-guarantee that application/UI click commands are suppressed on cancellation.
+This is release normalization, not a complete gesture-cancellation policy;
+application handlers for raw `mouse1-up` still receive the release.
+The separate `poc-touch-cancel` event preserves cancellation for new consumers.
 Actual UIKit dispatch, real multi-touch, game-button behavior and device touch
 execution remain unverified.
 
