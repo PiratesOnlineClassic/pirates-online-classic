@@ -4,8 +4,10 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
 from tests.pirates.pirate.test_player_pirate_ai import makePlayer  # noqa: F401
+from direct.distributed.RelatedObjectMgr import RelatedObjectMgr
 from panda3d.core import TextNode
 from pirates.battle import WeaponGlobals
+from pirates.ship import ShipGlobals
 
 # test_ship_ai stubs out an empty WeaponGlobals table, which PVPGlobals reads on import...
 with patch.object(builtins.loader, 'loadModel', MagicMock()), \
@@ -15,6 +17,62 @@ with patch.object(builtins.loader, 'loadModel', MagicMock()), \
     from pirates.ship.DistributedShip import DistributedShip
     from pirates.ship.DistributedFormation import DistributedFormation
     from pirates.pvp.SiegeManager import SiegeManager
+
+
+class ShipBoardingMovieTests(unittest.TestCase):
+
+    def setUp(self):
+        self.avatar = SimpleNamespace(doId=100, gameFSM=Mock())
+        self.avatar.gameFSM.getCurrentOrNextState.return_value = 'LandRoam'
+        self.fromShip = SimpleNamespace(doId=200)
+        self.cr = SimpleNamespace(doId2do={100: self.avatar, 200: self.fromShip})
+        self.cr.relatedObjectMgr = RelatedObjectMgr(self.cr)
+        self.addCleanup(self.cr.relatedObjectMgr.destroy)
+        self.ship = DistributedShip.__new__(DistributedShip)
+        self.ship.doId = 300
+        self.ship.cr = self.cr
+        self.ship.pendingDoMovie = None
+
+    def assertBoardingRequested(self, fromShip, mode, instant=0, elapsed=0.0):
+        self.avatar.gameFSM.request.assert_called_once_with('ShipBoarding', [
+            self.ship, fromShip, mode, instant, elapsed])
+
+    def test_boarding_from_ship_uses_both_related_objects(self):
+        with patch('pirates.ship.DistributedShip.globalClockDelta.localElapsedTime',
+                return_value=1.5):
+            self.ship.setMovie(ShipGlobals.SHIP_MOVIE_BOARD, 100, 200, 0, 123)
+        self.assertBoardingRequested(self.fromShip, ShipGlobals.SHIP_BOARD_FROM_WALK,
+            elapsed=1.5)
+
+    def test_boarding_waits_for_the_source_ship(self):
+        del self.cr.doId2do[200]
+        self.ship.setMovie(ShipGlobals.SHIP_MOVIE_BOARD, 100, 200, 0, None)
+        self.avatar.gameFSM.request.assert_not_called()
+
+        self.cr.doId2do[200] = self.fromShip
+        builtins.messenger.send('generate-200', [self.fromShip])
+        self.assertBoardingRequested(self.fromShip, ShipGlobals.SHIP_BOARD_FROM_WALK)
+
+    def test_timeout_with_missing_related_objects_does_not_board(self):
+        for missingId in (100, 200):
+            with self.subTest(missingId=missingId):
+                missing = self.cr.doId2do.pop(missingId)
+                with patch.object(builtins.taskMgr, 'doMethodLater') as schedule:
+                    self.ship.setMovie(ShipGlobals.SHIP_MOVIE_BOARD, 100, 200, 0, None)
+                callback = schedule.call_args.args[1]
+                callback(*schedule.call_args.kwargs['extraArgs'])
+                self.cr.doId2do[missingId] = missing
+                self.avatar.gameFSM.request.assert_not_called()
+
+    def test_boarding_from_water_keeps_single_object_callback(self):
+        self.avatar.gameFSM.getCurrentOrNextState.return_value = 'WaterRoam'
+        self.ship.setMovie(ShipGlobals.SHIP_MOVIE_BOARD, 100, 0, 1, None)
+        self.assertBoardingRequested(None, ShipGlobals.SHIP_BOARD_FROM_SWIM, instant=1)
+
+    def test_avatar_already_boarding_does_not_restart_the_movie(self):
+        self.avatar.gameFSM.getCurrentOrNextState.return_value = 'ShipBoarding'
+        self.ship.setMovie(ShipGlobals.SHIP_MOVIE_BOARD, 100, 200, 0, None)
+        self.avatar.gameFSM.request.assert_not_called()
 
 
 class ShipWakeTests(unittest.TestCase):

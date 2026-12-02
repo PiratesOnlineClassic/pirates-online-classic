@@ -1134,8 +1134,9 @@ class DistributedShip(DistributedMovingObject, DistributedCharterableObject, Zon
                 (av, fromShip) = args
             elif args == None:
                 return
+            else:
+                av = args
 
-            av = args
             if timestamp is None:
                 ts = 0.0
             else:
