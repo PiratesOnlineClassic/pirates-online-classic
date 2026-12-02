@@ -24,6 +24,7 @@ class TimeOfDayManager(FSM.FSM):
         self.startingTime = 0
         self.startingState = -1
         self.transitionIval = None
+        self.enhancedLighting = base.config.GetBool('want-enhanced-shaders', False)
         if base.config.GetBool('advanced-weather', 1):
             pass
 
@@ -145,6 +146,18 @@ class TimeOfDayManager(FSM.FSM):
 
     def unpause(self):
         self.enterInitState()
+
+    def _ambientColor(self, environment, state):
+        color = TODGlobals.AmbientLightColors[environment][state]
+        if self.enhancedLighting:
+            return Vec4(color[0] * 0.85, color[1] * 0.85, color[2] * 0.85, color[3])
+        return color
+
+    def _directionalColor(self, environment, state):
+        color = TODGlobals.DirectionalLightColors[environment][state]
+        if self.enhancedLighting:
+            return Vec4(color[0] * 1.2, color[1] * 1.2, color[2] * 1.2, color[3])
+        return color
     
     def _transitionTimeOfDay(self, fromState, toState, t):
         if self.environment == TODGlobals.ENV_INTERIOR:
@@ -153,8 +166,8 @@ class TimeOfDayManager(FSM.FSM):
             environment = self.environment
         ival = Parallel(LerpFunctionInterval(self.alight.node().setColor,
                                              duration = t,
-                                             toData = TODGlobals.AmbientLightColors[environment][toState],
-                                             fromData = TODGlobals.AmbientLightColors[environment][fromState],
+                                             toData = self._ambientColor(environment, toState),
+                                             fromData = self._ambientColor(environment, fromState),
                                              name = 'TOD_aLightColor-%d'),
                         LerpFunctionInterval(self.grassLight.node().setColor,
                                              duration = t,
@@ -183,10 +196,10 @@ class TimeOfDayManager(FSM.FSM):
         self.currLight = self.skyGroup.getLight(fromState)
         self.dLight = self.skyGroup.getLight(toState)
         if self.currLight != self.dLight:
-            ival.append(LerpFunctionInterval(self.currLight.node().setColor, duration = t, fromData = TODGlobals.DirectionalLightColors[environment][fromState], toData = Vec4(0, 0, 0, 0), name = 'TOD_dLightColorA-%d'))
-            ival.append(LerpFunctionInterval(self.dLight.node().setColor, duration = t, toData = TODGlobals.DirectionalLightColors[environment][toState], fromData = Vec4(0, 0, 0, 0), name = 'TOD_dLightColorB-%d'))
+            ival.append(LerpFunctionInterval(self.currLight.node().setColor, duration = t, fromData = self._directionalColor(environment, fromState), toData = Vec4(0, 0, 0, 0), name = 'TOD_dLightColorA-%d'))
+            ival.append(LerpFunctionInterval(self.dLight.node().setColor, duration = t, toData = self._directionalColor(environment, toState), fromData = Vec4(0, 0, 0, 0), name = 'TOD_dLightColorB-%d'))
         else:
-            ival.append(LerpFunctionInterval(self.dlight.node().setColor, duration = t, toData = TODGlobals.DirectionalLightColors[environment][toState], fromData = TODGlobals.DirectionalLightColors[environment][fromState], name = 'TOD_dLightColor-%d'))
+            ival.append(LerpFunctionInterval(self.dlight.node().setColor, duration = t, toData = self._directionalColor(environment, toState), fromData = self._directionalColor(environment, fromState), name = 'TOD_dLightColor-%d'))
         return ival
     
     def _prepareState(self, stateId):
@@ -201,7 +214,7 @@ class TimeOfDayManager(FSM.FSM):
             
             self.skyGroup.setSky(stateId)
         
-        self.alight.node().setColor(TODGlobals.AmbientLightColors[environment][stateId])
+        self.alight.node().setColor(self._ambientColor(environment, stateId))
         self.grassLight.node().setColor(TODGlobals.GrassLightColors[stateId])
         self.fog.setColor(TODGlobals.FogColors[environment][stateId])
         self.fog.setExpDensity(TODGlobals.FogExps[environment][stateId])
@@ -209,7 +222,7 @@ class TimeOfDayManager(FSM.FSM):
         self.moonLight.node().setColor(Vec4(0, 0, 0, 0))
         self.dlight = self.skyGroup.getLight(stateId)
         render.setLight(self.dlight)
-        self.dlight.node().setColor(TODGlobals.DirectionalLightColors[environment][stateId])
+        self.dlight.node().setColor(self._directionalColor(environment, stateId))
         if self.avatarShadowCaster:
             self.avatarShadowCaster.setLightSrc(self.dlight)
     

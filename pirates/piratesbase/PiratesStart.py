@@ -61,6 +61,8 @@ clearColor = Vec4(0.0, 0.0, 0.0, 1.0)
 base.win.setClearColor(clearColor)
 from pirates.shader.Hdr import *
 hdr = Hdr()
+from pirates.shader.EnhancedScene import EnhancedScene
+base.enhancedScene = EnhancedScene(base)
 from pirates.seapatch.Reflection import Reflection
 Reflection.initialize(render)
 serverVersion = base.config.GetString('server-version', 'no_version_set')

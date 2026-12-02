@@ -86,6 +86,7 @@ defaults to five seconds.
 | `want-seapatch` | `#t` | Animated ocean. Its waves are recomputed in Python every frame (about 2.5x cheaper since the sea's vertex update works on the raw vertex array), and it is still one of the biggest per-frame costs in Port Royal and at sea, so turn it off if you're short on FPS. |
 | `want-low-end-water` | `#f` | A cheaper ocean. |
 | `want-shaders` / `want-grass` / `want-particles` | `#t` | Shader effects, grass and particle effects. |
+| `want-enhanced-shaders` | `#f` | Optional directional lighting, scene edge smoothing, warm highlights, cool shadows and soft glow. The post-processing requires GLSL and shaders enabled and is skipped when HDR is active; the time-of-day lighting adjustment still applies. Adds a full-resolution scene buffer and a quarter-resolution glow buffer; the interface is unaffected. |
 | `want-avatar-shadows` | `#t` | Shadows under pirates. |
 | `clock-frame-rate` | `120` | Frame rate cap. |
 | `load-display` | `pandagl` | Graphics backend. |

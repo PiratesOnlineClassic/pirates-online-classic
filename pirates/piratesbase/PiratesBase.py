@@ -397,12 +397,17 @@ class PiratesBase(OTPBase):
         ShipGlobals.preprocessPhase5Ships()
     
     def openMainWindow(self, *args, **kw):
+        enhancedScene = getattr(self, 'enhancedScene', None)
+        if enhancedScene:
+            enhancedScene.suspend()
         success = OTPBase.openMainWindow(self, *args, **kw)
         if self.win:
             self.win.setSort(500)
             if hasattr(self.win, 'setChildSort'):
                 self.win.setChildSort(10)
 
+        if enhancedScene and success:
+            enhancedScene.resume()
         return success
 
     def showEmbeddedFrame(self):

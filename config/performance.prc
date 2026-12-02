@@ -6,6 +6,9 @@ gl-debug-object-labels #f
 # Disable V-Sync
 sync-video #f
 
+# Optional stylized color grading, scene edge smoothing and soft glow.
+want-enhanced-shaders #f
+
 # Enable state cache, this seems to actually help the performance by a lot
 state-cache #t
 transform-cache #t
