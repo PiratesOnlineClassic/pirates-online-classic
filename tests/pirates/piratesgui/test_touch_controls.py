@@ -175,6 +175,16 @@ class TouchControlsTests(unittest.TestCase):
         self.assertFalse(self.inputState.isSet('jump'))
         self.assertTrue(all(frame.destroyed for frame in frames))
 
+    def test_cannon_controls_stay_active_in_mouse_look(self):
+        self.gui.state = 'MouseLook'
+        self.controls._update(SimpleNamespace(cont='continue'))
+        self.assertFalse(self.controls.active)
+        self.game.state = 'Cannon'
+        self.controls._update(SimpleNamespace(cont='continue'))
+        self.assertTrue(self.controls.active)
+        self.assertTrue(self.controls.frames['look'].visible)
+        self.assertTrue(self.controls.frames['action'].visible)
+
     def test_every_control_is_reachable_on_phone_and_tablet_screens(self):
         for width, height in ((2778, 1284), (2400, 1200), (2048, 1536)):
             self.window = SimpleNamespace(getXSize=lambda: width, getYSize=lambda: height,

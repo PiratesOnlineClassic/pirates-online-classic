@@ -234,7 +234,9 @@ class TouchControls(DirectObject):
                   and state in self.ACTIVE_STATES and not game.isInTransition()
                   # ignoreAllKeys only blocks GUI hotkeys; the tutorial keeps
                   # it set while the player walks around.
-                  and gui.state == 'Interface'
+                  and (gui.state == 'Interface'
+                       # Manning a cannon parks the GUI in MouseLook.
+                       or (gui.state == 'MouseLook' and state == 'Cannon'))
                   and not keyboardFocus and window is not None
                   and context[1] > 0 and context[2] > 0)
         if active:

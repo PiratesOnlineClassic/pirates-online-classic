@@ -129,6 +129,9 @@ class PiratesBase(OTPBase):
             options.log('Recommended Game Options')
         if sys.platform == 'ios':
             options.shader = 1
+            # The projected shadow buffer is incomplete on GLES2 and blackens the ground.
+            options.shadow = 0
+            loadPrcFileData('ios-shadows', 'want-avatar-shadows 0')
             options.runtime()
         
         overwrite_options = True
