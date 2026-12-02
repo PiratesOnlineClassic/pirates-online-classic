@@ -21,6 +21,7 @@ from direct.directnotify import DirectNotifyGlobal
 from pirates.piratesgui import GameOptionsMatrix
 from pirates.piratesgui.GameOptionsGui import *
 from libotp import NametagGlobals
+from pirates.piratesgui.GameOptionsPaths import options_file_path, prepare_options_file_path
 
 try:
     import embedded
@@ -114,6 +115,7 @@ class Options(OptionSpace):
         state = False
 
         try:
+            file_path = prepare_options_file_path(file_path)
             output_file = open(file_path, 'w')
             if output_file:
                 self.write_string(output_file, 'version ')
@@ -207,8 +209,8 @@ class Options(OptionSpace):
                 self.write_integer(output_file, self.frameRate)
                 output_file.close()
                 state = True
-        except:
-            pass
+        except Exception as error:
+            self.notify.warning('Unable to save game options to %s: %s' % (file_path, error))
 
         return state
 
@@ -249,6 +251,12 @@ class Options(OptionSpace):
 
     def load(self, file_path):
         state = False
+        try:
+            file_path = options_file_path(file_path)
+        except OSError as error:
+            self.notify.warning('Unable to locate game options: %s' % error)
+            self.runtime()
+            return state
         try:
             try:
                 input_file = open(Options.DEFAULT_API_FILE_PATH, 'r')
