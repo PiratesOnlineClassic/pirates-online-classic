@@ -214,6 +214,20 @@ class PrepareTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside"):
             prepare_server.stage(prepare.REPO / "not-a-workspace", Path("/nonexistent"))
 
+    def test_app_icon_fills_template_icon_set(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            icons = Path(tmp) / "Assets.xcassets/AppIcon.appiconset"
+            icons.mkdir(parents=True)
+            template = {"images": [{"idiom": "universal", "platform": "ios", "size": "1024x1024"}],
+                        "info": {"author": "xcode", "version": 1}}
+            (icons / "Contents.json").write_text(json.dumps(template))
+            prepare.stage_app_icon(Path(tmp))
+            images = json.loads((icons / "Contents.json").read_text())["images"]
+            self.assertEqual(images[0]["filename"], "AppIcon.png")
+            self.assertEqual((icons / "AppIcon.png").read_bytes(),
+                             (prepare.HERE / "AppIcon.png").read_bytes())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -194,6 +194,18 @@ def app_version(value):
     return value
 
 
+def stage_app_icon(app):
+    """Fill the template's empty AppIcon set with the opaque 1024px game icon."""
+    icons = app / "Assets.xcassets/AppIcon.appiconset"
+    contents = icons / "Contents.json"
+    data = json.loads(contents.read_text())
+    if len(data.get("images", [])) != 1 or data["images"][0].get("size") != "1024x1024":
+        raise ValueError("Unexpected CPython testbed AppIcon set")
+    shutil.copyfile(HERE / "AppIcon.png", icons / "AppIcon.png")
+    data["images"][0]["filename"] = "AppIcon.png"
+    contents.write_text(json.dumps(data, indent=2) + "\n")
+
+
 def stage(work, framework, template, engine, resources, deps, target="simulator", server="127.0.0.1",
           live=False, version=APP_VERSION):
     server = server_host(server)
@@ -228,6 +240,7 @@ def stage(work, framework, template, engine, resources, deps, target="simulator"
     shutil.copy2(HERE / "AppDelegate.m", app / "AppDelegate.m")
     shutil.copy2(HERE / "IOSKeyboard.inc", app / "IOSKeyboard.inc")
     shutil.copy2(HERE / "IOSLogin.inc", app / "IOSLogin.inc")
+    stage_app_icon(app)
     plist = app / "iOSTestbed-Info.plist"
     with plist.open("rb") as stream:
         data = plistlib.load(stream)
