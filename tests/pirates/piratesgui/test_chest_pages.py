@@ -59,6 +59,8 @@ class ChestPagesTests(unittest.TestCase):
     def panel(self, page, title_id):
         return next(panel for panel in page.titles if panel.titleId == title_id)
 
+    @patch.object(ChestTray, 'WantClothingPage', True)
+    @patch.object(ChestTray, 'WantTitlesPage', True)
     def test_clothing_and_titles_buttons_are_enabled_and_lookout_icon_aligns(self):
         tray = ChestTray(parent=aspect2d, parentMgr=None)
         self.addCleanup(tray.destroy)
