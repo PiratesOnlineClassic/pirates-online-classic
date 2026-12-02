@@ -16,6 +16,8 @@ from direct.distributed.PyDatagramIterator import PyDatagramIterator
 from otp.distributed.MsgTypes import CLIENTAGENT_EJECT, CLIENTAGENT_SEND_DATAGRAM
 from otp.distributed.OTPInternalRepository import OTPInternalRepository
 from otp.distributed.OtpDoGlobals import OTP_CHANNEL_ALL_CLIENTS
+from pirates.ai import HolidayGlobals
+from pirates.ai.NewsManagerUD import NewsManagerUD
 from pirates.uberdog.PiratesUberRepository import ClusterService
 from pirates.web import AdminRPCServiceUD, admin_broadcast
 from pirates.web.PiratesRPCServerUD import PiratesRPCServerUD
@@ -24,6 +26,20 @@ from pirates.web.RPCGlobals import ResponseCodes
 
 
 loadPrcFileData('admin-rpc-test', 'rpc-whitelist-ip 127.0.0.1\nrpc-log-requests #f\n')
+
+
+class CapturingNetMessenger:
+    def __init__(self, air):
+        self.air = air
+        self.messages = []
+
+    def accept(self, *args):
+        pass
+
+    def send(self, name, args):
+        if self.air.fail_send:
+            raise OSError('Astron send failed')
+        self.messages.append([name, args])
 
 
 class CapturingAir:
@@ -36,6 +52,8 @@ class CapturingAir:
         self.events = []
         self.connected = True
         self.fail_send = False
+        self.netMessenger = CapturingNetMessenger(self)
+        self.newsManager = NewsManagerUD(self)
 
     def isConnected(self):
         return self.connected
@@ -61,7 +79,7 @@ class CapturingAir:
         self.packets.append(packet)
 
 
-def make_server(air, broadcast_secret, kick_secret, require_signatures=False):
+def make_server(air, broadcast_secret, kick_secret, require_signatures=False, holiday_secret=''):
     """Use the production handler, dispatcher and automatic service registration."""
     server = PiratesRPCServerUD(air, ('127.0.0.1', 0))
     server.register_introspection_functions()
@@ -71,18 +89,22 @@ def make_server(air, broadcast_secret, kick_secret, require_signatures=False):
     registrar.server = server
     registrar.instances = []
     with patch.object(AdminRPCServiceUD, '_configured_secret',
-            side_effect=lambda kind: {'broadcast': broadcast_secret, 'kick': kick_secret}[kind]), \
+            side_effect=lambda kind: {'broadcast': broadcast_secret, 'kick': kick_secret,
+                                      'holiday': holiday_secret}[kind]), \
             patch.object(AdminRPCServiceUD, 'require_signed_admin', return_value=require_signatures), \
             patch('pirates.uberdog.PiratesUberRepository.require_signed_admin', return_value=require_signatures):
         registrar.registerInstances()
-    server.register_function(lambda: json.dumps({'code': 200, 'packets': air.packets}), 'test.snapshot')
+    server.register_function(lambda: json.dumps({
+        'code': 200, 'packets': air.packets, 'holidays': air.netMessenger.messages,
+        'holiday_ids': sorted(HolidayGlobals.holidayNames),
+    }), 'test.snapshot')
     return server
 
 
 def serve_fixture():
     air = CapturingAir()
     server = make_server(air, os.environ['POC_ADMIN_TEST_SECRET'], os.environ['POC_ADMIN_TEST_KICK_SECRET'],
-        os.environ.get('POC_ADMIN_TEST_REQUIRE_SIGNED') == '1')
+        os.environ.get('POC_ADMIN_TEST_REQUIRE_SIGNED') == '1', os.environ.get('POC_ADMIN_TEST_HOLIDAY_SECRET', ''))
     print('ADMIN_RPC_TEST_PORT=%d' % server.server_address[1], flush=True)
     server.serve_forever(poll_interval=0.05)
 
@@ -91,15 +113,18 @@ class AdminRPCServiceTests(unittest.TestCase):
     def setUp(self):
         self.secret = secrets.token_hex(32)
         self.kick_secret = secrets.token_hex(32)
+        self.holiday_secret = secrets.token_hex(32)
         self.air = CapturingAir()
-        self.service = AdminRPCServiceUD.AdminRPCService(self.air, self.secret, self.kick_secret)
+        self.service = AdminRPCServiceUD.AdminRPCService(
+            self.air, self.secret, self.kick_secret, self.holiday_secret)
 
     def signed(self, action, arguments, service=None, secret=None):
         service = service or self.service
         challenge = json.loads(service.getChallenge())
         self.assertEqual(challenge['code'], 200)
         issued_at, nonce = challenge['issued_at'], challenge['challenge']
-        key = self.kick_secret if action == 'kickChannel' else self.secret
+        key = (self.kick_secret if action == 'kickChannel' else
+               self.holiday_secret if action in ('startHoliday', 'stopHoliday') else self.secret)
         signature = admin_broadcast.sign(secret or key, action, issued_at, nonce, arguments)
         return (*arguments, issued_at, nonce, signature)
 
@@ -204,6 +229,59 @@ class AdminRPCServiceTests(unittest.TestCase):
         args = self.signed('kickChannel', [10, 151, 'Bye'], service=service, secret=self.secret)
         self.assertEqual(json.loads(service.kickChannel(*args))['code'], ResponseCodes.UNAUTHORIZED)
         self.assertEqual(self.air.packets, [])
+
+    def test_holiday_actions_use_a_separate_one_use_credential(self):
+        args = self.signed('startHoliday', [20, 86400])
+        wrong_key = admin_broadcast.sign(self.kick_secret, 'startHoliday', args[-3], args[-2], args[:2])
+        self.assertEqual(json.loads(self.service.startHoliday(*args[:-1], wrong_key))['code'],
+            ResponseCodes.UNAUTHORIZED)
+        self.assertEqual(json.loads(self.service.startHoliday(20, 3600, *args[-3:]))['code'],
+            ResponseCodes.UNAUTHORIZED)
+        self.assertEqual(json.loads(self.service.stopHoliday(20, *args[-3:]))['code'], ResponseCodes.UNAUTHORIZED)
+        self.assertEqual(json.loads(self.service.startHoliday(*args))['code'], 200)
+        self.assertEqual(self.air.netMessenger.messages, [['startHoliday', [20, 86400, True]]])
+        self.assertEqual(json.loads(self.service.startHoliday(*args))['code'], ResponseCodes.UNAUTHORIZED)
+        stop = self.signed('stopHoliday', [20])
+        self.assertEqual(json.loads(self.service.stopHoliday(*stop))['code'], 200)
+        self.assertEqual(self.air.netMessenger.messages[-1], ['stopHoliday', [20]])
+
+    def test_holiday_validation_and_delivery_fail_closed(self):
+        for holiday, duration in ((8, 3600), (True, 3600), (1, 0), (1, -1), (1, 31536001),
+                                  (1, True), (1, '3600')):
+            with self.subTest(holiday=holiday, duration=duration):
+                result = self.service.startHoliday(holiday, duration, '', '', '')
+                self.assertEqual(json.loads(result)['code'], ResponseCodes.INVALID_ARGUMENT)
+        self.assertEqual(json.loads(self.service.stopHoliday(8, '', '', ''))['code'],
+            ResponseCodes.INVALID_ARGUMENT)
+        self.air.connected = False
+        args = self.signed('startHoliday', [1, 3600])
+        self.assertEqual(json.loads(self.service.startHoliday(*args))['code'], ResponseCodes.INTERNAL_ERROR)
+        self.assertEqual(self.air.netMessenger.messages, [])
+
+    def test_holiday_only_secret_can_issue_challenges_and_start_for_maximum_duration(self):
+        service = AdminRPCServiceUD.AdminRPCService(self.air, '', '', self.holiday_secret)
+        args = self.signed('startHoliday', [1, 31536000], service=service)
+        self.assertEqual(json.loads(service.startHoliday(*args))['code'], 200)
+        self.assertEqual(self.air.netMessenger.messages, [['startHoliday', [1, 31536000, True]]])
+
+    def test_holiday_delivery_failure_redacts_the_holiday_secret(self):
+        args = self.signed('startHoliday', [1, 3600])
+        failure = ValueError('Astron relay failed: ' + self.holiday_secret)
+        with patch.object(self.air.netMessenger, 'send', side_effect=failure), \
+                patch.object(self.service.notify, 'warning') as log:
+            response = json.loads(self.service.startHoliday(*args))
+        self.assertEqual(response['code'], ResponseCodes.INTERNAL_ERROR)
+        self.assertIn('[REDACTED]', log.call_args.args[0])
+        self.assertNotIn(self.holiday_secret, log.call_args.args[0])
+        self.assertNotIn(self.holiday_secret, json.dumps(response))
+
+    def test_reused_or_missing_holiday_secret_cannot_authorize_holidays(self):
+        for holiday_secret in ('', self.secret, self.kick_secret):
+            with self.subTest(holiday_secret=bool(holiday_secret)):
+                service = AdminRPCServiceUD.AdminRPCService(self.air, self.secret, self.kick_secret, holiday_secret)
+                args = self.signed('startHoliday', [1, 3600], service=service, secret=holiday_secret or self.secret)
+                self.assertEqual(json.loads(service.startHoliday(*args))['code'], ResponseCodes.UNAUTHORIZED)
+        self.assertEqual(self.air.netMessenger.messages, [])
 
     def test_challenge_store_is_bounded_and_expires(self):
         with patch.object(AdminRPCServiceUD, 'MAX_CHALLENGES', 1):
@@ -310,8 +388,10 @@ class AdminRPCNetworkTests(unittest.TestCase):
     def setUp(self):
         self.secret = secrets.token_hex(32)
         self.kick_secret = secrets.token_hex(32)
+        self.holiday_secret = secrets.token_hex(32)
         self.air = CapturingAir()
-        self.server = make_server(self.air, self.secret, self.kick_secret, require_signatures=True)
+        self.server = make_server(self.air, self.secret, self.kick_secret, require_signatures=True,
+                                  holiday_secret=self.holiday_secret)
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True)
         self.thread.start()
         self.url = 'http://127.0.0.1:%d/PRPC2' % self.server.server_address[1]
@@ -331,6 +411,9 @@ class AdminRPCNetworkTests(unittest.TestCase):
             self.assertEqual(json.loads(client.cluster.systemMessageChannel('Forged', 10))['code'],
                 ResponseCodes.UNAUTHORIZED)
             self.assertEqual(json.loads(client.cluster.kickChannel(10))['code'], ResponseCodes.UNAUTHORIZED)
+            self.assertEqual(json.loads(client.newsManager.startHoliday(1, 3600))['code'],
+                ResponseCodes.UNAUTHORIZED)
+            self.assertEqual(json.loads(client.newsManager.stopHoliday(1))['code'], ResponseCodes.UNAUTHORIZED)
             self.assertEqual(json.loads(client.system.multicall([
                 {'methodName': 'cluster.systemMessage', 'params': ['Forged']}])[0][0])['code'],
                 ResponseCodes.UNAUTHORIZED)
@@ -359,10 +442,20 @@ class AdminRPCNetworkTests(unittest.TestCase):
                 self.assertEqual(json.loads(client.cluster.systemMessage('verbatim'))['code'], 200)
                 self.assertEqual(json.loads(client.cluster.systemMessageChannel('targeted', 123))['code'], 200)
                 self.assertEqual(json.loads(client.cluster.kickChannel(10, 151, 'Bye'))['code'], 200)
+                self.assertEqual(json.loads(client.newsManager.startHoliday(20, 86400))['code'], 200)
+                self.assertEqual(json.loads(client.newsManager.stopHoliday(20))['code'], 200)
             self.assertEqual(air.packets[0]['message'], 'verbatim')
             self.assertEqual(air.packets[1]['message'], 'targeted')
             self.assertEqual(air.packets[1]['channel'], ((123 + 1) << 32) | 2)
             self.assertEqual(air.packets[2]['type'], CLIENTAGENT_EJECT)
+            self.assertEqual(air.netMessenger.messages, [
+                ['startHoliday', [20, 86400, True]], ['stopHoliday', [20]]])
+            air.connected = False
+            with xmlrpc.client.ServerProxy(url) as client:
+                self.assertEqual(json.loads(client.newsManager.startHoliday(20, 86400))['code'],
+                    ResponseCodes.INTERNAL_ERROR)
+                self.assertEqual(json.loads(client.newsManager.stopHoliday(20))['code'], ResponseCodes.INTERNAL_ERROR)
+            self.assertEqual(len(air.netMessenger.messages), 2)
             with patch('pirates.web.PiratesRPCHandler.ConfigVariableList', return_value=[]):
                 with xmlrpc.client.ServerProxy(url) as client:
                     with self.assertRaises((OSError, http.client.HTTPException, xmlrpc.client.Error)):

@@ -134,7 +134,8 @@ connection too: the game login carries a bearer token.
 The website's `/staff/admin`, existing `/staff` controls and updater use the
 same UberDOG RPC endpoint. With no new settings, the existing
 `cluster.systemMessage`, `cluster.systemMessageChannel` and
-`cluster.kickChannel` calls remain available to IP-whitelisted hosts. This
+`cluster.kickChannel`, plus `newsManager.startHoliday` and
+`newsManager.stopHoliday`, calls remain available to IP-whitelisted hosts. This
 allows website and game updates in either order. **The whitelist is not
 authentication:** any whitelisted host can issue these actions. Use the
 firewall and a private network, VPN or TLS tunnel; do not expose RPC publicly.
@@ -162,10 +163,18 @@ the values in a private PRC; a configured `-file` path takes precedence and an
 unreadable file fails closed. Empty or short secrets disable the corresponding
 signed action. Reusing the broadcast secret as the kick secret disables kicks.
 
+Signed holiday controls additionally require a third, distinct secret of at
+least 32 UTF-8 bytes. Put it in a protected file and set
+`rpc-holiday-secret-file` in the private PRC, and set `game.holiday_secret`
+to the same value in the website's private configuration. Restart UberDOG and
+the website. `rpc-holiday-secret` is supported when a file is not configured;
+an unreadable configured file fails closed. Missing, short or reused holiday
+credentials disable signed holiday actions, not broadcasts or kicks.
+
 **Setting secrets does not disable unsigned RPC.** After upgrading both
 services, configuring and verifying the signed website *and the signed updater*
 as described in [deployment](deployment.md#local-update-announcements), opt
-into rejecting the three legacy mutation methods by adding:
+into rejecting the five legacy mutation methods above by adding:
 
 ```
 rpc-admin-require-signatures #t
@@ -176,11 +185,15 @@ unsigned calls. Signed actions with missing, invalid or mismatched credentials
 fail explicitly; there is no unsigned fallback. The old channel-targeted
 `cluster.systemMessageChannel` has no signed replacement: migrate any other
 clients that use it before enabling signed-only mode. Other legacy RPC services
-still rely on the IP whitelist, even in signed-only mode.
+still rely on the IP whitelist, even in signed-only mode. The updated game also
+rejects unsigned holiday start/stop calls in signed-only mode; migrate any other
+clients and configure the holiday secret before relying on holiday controls.
 
 The signed protocol is `admin.getChallenge()` followed by
 `admin.broadcastSystemMessage(message, issued_at, challenge, signature)` or
-`admin.kickChannel(channel, reason, message, issued_at, challenge, signature)`.
+`admin.kickChannel(channel, reason, message, issued_at, challenge, signature)`,
+`admin.startHoliday(holiday_id, duration_seconds, issued_at, challenge, signature)`
+or `admin.stopHoliday(holiday_id, issued_at, challenge, signature)`.
 The challenge is a random, server-issued, one-use token valid for 30 seconds;
 restarting UberDOG invalidates outstanding tokens. The signature is a lowercase
 HMAC-SHA256 hex digest of the UTF-8 JSON array
@@ -198,6 +211,14 @@ using legacy RPC; direct legacy calls remain verbatim. UberDOG logs submitted
 actions, and the website records the acting administrator and outcome. A
 successful response means the datagram was submitted, not that every client
 received it. A timeout is ambiguous and must not be blindly retried.
+
+The staff holiday controls use the game server's supported holiday IDs and
+start an event on currently connected districts for 1 to 31,536,000 seconds.
+They do not extend an event already running. A manually stopped active
+scheduled event is suppressed until its current scheduled window ends. Manual
+changes do not survive district restarts or automatically apply to districts
+that join later. A successful RPC response confirms submission, not execution
+by every district; check the district reports before retrying.
 
 ### Status and live statistics
 

@@ -3,6 +3,7 @@ import datetime
 from direct.directnotify import DirectNotifyGlobal
 
 from pirates.ai import HolidayGlobals
+from pirates.web import AdminRPCServiceUD
 from pirates.web.RPCGlobals import rpcservice, ResponseCodes
 from pirates.web.RPCServiceUD import RPCServiceUD
 
@@ -43,6 +44,10 @@ class NewsService(RPCServiceUD):
     """
     Handles all news related handlers for the RPC
     """
+
+    def __init__(self, air):
+        super().__init__(air)
+        self.require_signatures = AdminRPCServiceUD.require_signed_admin()
 
     def getHolidayDates(self):
         """
@@ -104,6 +109,11 @@ class NewsService(RPCServiceUD):
             [bool announce] = Broadcasts to Discord that the holiday started
         """
 
+        if self.require_signatures:
+            return self._formatResults(code=ResponseCodes.UNAUTHORIZED, message='Signed administration is required.')
+        connected = getattr(self.air, 'isConnected', None)
+        if callable(connected) and not connected():
+            return self._formatResults(code=ResponseCodes.INTERNAL_ERROR, message='Astron is disconnected.')
         self.air.newsManager.startHoliday(int(holidayId), int(time), quietly=not announce)
 
         results = self._formatResults(
@@ -123,6 +133,11 @@ class NewsService(RPCServiceUD):
             [int holidayId] = The holiday id to stop
         """
 
+        if self.require_signatures:
+            return self._formatResults(code=ResponseCodes.UNAUTHORIZED, message='Signed administration is required.')
+        connected = getattr(self.air, 'isConnected', None)
+        if callable(connected) and not connected():
+            return self._formatResults(code=ResponseCodes.INTERNAL_ERROR, message='Astron is disconnected.')
         self.air.newsManager.stopHoliday(int(holidayId))
 
         results = self._formatResults(

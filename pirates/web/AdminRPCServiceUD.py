@@ -11,6 +11,7 @@ import traceback
 from panda3d.core import ConfigVariableString
 from direct.directnotify.DirectNotifyGlobal import directNotify
 
+from pirates.ai import HolidayGlobals
 from pirates.web import admin_broadcast
 from pirates.web.RPCGlobals import ResponseCodes, rpcservice
 from pirates.web.RPCServiceUD import RPCServiceUD
@@ -18,6 +19,7 @@ from pirates.web.RPCServiceUD import RPCServiceUD
 
 CHALLENGE_SECONDS = 30
 MAX_CHALLENGES = 1024
+MAX_HOLIDAY_DURATION = 365 * 24 * 60 * 60
 _HEX_TOKEN = re.compile(r'^[0-9a-f]{64}$')
 _policy_notify = directNotify.newCategory('AdminRPCPolicy')
 
@@ -47,11 +49,16 @@ class AdminRPCService(RPCServiceUD):
     notify = directNotify.newCategory('AdminRPCService')
     notify.setInfo(True)
 
-    def __init__(self, air, broadcast_secret=None, kick_secret=None):
+    def __init__(self, air, broadcast_secret=None, kick_secret=None, holiday_secret=None):
         super().__init__(air)
         self.require_signatures = require_signed_admin()
         self._broadcast_secret = _configured_secret('broadcast') if broadcast_secret is None else broadcast_secret
         self._kick_secret = _configured_secret('kick') if kick_secret is None else kick_secret
+        self._holiday_secret = _configured_secret('holiday') if holiday_secret is None else holiday_secret
+        if (admin_broadcast.valid_secret(self._holiday_secret)
+                and self._holiday_secret in (self._broadcast_secret, self._kick_secret)):
+            self._holiday_secret = ''
+            self.notify.warning('Authenticated holiday controls are disabled: holiday secret must be distinct.')
         if admin_broadcast.valid_secret(self._broadcast_secret) and self._kick_secret == self._broadcast_secret:
             self._kick_secret = ''
             self.notify.warning('Authenticated kicks are disabled: kick and broadcast secrets must be different.')
@@ -61,6 +68,8 @@ class AdminRPCService(RPCServiceUD):
             self.notify.warning('Authenticated broadcasts are disabled: broadcast secret is missing or too short.')
         if not admin_broadcast.valid_secret(self._kick_secret):
             self.notify.warning('Authenticated kicks are disabled: kick secret is missing or too short.')
+        if not admin_broadcast.valid_secret(self._holiday_secret):
+            self.notify.warning('Authenticated holiday controls are disabled: holiday secret is missing or too short.')
 
     def getPolicy(self):
         return self._formatResults(requireSignatures=self.require_signatures)
@@ -72,7 +81,8 @@ class AdminRPCService(RPCServiceUD):
 
     def getChallenge(self):
         if not (admin_broadcast.valid_secret(self._broadcast_secret)
-                or admin_broadcast.valid_secret(self._kick_secret)):
+                or admin_broadcast.valid_secret(self._kick_secret)
+                or admin_broadcast.valid_secret(self._holiday_secret)):
             return self._formatResults(code=ResponseCodes.UNAUTHORIZED, message='Administrative RPC is not configured.')
         with self._lock:
             now = time.monotonic()
@@ -85,7 +95,14 @@ class AdminRPCService(RPCServiceUD):
         return self._formatResults(challenge=nonce, issued_at=issued_at)
 
     def _authorized(self, action, arguments, issued_at, nonce, signature):
-        secret = self._kick_secret if action == 'kickChannel' else self._broadcast_secret
+        secret = {
+            'broadcastSystemMessage': self._broadcast_secret,
+            'checkBroadcastAuthorization': self._broadcast_secret,
+            'announceUpdate': self._broadcast_secret,
+            'kickChannel': self._kick_secret,
+            'startHoliday': self._holiday_secret,
+            'stopHoliday': self._holiday_secret,
+        }.get(action)
         if (not admin_broadcast.valid_secret(secret) or not isinstance(issued_at, str)
                 or not isinstance(nonce, str) or not _HEX_TOKEN.fullmatch(nonce)
                 or not isinstance(signature, str) or not _HEX_TOKEN.fullmatch(signature)):
@@ -116,7 +133,7 @@ class AdminRPCService(RPCServiceUD):
         frames = traceback.extract_tb(tb)
         locations = ' -> '.join('%s:%d (%s)' % (frame.filename, frame.lineno, frame.name) for frame in frames)
         details = '%s: %s; %s' % (error_type.__name__, error, locations)
-        for secret in (self._broadcast_secret, self._kick_secret):
+        for secret in (self._broadcast_secret, self._kick_secret, self._holiday_secret):
             if isinstance(secret, str) and secret:
                 details = details.replace(secret, '[REDACTED]')
         details = details.replace('\r', '\\r').replace('\n', '\\n')[:4096]
@@ -175,3 +192,39 @@ class AdminRPCService(RPCServiceUD):
             return self._formatResults(code=ResponseCodes.INTERNAL_ERROR, message='Could not submit the kick.')
         self.notify.info('Authenticated kick submitted for channel %s.' % channel)
         return self._formatResults(message='Kick submitted.')
+
+    def _submit_holiday(self, action, holiday_id, duration=None):
+        try:
+            if callable(getattr(self.air, 'isConnected', None)) and not self.air.isConnected():
+                raise ConnectionError('Astron is disconnected.')
+            if action == 'startHoliday':
+                self.air.newsManager.startHoliday(holiday_id, duration, quietly=True)
+            else:
+                self.air.newsManager.stopHoliday(holiday_id)
+        except Exception:
+            self._log_delivery_failure('holiday action')
+            return self._formatResults(code=ResponseCodes.INTERNAL_ERROR, message='Could not submit the holiday action.')
+        self.notify.info('Authenticated %s submitted for holiday %d.' % (action, holiday_id))
+        return self._formatResults(message='Holiday action submitted.')
+
+    def startHoliday(self, holiday_id, duration, issued_at, nonce, signature):
+        if (not isinstance(holiday_id, int) or isinstance(holiday_id, bool)
+                or holiday_id not in HolidayGlobals.holidayNames
+                or not isinstance(duration, int) or isinstance(duration, bool)
+                or not 1 <= duration <= MAX_HOLIDAY_DURATION):
+            return self._formatResults(code=ResponseCodes.INVALID_ARGUMENT, message='Invalid holiday or duration.')
+        if not admin_broadcast.valid_secret(self._holiday_secret):
+            return self._formatResults(code=ResponseCodes.UNAUTHORIZED, message='Holiday signing is not configured.')
+        if not self._authorized('startHoliday', [holiday_id, duration], issued_at, nonce, signature):
+            return self._formatResults(code=ResponseCodes.UNAUTHORIZED, message='Invalid or expired authorization.')
+        return self._submit_holiday('startHoliday', holiday_id, duration)
+
+    def stopHoliday(self, holiday_id, issued_at, nonce, signature):
+        if (not isinstance(holiday_id, int) or isinstance(holiday_id, bool)
+                or holiday_id not in HolidayGlobals.holidayNames):
+            return self._formatResults(code=ResponseCodes.INVALID_ARGUMENT, message='Invalid holiday.')
+        if not admin_broadcast.valid_secret(self._holiday_secret):
+            return self._formatResults(code=ResponseCodes.UNAUTHORIZED, message='Holiday signing is not configured.')
+        if not self._authorized('stopHoliday', [holiday_id], issued_at, nonce, signature):
+            return self._formatResults(code=ResponseCodes.UNAUTHORIZED, message='Invalid or expired authorization.')
+        return self._submit_holiday('stopHoliday', holiday_id)

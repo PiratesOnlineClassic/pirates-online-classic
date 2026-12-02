@@ -3,10 +3,14 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
+from direct.distributed.PyDatagramIterator import PyDatagramIterator
 from direct.task import Task
 
+from otp.distributed.NetMessenger import NetMessenger
 from pirates.ai import HolidayGlobals
 from pirates.ai.NewsManagerAI import NewsManagerAI
+from pirates.ai.NewsManagerUD import NewsManagerUD
+from pirates.distributed import PiratesMsgTypes
 from pirates.holiday.DistributedHolidayObjectAI import DistributedHolidayObjectAI
 from pirates.piratesbase import PiratesGlobals, TODGlobals
 
@@ -130,6 +134,35 @@ class NewsManagerAITests(unittest.TestCase):
             newsManager._NewsManagerAI__checkHolidays()
 
         self.assertNotIn(PiratesGlobals.HALLOWEEN, newsManager.suppressedHolidays)
+
+    def test_uberdog_holiday_messages_reach_district_manager(self):
+        uberdog = Mock(ourChannel=400000000)
+        district = Mock(ourChannel=401000000, districtTracker=None)
+        for air in (uberdog, district):
+            air.netMessenger = NetMessenger(air)
+            for name in ('startHoliday', 'stopHoliday', 'uberDOGHolidayStarted', 'uberDOGHolidayEnded'):
+                air.netMessenger.register(PiratesMsgTypes.netMessages.index(name), name)
+
+        def relay(datagram, receiver):
+            reader = PyDatagramIterator(datagram)
+            self.assertEqual(reader.getUint8(), 1)
+            reader.getUint64()
+            reader.getUint64()
+            message_type = reader.getUint16()
+            receiver.netMessenger.handle(message_type, reader)
+
+        uberdog.send.side_effect = lambda datagram: relay(datagram, district)
+        district.send.side_effect = lambda datagram: relay(datagram, uberdog)
+        uberdog.newsManager = NewsManagerUD(uberdog)
+        manager = makeNewsManager()
+        manager.air = district
+        district.netMessenger.accept('startHoliday', manager, manager.startHoliday)
+        district.netMessenger.accept('stopHoliday', manager, manager.endHoliday)
+
+        uberdog.newsManager.startHoliday(PiratesGlobals.HALLOWEEN, 3600, quietly=True)
+        self.assertTrue(manager.isHolidayActive(PiratesGlobals.HALLOWEEN))
+        uberdog.newsManager.stopHoliday(PiratesGlobals.HALLOWEEN)
+        self.assertFalse(manager.isHolidayActive(PiratesGlobals.HALLOWEEN))
 
 
 class HolidayObjectAITests(unittest.TestCase):
