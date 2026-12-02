@@ -12,6 +12,11 @@ name: Re-sign iOS
 
 on:
   workflow_dispatch:
+  # GitHub only lets the website start workflows it has seen run, and this one isn't on the default
+  # branch; a change to it registers it without re-signing anything (the job is skipped).
+  push:
+    paths:
+      - .github/workflows/resign-ios.yml
 
 permissions:
   contents: write
@@ -24,6 +29,7 @@ concurrency:
 jobs:
   resign:
     name: Re-sign for registered iPhones
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 30
     steps:
