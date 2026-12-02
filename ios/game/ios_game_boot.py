@@ -1,4 +1,4 @@
-"""iOS development host; not a release launcher."""
+"""iOS host: runs the game, signing in through the website for live builds."""
 
 import builtins
 import ctypes
@@ -19,7 +19,8 @@ resources_dir = os.path.join(app, "resources")
 with open(os.path.join(bundle_game, "ios_client.json")) as stream:
     client_config = json.load(stream)
 server = client_config["server"]
-username = client_config["username"]
+username = client_config.get("username", "")
+website = client_config.get("website")
 
 os.makedirs(game_dir, exist_ok=True)
 shutil.copytree(os.path.join(bundle_game, "config"), os.path.join(game_dir, "config"), dirs_exist_ok=True)
@@ -65,6 +66,25 @@ loadPrcFileData("ios-simulator-development", "threading-model \nverify-ssl 1")
 if core.HTTPClient().getVerifySsl() != core.HTTPClient.VS_normal:
     raise RuntimeError("Panda HTTPS verification is not enabled")
 print("IOS_GAME_REAL_HTTP", requests.__version__, "verify_ssl", core.HTTPClient().getVerifySsl(), flush=True)
+
+if website:
+    import ios_game_login
+
+    prompt, open_url = ios_game_login.native_prompt()
+    ios_game_login.check_for_update(ios_game_login.website_info(requests, website + "/api/ios/info"),
+                                    ios_game_login.native_alert(), open_url, client_config["version"])
+    remembered = os.path.join(game_dir, "login.json")
+    reply = ios_game_login.sign_in(
+        prompt,
+        ios_game_login.website_post(requests, website + "/api/launcher/login", client_config["version"]),
+        open_url, website + "/account/register", ios_game_login.remembered_username(remembered))
+    username = reply["username"]
+    server = reply.get("gameserver") or server
+    ios_game_login.remember_username(remembered, username)
+    os.environ["POC_USERNAME"] = username
+    os.environ["POC_TOKEN"] = reply["token"]
+    os.environ["POC_GAMESERVER"] = server
+    print("IOS_GAME_SIGNED_IN", flush=True)
 
 if os.environ.get("POC_IOS_TRACE_LOGIN") == "1":
     def trace_login(frame, event, argument):

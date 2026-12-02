@@ -1,0 +1,210 @@
+# Builds the iOS app (ios/, see ios/game/README.md), signs it for Ad Hoc
+# distribution and publishes it for the website's /ios install page.
+#
+# Runs on iOS version tags (ios-v1.2.3) and by hand. Each build is uploaded to
+# its own ios-vX.Y.Z release; the rolling ios-latest release holds ios.json
+# ({"version", "ipaUrl"}), which the website reads (ios.release_info_url) to
+# offer the newest build, and the app checks for updates when it starts.
+# iOS releases are never marked latest, that stays the desktop launcher's.
+#
+# Signing secrets (Apple Developer, team RGVCDFS96L):
+#   IOS_DISTRIBUTION_P12           base64 Apple Distribution certificate + key (.p12)
+#   IOS_DISTRIBUTION_P12_PASSWORD  its export password
+#   IOS_ADHOC_PROFILE              base64 Ad Hoc provisioning profile for
+#                                  org.piratesonlineclassic.iosdev with every tester's device
+name: Build iOS
+
+on:
+  push:
+    tags:
+      - 'ios-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'App version (e.g. 1.0.3); must be higher than the last build for the app to update'
+        required: true
+      publish:
+        description: 'Publish the build as ios-v<version> and make it the website download'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-ios
+  cancel-in-progress: false
+
+env:
+  PYTHON_VERSION: 3.15.2
+  PYTHON_SHA256: 0f9fc7f61ceb8278a69fc7ec6089aad81789a96fa42f31cfe6d2f5f860d20a62
+  JOBS: 4
+
+jobs:
+  build:
+    name: Build and sign
+    runs-on: macos-15
+    timeout-minutes: 300
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out the version
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="${GITHUB_REF_NAME#ios-v}"
+          else
+            version="$INPUT_VERSION"
+          fi
+          if [[ ! "$version" =~ ^[0-9]{1,4}(\.[0-9]{1,4}){0,2}$ ]]; then
+            echo "::error::Invalid iOS version: $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Check out game resources
+        uses: actions/checkout@v4
+        with:
+          repository: PiratesOnlineClassic/poc-resources
+          path: resources
+
+      - name: Test the iOS host
+        run: python3 -m unittest discover -s ios/game -p 'test_*.py'
+
+      - name: Select Xcode
+        id: xcode
+        shell: bash
+        run: |
+          echo "DEVELOPER_DIR=$(xcode-select -p)" >> "$GITHUB_ENV"
+          echo "version=$(xcodebuild -version | tr '\n' ' ' | tr -cs 'A-Za-z0-9.' '-')" >> "$GITHUB_OUTPUT"
+
+      - name: Restore engine
+        id: engine-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ios
+          key: ios-engine-${{ steps.xcode.outputs.version }}-${{ hashFiles('ios/engine/**') }}
+
+      - name: Build engine
+        if: steps.engine-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install cmake ninja
+          IOS="$RUNNER_TEMP/ios"
+          mkdir -p "$IOS"
+          cd "$IOS"
+          curl -fsSLO "https://www.python.org/ftp/python/$PYTHON_VERSION/python-$PYTHON_VERSION-iOS-XCframework.tar.gz"
+          echo "$PYTHON_SHA256  python-$PYTHON_VERSION-iOS-XCframework.tar.gz" | shasum -a 256 -c
+          tar -xzf "python-$PYTHON_VERSION-iOS-XCframework.tar.gz"
+          rm "python-$PYTHON_VERSION-iOS-XCframework.tar.gz"
+          cd "$GITHUB_WORKSPACE"
+          PANDA_IOS_TARGET=device ios/engine/build-deps.sh "$IOS/device-deps"
+          PANDA_IOS_TARGET=device ios/engine/build-audio.sh "$IOS/device-audio"
+          PANDA_IOS_DEPS="$IOS/device-deps" PANDA_IOS_AUDIO="$IOS/device-audio" \
+            ios/engine/build-device.sh "$IOS/device-engine" "$IOS/Python.xcframework"
+
+      - name: Fetch pure-Python dependencies
+        run: |
+          python3 -m pip install --no-compile --no-binary=:all: --target "$RUNNER_TEMP/python-deps" \
+            requests==2.32.3 urllib3==2.6.3 idna==3.20 certifi==2026.11.20 \
+            charset_normalizer==3.5.3 semidbm==0.5.1
+
+      - name: Build the app
+        env:
+          POC_IOS_LIVE: '1'
+          POC_IOS_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          IOS="$RUNNER_TEMP/ios"
+          ios/game/build-device.sh "$RUNNER_TEMP/app" "$IOS/Python.xcframework" "$IOS/testbed" \
+            "$IOS/device-engine" "$GITHUB_WORKSPACE/resources" "$RUNNER_TEMP/python-deps"
+
+      - name: Sign and package
+        shell: bash
+        env:
+          P12: ${{ secrets.IOS_DISTRIBUTION_P12 }}
+          P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          PROFILE: ${{ secrets.IOS_ADHOC_PROFILE }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$P12" || -z "$PROFILE" ]]; then
+            echo "::error::Add the IOS_DISTRIBUTION_P12, IOS_DISTRIBUTION_P12_PASSWORD and IOS_ADHOC_PROFILE secrets"
+            exit 1
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(uuidgen)"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/distribution.p12"
+          echo "$PROFILE" | base64 --decode > "$RUNNER_TEMP/adhoc.mobileprovision"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/distribution.p12" -P "$P12_PASSWORD" -A -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Apple Distribution/ {print $2; exit}')"
+          if [[ -z "$identity" ]]; then
+            echo "::error::IOS_DISTRIBUTION_P12 has no Apple Distribution identity"
+            exit 1
+          fi
+          mkdir -p dist
+          ios/game/package-ipa.sh "$RUNNER_TEMP/app/DerivedData/Build/Products/Release-iphoneos/iOSTestbed.app" \
+            "$RUNNER_TEMP/adhoc.mobileprovision" "$identity" dist/PiratesOnlineClassic.ipa
+          security delete-keychain "$keychain"
+          rm -f "$RUNNER_TEMP/distribution.p12" "$RUNNER_TEMP/adhoc.mobileprovision"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PiratesOnlineClassic-ios-${{ steps.version.outputs.version }}
+          path: dist/PiratesOnlineClassic.ipa
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: build
+    if: github.ref_type == 'tag' || inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PiratesOnlineClassic-ios-${{ needs.build.outputs.version }}
+          path: dist
+
+      - name: Publish the build and point the website at it
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="ios-v$VERSION"
+          notes="Pirates Online Classic for iPhone $VERSION. Install it from the website's iPhone page. A non-commercial fan recreation, not affiliated with Disney or its partners."
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "::error::$tag is already published; use a new version"
+            exit 1
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "iOS $VERSION" --notes "$notes" dist/PiratesOnlineClassic.ipa
+          # Only move the website forward: an older build finishing late must not replace a newer one.
+          if gh release download ios-latest --pattern ios.json --output current.json 2>/dev/null; then
+            current="$(jq -r .version current.json)"
+            if [[ "$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]]; then
+              echo "::warning::ios-latest already offers $current, newer than $VERSION"
+              exit 0
+            fi
+          else
+            gh release create ios-latest --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "iOS (latest build)" --notes "Points the website at the newest iOS build."
+          fi
+          jq -n --arg version "$VERSION" \
+            --arg ipaUrl "https://github.com/$GH_REPO/releases/download/$tag/PiratesOnlineClassic.ipa" \
+            '{version: $version, ipaUrl: $ipaUrl}' > ios.json
+          gh release upload ios-latest ios.json --clobber

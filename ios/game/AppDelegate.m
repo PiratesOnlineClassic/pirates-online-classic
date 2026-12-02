@@ -2,6 +2,7 @@
 #import "SceneDelegate.h"
 #import <Python/Python.h>
 #import "IOSKeyboard.inc"
+#import "IOSLogin.inc"
 
 __attribute__((used, visibility("default")))
 int POCIOSApplicationIsActive(void) {

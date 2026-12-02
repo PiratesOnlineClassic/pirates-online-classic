@@ -171,27 +171,54 @@ Staging rejects engines missing the touch bridge or focus-loss cancellation.
 The controls consume independent `poc-touch-begin/move/end/cancel` pointer
 events, not simulated keyboard presses for movement:
 
-* Left stick: forward/reverse and turn; while using a cannon, aim. A touch
-  anywhere in the lower-left zone that misses other controls centers a
-  floating stick under the finger; the base follows a drag past its rim and
-  returns home on release. Directions use 8 sectors, so a mostly-forward push
-  does not turn.
+* Left stick: on foot and swimming, up/down walks forward/back and
+  left/right **strafes** (`slideLeft`/`slideRight`); diagonals combine both
+  (up-left = forward + strafe left). Only the swipe camera turns the pirate.
+  At a ship's wheel left/right turns the wheel, pushing ahead raises the
+  sails (auto-sail, like W) and pulling back lowers them (like S). On a
+  cannon the stick aims. A touch in the lower-left zone that misses other
+  controls (and the chat button) centers a floating stick under the finger;
+  the base follows a drag past its rim and returns home on release.
+  Directions use 8 sectors, so a mostly-forward push does not strafe.
 * **LOOK**, or a swipe starting outside every control: drag to rotate the
   walking/sailing camera horizontally (touch never tilts it up/down) or aim
-  a cannon, retaining the cannon's aim limits and inversion setting. Swipes only turn after a small slop so
-  short taps still click the world/GUI. A camera swiped aside while standing
-  eases back behind the pirate once they move.
-* **ACT**: existing Control action (draw/use the equipped weapon or fire).
-* **JUMP**: held jump input.
-* **USE**: existing Shift proximity interaction (for example, boarding or
-  using a nearby cannon).
-* **BACK**: existing Escape action (for example, leave a cannon or helm).
+  a cannon, retaining the cannon's aim limits and inversion setting. Swipes
+  only turn after a small slop so short taps still click the world/GUI.
+  While the pirate moves (walking or strafing) a swiped-aside camera's
+  heading is handed to the pirate, so they head where the camera looks
+  without the view jumping back. At the helm a look stops the camera
+  snapping back behind the ship until the player sails ahead again.
+* **DRAW / ATTACK / FIRE** (action): existing Control key — draws the
+  weapon on land, attacks/charges in battle, fires a cannon.
+* **JUMP**: held jump input (on foot only).
+* **USE**: existing Shift proximity interaction (boarding, using a cannon or
+  the wheel, dropping a treasure).
+* **BACK**: existing Escape action (sheathe in battle, leave a cannon/helm,
+  end an interaction).
 * **CHAT**: existing Enter action; opens typed chat, which raises the iOS
   keyboard through the native keyboard bridge.
 
-The controls are translucent and only appear in roam, battle, ship-pilot and
-cannon states. Make-a-Pirate and other menus use ordinary taps on their
-existing buttons.
+Buttons shown per mode: roam and battle — all; treasure roam — no action;
+emote — stick, look, jump, chat (moving ends the emote); swimming — stick,
+look, use, chat; helm — stick, look, back, chat; cannon — stick, look, FIRE,
+back, chat. Elsewhere (cutscenes, death, menus) the overlay is hidden. The
+right-hand buttons hide while the sea chest or social panel is open.
+
+The first finger is also Panda's emulated mouse, so in battle and on a
+cannon a full-screen catcher frame below all other GUI swallows world
+`mouse1` (a swipe would otherwise attack or fire); HUD buttons above it
+still take taps.
+
+Layout: positions are offsets from the safe-area bottom corners (insets from
+`base.safeArea`; controls are parented to the raw `Ns` corners and add the
+insets themselves) and grow with the GUI-scale option. At scale 1 every
+disc is >= 0.18 units across, >= 0.04 apart, and >= 0.06 clear of the safe
+edges, chat panel/button, gold/options/weapon row, journal, sea-chest icon
+column, radar, tracked quest, status panel and, on 4:3 screens, the
+bottom-center skill tray and charge meter (checked at 2.16:1, 2:1 and 4:3).
+Landscape 2.16:1 centers (aspect2d, origin bottom-left of the screen):
+stick home (0.62, 0.94); right column 1 at x 3.74 — action z 0.79, look
+1.08; column 2 at x 3.48 — jump 0.52, use 0.78, back 1.04; chat (3.24, 1.07).
 
 Touch targets extend slightly beyond the visible discs. When target padding
 overlaps, the nearest center relative to its disc radius wins. This is
@@ -208,8 +235,10 @@ interfaces, visible/enabled keyboard focus, and reported window focus loss.
 Focus left on a destroyed entry (Panda keeps reporting it) does not count, and
 `guiMgr.ignoreAllKeys` (set by the tutorial for GUI hotkeys) does not block
 movement.
-Changes of gameplay mode or viewport size cancel current gestures; touch again
-to resume. Movement
+Changes of mode family (on foot, helm, cannon), viewport size or safe area
+cancel current gestures; touch again to resume. Within a family (for example
+drawing a weapon while walking) held touches continue, and only buttons that
+disappear are released. Movement
 uses a separate InputState source, so releasing a touch does not clear a held
 hardware key. The overlay is destroyed with the local avatar.
 
@@ -220,8 +249,9 @@ python3 -m unittest tests.pirates.piratesgui.test_touch_controls
 ```
 
 These regressions cover targeting, simultaneous controls, cancellation,
-orientation changes, focus/modal gating, camera deltas and input balancing.
-They do not certify physical-device ergonomics, safe-area placement, or
+orientation changes, focus/modal gating, camera deltas, input balancing,
+per-mode mappings (strafe vs. turn, auto-sail, catcher) and layout clearance
+against measured HUD rects. They do not certify physical-device ergonomics or
 end-to-end live gameplay; those still require interactive device testing.
 
 ## Unsigned iPhoneOS compile-only app

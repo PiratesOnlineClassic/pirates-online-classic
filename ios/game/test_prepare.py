@@ -11,6 +11,20 @@ import prepare_server
 
 
 class PrepareTests(unittest.TestCase):
+    def test_pandamodules_shim_reexports_physics_for_ship_pilot(self):
+        import sys
+        import types
+        stubs = {name: types.ModuleType(name) for name in (
+            "panda3d", "panda3d.core", "panda3d.direct", "panda3d.physics", "panda3d.fx",
+            "direct", "direct.showbase", "direct.showbase.DConfig")}
+        stubs["panda3d.physics"].PhysicsCollisionHandler = object
+        stubs["direct.showbase"].DConfig = stubs["direct.showbase.DConfig"]
+        namespace = {}
+        with mock.patch.dict(sys.modules, stubs):
+            exec(prepare.panda_modules_shim(), namespace)
+        self.assertIs(namespace["PhysicsCollisionHandler"], object)
+        self.assertIs(namespace["getConfigShowbase"](), stubs["direct.showbase.DConfig"])
+
     def test_development_config_enables_tls_and_correct_renderer(self):
         source = "want-dev #f\nverify-ssl 0\nload-display pandagl\nother setting\n"
         self.assertEqual(

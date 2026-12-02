@@ -18,6 +18,30 @@ LIBS = ("p3dtool", "p3prc", "p3interrogatedb", "pandaexpress", "panda",
 DEPS = ("requests", "urllib3", "idna", "certifi", "charset_normalizer", "semidbm")
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store", ".git")
 USERNAMES = {"simulator": "ios-simulator-smoke", "device": "ios-device-dev"}
+LIVE_WEBSITE = "https://www.piratesclassic.online"
+APP_NAME = "Pirates Online Classic"
+APP_VERSION = "1.0.0"
+
+
+def panda_modules_shim():
+    # Mirrors the engine's generated shim: legacy game code expects
+    # pandac.PandaModules to re-export every binding module, not just core.
+    imports = "".join(f"from panda3d.{module} import *\n"
+                      for module in MODULES if module != "interrogatedb")
+    return imports + """from direct.showbase import DConfig
+
+
+def get_config_showbase():
+    return DConfig
+
+
+def get_config_express():
+    return DConfig
+
+
+getConfigShowbase = get_config_showbase
+getConfigExpress = get_config_express
+"""
 
 
 def server_host(value):
@@ -30,6 +54,21 @@ def ignore_game_files(directory, names):
     ignored = set(IGNORE(directory, names))
     ignored.update(name for name in names if (Path(directory) / name).is_symlink())
     return ignored
+
+
+def release_env_value(name):
+    for line in (REPO / "build/release.env").read_text().splitlines():
+        if line.startswith(name + "="):
+            return line.split("=", 1)[1].strip()
+    raise ValueError(f"build/release.env has no {name}")
+
+
+def live_config(name, text):
+    """Release settings (the dev.prc slot holds build/release.prc, as on desktop) on GLES2."""
+    if name == "dev.prc":
+        text = re.sub(r"(?m)^icon-filename .*\n", "", (REPO / "build/release.prc").read_text())
+    text = re.sub(r"(?m)^verify-ssl[ \t]+0[ \t]*$", "verify-ssl 1", text)
+    return re.sub(r"(?m)^load-display[ \t]+pandagl[ \t]*$", "load-display pandagles2", text)
 
 
 def developer_config(text):
@@ -149,8 +188,16 @@ def project_script(text, target):
     return text.replace(setting, f"PRODUCT_BUNDLE_IDENTIFIER = {BUNDLE_ID};")
 
 
-def stage(work, framework, template, engine, resources, deps, target="simulator", server="127.0.0.1"):
+def app_version(value):
+    if not re.fullmatch(r"\d{1,4}(\.\d{1,4}){0,2}", value):
+        raise ValueError(f"Invalid app version: {value!r}")
+    return value
+
+
+def stage(work, framework, template, engine, resources, deps, target="simulator", server="127.0.0.1",
+          live=False, version=APP_VERSION):
     server = server_host(server)
+    version = app_version(version)
     if work.exists() or work.is_symlink():
         raise ValueError("Build workspace must be a new path")
     work = work.resolve()
@@ -180,11 +227,17 @@ def stage(work, framework, template, engine, resources, deps, target="simulator"
     app = work / "iOSTestbed"
     shutil.copy2(HERE / "AppDelegate.m", app / "AppDelegate.m")
     shutil.copy2(HERE / "IOSKeyboard.inc", app / "IOSKeyboard.inc")
+    shutil.copy2(HERE / "IOSLogin.inc", app / "IOSLogin.inc")
     plist = app / "iOSTestbed-Info.plist"
     with plist.open("rb") as stream:
         data = plistlib.load(stream)
     data["CFBundleIdentifier"] = BUNDLE_ID
-    data["NSLocalNetworkUsageDescription"] = "Connects to your development game server on the local network."
+    if live:
+        data["CFBundleDisplayName"] = APP_NAME
+        data["CFBundleShortVersionString"] = version
+        data["CFBundleVersion"] = version
+    else:
+        data["NSLocalNetworkUsageDescription"] = "Connects to your development game server on the local network."
     with plist.open("wb") as stream:
         plistlib.dump(data, stream, sort_keys=False)
 
@@ -192,7 +245,9 @@ def stage(work, framework, template, engine, resources, deps, target="simulator"
     (game / "config").mkdir(parents=True)
     for name in ("general.prc", "dev.prc", "performance.prc"):
         text = (REPO / "config" / name).read_text()
-        (game / "config" / name).write_text(developer_config(text))
+        (game / "config" / name).write_text(live_config(name, text) if live else developer_config(text))
+    if live:
+        shutil.copy2(REPO / "build/release.env", game / "config/release.env")
     (game / "build").mkdir()
     shutil.copy2(REPO / "build/client_main.py", game / "build/client_main.py")
     for name in ("pirates", "otp", "libotp", "libpirates"):
@@ -206,7 +261,12 @@ def stage(work, framework, template, engine, resources, deps, target="simulator"
     shutil.copy2(HERE / "ios_game_keyboard.py", app / "app/ios_game_keyboard.py")
     shutil.copy2(HERE / "ios_game_log.py", app / "app/ios_game_log.py")
     shutil.copy2(HERE / "ios_game_uikit.py", app / "app/ios_game_uikit.py")
-    (game / "ios_client.json").write_text(json.dumps({"server": server, "username": USERNAMES[target]}))
+    shutil.copy2(HERE / "ios_game_login.py", app / "app/ios_game_login.py")
+    if live:
+        client = {"server": server, "website": LIVE_WEBSITE, "version": version}
+    else:
+        client = {"server": server, "username": USERNAMES[target]}
+    (game / "ios_client.json").write_text(json.dumps(client))
 
     package_dir = app / "app_packages"
     for name in DEPS:
@@ -229,7 +289,7 @@ def stage(work, framework, template, engine, resources, deps, target="simulator"
     pandac = package_dir / "pandac"
     pandac.mkdir()
     (pandac / "__init__.py").write_text("")
-    (pandac / "PandaModules.py").write_text("from panda3d.core import *\n")
+    (pandac / "PandaModules.py").write_text(panda_modules_shim())
     libs = work / "engine-libs"
     libs.mkdir()
     for lib in LIBS:
@@ -237,20 +297,25 @@ def stage(work, framework, template, engine, resources, deps, target="simulator"
     for lib in ("pandagles2", "p3openal_audio"):
         shutil.copyfile(build / "lib" / f"lib{lib}.dylib", libs / f"lib{lib}.dylib")
     stage_audio(build, libs, prc)
-    print(f"Staged {target}-only development app in {work}")
+    print(f"Staged {target}-only {'live' if live else 'development'} app in {work}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=("simulator", "device"), default="simulator")
-    parser.add_argument("--server", default="127.0.0.1",
-                        help="game server host the app connects to (default: 127.0.0.1)")
+    parser.add_argument("--server", default=None,
+                        help="game server host the app connects to (default: 127.0.0.1, or the "
+                             "release server with --live)")
+    parser.add_argument("--live", action="store_true",
+                        help="release settings; players sign in with their website account")
+    parser.add_argument("--version", default=APP_VERSION, help="app version, for --live update checks")
     for arg in ("work", "framework", "template", "engine", "resources", "deps"):
         parser.add_argument(arg, type=lambda value: Path(value).expanduser().absolute())
     args = parser.parse_args()
     try:
         stage(args.work, args.framework, args.template, args.engine, args.resources, args.deps,
-              args.target, args.server)
+              args.target, args.server or (release_env_value("POC_GAMESERVER") if args.live else "127.0.0.1"),
+              args.live, args.version)
     except (OSError, ValueError) as error:
         parser.exit(1, f"Cannot prepare simulator game: {error}\n")
 

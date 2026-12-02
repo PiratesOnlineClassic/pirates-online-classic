@@ -7,7 +7,14 @@ if [ "$#" -ne 6 ]; then
 fi
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-python3 "$SCRIPT_DIR/prepare.py" --target device --server "${POC_IOS_SERVER:-127.0.0.1}" "$1" "$2" "$3" "$4" "$5" "$6"
+# POC_IOS_LIVE=1 stages the release build (live server, website sign in, POC_IOS_VERSION).
+if [ "${POC_IOS_LIVE:-}" = 1 ]; then
+  PREPARE_ARGS=(--live --version "${POC_IOS_VERSION:-1.0.0}")
+  [ -n "${POC_IOS_SERVER:-}" ] && PREPARE_ARGS+=(--server "$POC_IOS_SERVER")
+else
+  PREPARE_ARGS=(--server "${POC_IOS_SERVER:-127.0.0.1}")
+fi
+python3 "$SCRIPT_DIR/prepare.py" --target device "${PREPARE_ARGS[@]}" "$1" "$2" "$3" "$4" "$5" "$6"
 WORK="$(cd "$1" && pwd -P)"
 xcodebuild -quiet -project "$WORK/iOSTestbed.xcodeproj" -scheme iOSTestbed \
   -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
