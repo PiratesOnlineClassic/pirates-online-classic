@@ -28,7 +28,7 @@ class EmbeddedClientFilesTests(unittest.TestCase):
         original = self.nuitka_build.EMBEDDED_MODULE
         self.nuitka_build.EMBEDDED_MODULE = self.module
         try:
-            self.nuitka_build.write_embedded_module(types.SimpleNamespace(python=sys.executable))
+            self.nuitka_build.write_embedded_module(types.SimpleNamespace(python=sys.executable, version='1.2.3.4'))
         finally:
             self.nuitka_build.EMBEDDED_MODULE = original
 
@@ -36,6 +36,7 @@ class EmbeddedClientFilesTests(unittest.TestCase):
         self.writeModule()
         namespace = {}
         exec(open(self.module).read(), namespace)
+        self.assertEqual(namespace['CLIENT_VERSION'], '1.2.3.4')
         files = namespace['getGameFiles']()
         self.assertEqual(sorted(files), ['astron/dclass/otp.dc', 'astron/dclass/pirates.dc',
             'config/dev.prc', 'config/general.prc', 'config/performance.prc', 'config/release.env'])

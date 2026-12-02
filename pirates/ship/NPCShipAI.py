@@ -16,6 +16,35 @@ from pirates.piratesbase import PiratesGlobals
 from pirates.uberdog.UberDogGlobals import InventoryType
 
 
+class DeckCrewPost:
+    """
+    The spot on a boarded flagship's deck one of it's crew stands at, the crew
+    member's spawn node as far as it's gameFSM is concerned (see BattleNPCGameFSMAI)...
+    """
+
+    # the crew steps no further than this from it's post to fight the boarders,
+    # they hold the deck rather than wandering or chasing anyone off of it...
+    GuardRadius = 25.0
+
+    def __init__(self, ship, index, pos, hpr):
+        self.ship = ship
+        self.objKey = 'deckCrewPost-%d' % index
+        self.objectData = {
+            'Pos': pos,
+            'Hpr': hpr,
+            'AnimSet': 'default',
+            'Start State': 'Idle',
+            'Patrol Radius': 1.0,
+            'Guard Radius': self.GuardRadius,
+        }
+
+    def getSpawnHpr(self):
+        return self.objectData['Hpr']
+
+    def processDeath(self):
+        self.ship.processDeath()
+
+
 class NPCShipAI(DistributedShipAI):
     notify = DirectNotifyGlobal.directNotify.newCategory('NPCShipAI')
 
@@ -28,9 +57,36 @@ class NPCShipAI(DistributedShipAI):
     GrappleMovePeriod = PiratesGlobals.AI_MOVEMENT_PERIOD
     BoardingOffset = 110.0
     DefeatedSinkDelay = 10.0
-    DeckCrewPositions = [
-        (-15, 30, 8), (15, 30, 8), (-20, 0, 8), (20, 0, 8), (0, 5, 8),
-        (-15, -25, 8), (15, -25, 8), (0, -40, 12), (-10, 50, 8), (10, -10, 8)]
+
+    # where a boarded flagship's crew stand on it's main deck, by hull model: relative to
+    # the ship (the frame the client places the crew and the boarders in, the bow is -Y)
+    # at the height of the deck under each of them, clear of the masts, stairs, cannons
+    # and walls (measured from the hulls' collision floors), ordered so that however
+    # many of the crew come aboard they are spread over the deck...
+    DeckCrewPositions = {
+        ShipGlobals.INTERCEPTORL3: [
+            (-14, -30, 22.0), (14, -30, 22.0), (-14, 14, 22.4), (14, 14, 22.4), (-16, -8, 21.9),
+            (16, -8, 21.9), (0, 6, 22.1), (0, 20, 22.7), (-26, -4, 22.0), (26, -4, 22.0)],
+        ShipGlobals.MERCHANTL1: [
+            (-9, -5, 19.2), (9, -5, 19.2), (-10, 16, 19.9), (10, 16, 19.9), (-10, 5, 19.5),
+            (10, 5, 19.5), (0, -13, 19.0), (0, 10, 19.7), (0, -1, 19.3), (0, 18, 19.9)],
+        ShipGlobals.MERCHANTL3: [
+            (-8, -20, 52.6), (8, -20, 52.6), (-20, 36, 52.6), (20, 36, 52.6), (-14, 4, 52.6),
+            (14, 4, 52.6), (-20, 20, 52.6), (20, 20, 52.6), (0, 16, 52.6), (0, 44, 52.6)],
+        ShipGlobals.WARSHIPL1: [
+            (-12, -1, 14.9), (12, -1, 14.9), (-12, 11, 14.9), (12, 11, 14.9), (-4, 5, 14.9),
+            (4, 5, 14.9), (0, 12, 14.9)],
+        ShipGlobals.WARSHIPL3: [
+            (-24, -14, 26.2), (24, -14, 26.2), (-24, 18, 26.2), (24, 18, 26.2), (-36, 2, 26.2),
+            (36, 2, 26.2), (0, -4, 26.2), (0, 14, 26.2), (-12, -10, 26.2), (12, -10, 26.2)],
+        ShipGlobals.SKEL_INTERCEPTORL3: [
+            (-12, -14, 21.8), (12, -14, 21.8), (-12, 20, 21.9), (12, 20, 21.9), (-14, 4, 21.8),
+            (14, 4, 21.8), (0, -6, 21.8), (0, 24, 21.9), (-22, -20, 21.8), (22, -20, 21.8)],
+    }
+
+    # every flagship's hull has it's deck above, the crew of any other
+    # hull stands where they would on the Barracuda and Kingfisher's...
+    DefaultDeckCrewHull = ShipGlobals.INTERCEPTORL3
 
     # the fleet (DistributedFormationAI) the ship sails in, if any:
     formation = None
@@ -315,10 +371,35 @@ class NPCShipAI(DistributedShipAI):
         from pirates.npc.DistributedNPCNavySailorAI import DistributedNPCNavySailorAI
         return DistributedNPCNavySailorAI
 
+    def getDeckCrewPositions(self):
+        modelClass = ShipGlobals.getModelClass(self.shipClass)
+        positions = self.DeckCrewPositions.get(modelClass)
+        if positions is None:
+            self.notify.warning('No deck crew positions for the hull of ship class %d (model class %d)!' % (
+                self.shipClass, modelClass))
+            positions = self.DeckCrewPositions[self.DefaultDeckCrewHull]
+
+        return positions
+
+    @staticmethod
+    def getDeckCrewHpr(pos):
+        # the crew on either side of the deck faces out over it's rail, watching for
+        # the boarders, those on the middle of it face the bow...
+        x = pos[0]
+        if x < 0:
+            return (90, 0, 0)
+
+        if x > 0:
+            return (270, 0, 0)
+
+        return (180, 0, 0)
+
     def spawnDeckCrew(self):
         minLevel, maxLevel = FlagshipGlobals.getFlagshipEnemyLevels(self.shipClass)
-        crewSize = min(FlagshipGlobals.getFlagshipCrewSize(self.shipClass), len(self.DeckCrewPositions))
-        for x, y, z in self.DeckCrewPositions[:crewSize]:
+        positions = self.getDeckCrewPositions()
+        crewSize = min(FlagshipGlobals.getFlagshipCrewSize(self.shipClass), len(positions))
+        for index, pos in enumerate(positions[:crewSize]):
+            x, y, z = pos
             avatarType = FlagshipGlobals.pickCrewMember(self.shipClass, self.getBaseTeam())
             if not avatarType:
                 continue
@@ -339,11 +420,25 @@ class NPCShipAI(DistributedShipAI):
             npc.setInitZ(z)
             npc.setAnimSet('default')
             npc.setStartState('Idle')
-            npc.setSpawnNode(self)
+
+            # the crew member's post on deck is it's spawn node, the gameFSM returns
+            # it there after a fight and reports it's death to us through it...
+            hpr = self.getDeckCrewHpr(pos)
+            npc.setSpawnNode(DeckCrewPost(self, index, pos, hpr))
+
+            # the crew stands on our deck, their position is relative to us just as the client
+            # places them under the ship's root (as the boarders on deck are), not a position
+            # out on the ocean grid. It is set before the generate, as it's required fields
+            # are what everyone with interest in our deck sees them at...
+            npc.setPos(x, y, z)
+            npc.setHpr(*hpr)
 
             self.generateChildWithRequired(npc, PiratesGlobals.ShipZoneOnDeck)
-            npc.setPos(self, x, y, z)
             npc.d_setInitZ(z)
+
+            # ...the crew only broadcasts it's position while it moves, the state
+            # server holds it's post for the boarders gaining interest later on:
+            npc.sendCurrentPosition()
             npc.d_setSpawnIn()
             npc.b_setGameState('Idle')
             self.deckCrew.append(npc)

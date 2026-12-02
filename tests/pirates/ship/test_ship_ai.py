@@ -16,6 +16,8 @@ from panda3d.core import (CollisionNode, CollisionSphere, ExecutionEnvironment, 
                           loadPrcFileData)
 from panda3d.direct import DCFile, DCPacker
 
+from tests import REPO_ROOT
+
 loadPrcFile('config/dev.prc')
 loadPrcFileData('', 'audio-library-name null')
 
@@ -69,11 +71,12 @@ from pirates.battle.DistributedShipBroadsideAI import DistributedShipBroadsideAI
 from pirates.battle.DistributedPCCannonAI import DistributedPCCannonAI
 from pirates.flag import DistributedFlagAI as flag_module
 from pirates.flag.FlagDNA import FlagDNA
-from pirates.ship import ShipGlobals
+from pirates.piratesbase import PiratesGlobals
+from pirates.ship import FlagshipGlobals, ShipGlobals
 from pirates.ship.DistributedShipAI import DistributedShipAI
 from pirates.ship.GameFSMShipAI import GameFSMShipAI
 from direct.task import Task
-from pirates.ship.NPCShipAI import NPCShipAI
+from pirates.ship.NPCShipAI import DeckCrewPost, NPCShipAI
 from pirates.ship.PlayerShipAI import PlayerShipAI
 from pirates.ship.ShipManagerAI import ShipManagerAI
 from pirates.shipparts.DistributedSailAI import DistributedSailAI
@@ -1443,6 +1446,228 @@ class FlagshipBoardingTests(_TaskPatchedTestCase):
 
         self.flagship.handleGrappleHit.assert_called_once_with(self.captain, 3)
         self.flagship.air.battleMgr.willWeaponHit.assert_not_called()
+
+
+class FlagshipDeckCrewTests(_TaskPatchedTestCase):
+
+    # however many of the crew come aboard, they stand at least this far from each other...
+    MinCrewSpacing = 6.0
+
+    # ...and this far clear of the masts, wheel and cannons on the deck:
+    ObstacleClearance = 5.0
+
+    def setUp(self):
+        _TaskPatchedTestCase.setUp(self)
+
+        # the crew are the real npc classes, the clients see them through their dclasses...
+        self.dcFile = DCFile()
+        self.assertTrue(self.dcFile.read('astron/dclass/otp.dc'))
+        self.assertTrue(self.dcFile.read('astron/dclass/pirates.dc'))
+        dclasses = [self.dcFile.getClass(i) for i in range(self.dcFile.getNumClasses())]
+        self.air = makeAir(dclassesByName={dclass.getName() + 'AI': dclass for dclass in dclasses},
+            sendUpdate=Mock(), battleMgr=Mock(), targetMgr=Mock())
+        self.grid = NodePath('grid')
+        self.crew = []
+
+    def tearDown(self):
+        for npc in self.crew:
+            npc.gameFSM.ignoreAll()
+
+        _TaskPatchedTestCase.tearDown(self)
+
+    def makeFlagship(self, shipClass):
+        flagship = makeShip(cls=NPCShipAI, air=self.air, npcShip=1, isFlagship=1, isBoardable=1,
+            baseTeam=FlagshipGlobals.getFlagshipTeam(shipClass), shipClass=shipClass, deckCrew=[])
+
+        # out on the ocean grid and turned about, the posts on it's deck are relative to it:
+        flagship.reparentTo(self.grid)
+        flagship.setPosHpr(1200, -800, 0, 37, 0, 0)
+        return flagship
+
+    def getRequiredField(self, obj, fieldName):
+        # the value of a required field the clients are sent as the object is generated,
+        # packed from it's getter as the AI repository does (DCClass.aiFormatGenerate)...
+        field = obj.dclass.getFieldByName(fieldName)
+        packer = DCPacker()
+        packer.beginPack(field)
+        self.assertTrue(obj.dclass.packRequiredField(packer, obj, field))
+        self.assertTrue(packer.endPack())
+        unpacker = DCPacker()
+        unpacker.setUnpackData(packer.getBytes())
+        unpacker.beginUnpack(field)
+        value = field.unpackArgs(unpacker)
+        self.assertTrue(unpacker.endUnpack())
+        return value[0]
+
+    def spawnDeckCrew(self, flagship):
+        generated = []
+
+        def generateChildWithRequired(npc, zoneId):
+            npc.doId = 5000 + len(generated)
+            posHpr = tuple(self.getRequiredField(npc, fieldName) for fieldName in ('setX', 'setY', 'setZ', 'setH'))
+            generated.append((npc, zoneId, posHpr))
+
+        flagship.generateChildWithRequired = Mock(side_effect=generateChildWithRequired)
+        flagship.spawnDeckCrew()
+        self.crew.extend(flagship.deckCrew)
+        return generated
+
+    def getSentUpdates(self, obj, fieldName):
+        return [args for sender, name, args in (sent.args for sent in self.air.sendUpdate.call_args_list)
+            if sender is obj and name == fieldName]
+
+    def test_crew_is_generated_at_their_own_posts_on_the_deck(self):
+        for shipClass in (ShipGlobals.NAVY_MAN_O_WAR, ShipGlobals.SKEL_BLOOD_SCOURGE_FR):
+            flagship = self.makeFlagship(shipClass)
+            generated = self.spawnDeckCrew(flagship)
+            posts = NPCShipAI.DeckCrewPositions[ShipGlobals.getModelClass(shipClass)]
+            self.assertEqual(len(generated), FlagshipGlobals.getFlagshipCrewSize(shipClass))
+            self.assertEqual([npc for npc, zoneId, posHpr in generated], flagship.deckCrew)
+
+            # each of the crew is generated standing at a post of it's own on the deck, relative
+            # to the flagship wherever it is on the ocean (as the clients place them on it)...
+            standing = set()
+            for npc, zoneId, (x, y, z, h) in generated:
+                self.assertEqual(zoneId, PiratesGlobals.ShipZoneOnDeck)
+                self.assertIn((x, y, z), posts)
+                self.assertNotIn((x, y, z), standing)
+                standing.add((x, y, z))
+                self.assertEqual(h, NPCShipAI.getDeckCrewHpr((x, y, z))[0])
+                self.assertEqual(list(npc.getSpawnPos()), [x, y, z])
+                self.assertAlmostEqual(npc.getInitZ(), z)
+
+                # ...which the state server holds for the boarders gaining interest in the deck later on:
+                sent = self.getSentUpdates(npc, 'setSmPosHpr')
+                self.assertEqual(len(sent), 1)
+                self.assertEqual([round(value, 1) for value in sent[0][:3]], [x, y, z])
+                self.assertAlmostEqual(sent[0][3] % 360, h, places=1)
+
+    def test_crew_holds_their_posts_and_reports_their_deaths_to_the_flagship(self):
+        flagship = self.makeFlagship(ShipGlobals.EITC_CORVETTE)
+        npc, zoneId, (x, y, z, h) = self.spawnDeckCrew(flagship)[0]
+
+        # their post on deck is their spawn node, they stand guard over it rather than wander...
+        post = npc.getSpawnNode()
+        self.assertIsInstance(post, DeckCrewPost)
+        self.assertEqual(tuple(post.objectData['Pos']), (x, y, z))
+        self.assertEqual(npc.gameFSM.getGuardRadius(), DeckCrewPost.GuardRadius)
+        self.assertFalse(npc.canWander())
+
+        # ...face the way they did once they are back at it after a fight...
+        npc.setPosHpr(x + 3, y - 2, z, 10, 0, 0)
+        npc.gameFSM.exitBreakCombat()
+        self.assertEqual(self.getRequiredField(npc, 'setH'), h)
+
+        # ...and the flagship checks on the crew left standing as each of them dies:
+        npc.gameFSM.enterDeath()
+        self.taskMgr.doMethodLater.assert_any_call(0, ANY, flagship.uniqueName('check-deck-crew'))
+
+    def test_every_flagship_hull_has_posts_spread_over_its_deck_for_the_whole_crew(self):
+        for shipClass in FlagshipGlobals.ALL_FLAGSHIPS:
+            with patch.object(NPCShipAI.notify, 'warning') as warning:
+                posts = self.makeFlagship(shipClass).getDeckCrewPositions()
+
+            warning.assert_not_called()
+            self.assertGreaterEqual(len(posts), FlagshipGlobals.getFlagshipCrewSize(shipClass))
+            for index, (x, y, z) in enumerate(posts):
+                for otherX, otherY, otherZ in posts[index + 1:]:
+                    self.assertGreaterEqual(math.hypot(x - otherX, y - otherY), self.MinCrewSpacing)
+
+        # the crew of any other hull stands at the default hull's posts, rather than all in one place:
+        with patch.object(NPCShipAI.notify, 'warning') as warning:
+            posts = self.makeFlagship(ShipGlobals.NAVY_FERRET).getDeckCrewPositions()
+
+        warning.assert_called_once()
+        self.assertEqual(posts, NPCShipAI.DeckCrewPositions[NPCShipAI.DefaultDeckCrewHull])
+
+    def loadDeckFloors(self, shipClass):
+        # what the crew's gravity ray hits on deck (DistributedBattleNPC.updateCollisions and
+        # DistributedShip.handleChildArrive), the hull's floors and the plane it's deck lies in,
+        # the cabin's floors and railing, set up as in Hull and Cabin.setupCollisions...
+        from panda3d.core import Loader
+        from pirates.shipparts import CabinDNA, HullDNA
+
+        deck = NodePath('deck')
+        models = [(HullDNA.HullDict[ShipGlobals.getModelClass(shipClass)], ('collision_floors', 'collision_deck'))]
+        cabinType = ShipGlobals.getBaseShipConfig(shipClass).get('setCabinType')
+        if cabinType:
+            models.append((CabinDNA.CabinDict[cabinType], ('collision_floors', 'collision_railing')))
+
+        for prefix, floorNames in models:
+            model = NodePath(Loader.getGlobalPtr().loadSync(Filename(prefix + '-collisions.bam'))).copyTo(deck)
+            for floorName in floorNames:
+                floors = model.find('**/' + floorName)
+                if not floors.isEmpty():
+                    floors.setCollideMask(floors.getCollideMask() | PiratesGlobals.ShipFloorBitmask)
+
+        return deck
+
+    def getFloorHeights(self, deck, x, y):
+        from panda3d.core import BitMask32, CollisionHandlerQueue, CollisionPlane, CollisionRay, CollisionTraverser
+
+        ray = CollisionNode('floor-ray')
+        ray.addSolid(CollisionRay(x, y, 4000, 0, 0, -1))
+        ray.setFromCollideMask(PiratesGlobals.ShipFloorBitmask)
+        ray.setIntoCollideMask(BitMask32.allOff())
+        rayPath = deck.attachNewNode(ray)
+        queue = CollisionHandlerQueue()
+        traverser = CollisionTraverser()
+        traverser.addCollider(rayPath, queue)
+        traverser.traverse(deck)
+        rayPath.removeNode()
+        return [(entry.getSurfacePoint(deck).getZ(), type(entry.getInto()) is CollisionPlane)
+            for entry in queue.getEntries() if entry.hasSurfacePoint()]
+
+    def getDeckObstacles(self, modelClass):
+        from panda3d.core import Loader
+        from pirates.shipparts import HullDNA
+
+        locators = NodePath(Loader.getGlobalPtr().loadSync(Filename(HullDNA.HullDict[modelClass] + '-locators.bam')))
+        obstacles = []
+        for pattern in ('**/location_*mast*;+s', '**/location_wheel;+s', '**/cannon_*;+s'):
+            for locator in locators.findAllMatches(pattern):
+                pos = locator.getPos(locators)
+                if pos.length() > 0.1:
+                    obstacles.append(pos)
+
+        return obstacles
+
+    def test_crew_posts_are_clear_spots_on_the_real_decks_when_assets_are_available(self):
+        from pirates.shipparts import HullDNA
+
+        for resources in (REPO_ROOT / 'resources', REPO_ROOT.parent / 'resources'):
+            phase = resources / 'phase_3'
+            if phase.is_dir():
+                getModelPath().appendDirectory(Filename.fromOsSpecific(str(phase)))
+
+        path = Filename(HullDNA.HullDict[NPCShipAI.DefaultDeckCrewHull] + '-collisions.bam')
+        if not VirtualFileSystem.getGlobalPtr().resolveFilename(path, getModelPath().getValue()):
+            self.skipTest('ship collision assets are not installed')
+
+        decks = {}
+        for shipClass in FlagshipGlobals.ALL_FLAGSHIPS:
+            decks.setdefault((ShipGlobals.getModelClass(shipClass),
+                ShipGlobals.getBaseShipConfig(shipClass).get('setCabinType')), shipClass)
+
+        for (modelClass, cabinType), shipClass in decks.items():
+            deck = self.loadDeckFloors(shipClass)
+            obstacles = self.getDeckObstacles(modelClass)
+            for x, y, z in NPCShipAI.DeckCrewPositions[modelClass]:
+                msg = '%s post %s' % (HullDNA.HullDict[modelClass], (x, y, z))
+
+                # the client's gravity stands the crew member on the highest floor below
+                # it's reach (DistributedBattleNPC.getFloorRayReach) above it's post...
+                heights = self.getFloorHeights(deck, x, y)
+                reachable = [height for height, isPlane in heights if height < z + 8.0]
+                self.assertTrue(reachable, msg)
+                self.assertAlmostEqual(max(reachable), z, delta=0.3, msg=msg)
+
+                # ...which is the deck itself there, not just the plane it lies in, clear of everything on it:
+                self.assertTrue(any(not isPlane and abs(height - z) <= 0.3 for height, isPlane in heights), msg)
+                for obstacle in obstacles:
+                    if abs(obstacle.getZ() - z) < 15.0:
+                        self.assertGreaterEqual(math.hypot(obstacle.getX() - x, obstacle.getY() - y),
+                            self.ObstacleClearance, msg)
 
 
 class ShipSpawnNodeTests(unittest.TestCase):

@@ -1848,7 +1848,7 @@ class LocalPirate(DistributedPlayerPirate, LocalAvatar):
     def setBadgeIcon(self, titleId, rank):
         DistributedPlayerPirate.setBadgeIcon(self, titleId, rank)
         if self.guiMgr.titlesPage:
-            self.guiMgr.titlesPage.initLandTitleActive(titleId)
+            self.guiMgr.titlesPage.initLandTitleActive(self.badge[0] if self.badge else -1)
         self.refreshName()
 
     def changeBodyType(self):
@@ -1890,7 +1890,7 @@ class LocalPirate(DistributedPlayerPirate, LocalAvatar):
     def setShipBadgeIcon(self, titleId, rank):
         DistributedPlayerPirate.setShipBadgeIcon(self, titleId, rank)
         if self.guiMgr and hasattr(self.guiMgr, 'titlesPage') and self.guiMgr.titlesPage:
-            localAvatar.guiMgr.titlesPage.initSeaTitleActive(titleId)
+            self.guiMgr.titlesPage.initSeaTitleActive(self.shipBadge[0] if self.shipBadge else -1)
 
     def getAllowSocialPanel(self):
         return not hasattr(self, 'allowSocialPanel') or self.allowSocialPanel == True

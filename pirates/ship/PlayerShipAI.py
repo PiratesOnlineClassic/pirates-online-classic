@@ -97,6 +97,14 @@ class PlayerShipAI(DistributedShipAI):
             # whenever the captain joins or leaves a crew...
             self.accept('bandIdChanged-%d' % captainId, self._captainBandIdChanged)
 
+        captain = self.air.doId2do.get(captainId)
+        badge = captain.getShipBadgeIcon() if captain and hasattr(captain, 'getShipBadgeIcon') else (-1, -1)
+        if list(badge) != list(self.badge):
+            if self.isGenerated():
+                self.b_setBadge(*badge)
+            else:
+                self.setBadge(*badge)
+
         self.updateBandId()
 
     def _captainBandIdChanged(self, bandManagerId, bandId):

@@ -146,7 +146,7 @@ class ChestTray(GuiTray.GuiTray):
             'guiMgrToggleLookout'], pos = (0.01, 0, buttonPosZ), **buttonOptions)
         self.buttons.append(self.lookoutButton)
         buttonPosZ -= buttonHeight
-        self.lookoutButtonImage = OnscreenImage(parent = self.stickyButtonsParent, image = self.lookoutButtonLight, scale = 0.09, pos = (0.065, 0.0, 0.215))
+        self.lookoutButtonImage = OnscreenImage(parent = self.stickyButtonsParent, image = self.lookoutButtonLight, scale = 0.09, pos = (0.065, 0.0, self.lookoutButton.getZ() + 0.055))
         self.lookoutButtonImage.sourceImage = self.lookoutButtonLight
         self.chestButtonClosed = gui.find('**/treasure_chest_closed_over')
         self.chestButtonOpen = gui.find('**/treasure_chest_open_over')

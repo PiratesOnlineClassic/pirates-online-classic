@@ -220,6 +220,22 @@ Panda3D's own messages, go to a log file:
 `~/Library/Logs/PiratesOnlineClassic/logs/` on macOS,
 `~/.local/state/PiratesOnlineClassic/logs/` on Linux. `--log` forces it.
 
+Python errors that escape the client process also send a bounded traceback,
+OS type, Python version and compiled client version to the website for
+administrator review. The normal local traceback is unchanged. Known
+token/password/secret environment values and launcher token arguments are
+redacted, but an exception may still contain other sensitive information. Set
+`POC_CRASH_REPORT_URL` to an empty value to disable reporting, or to the full
+HTTPS endpoint to use another website (HTTP is allowed only on loopback for
+local testing). A failed upload is logged and is not retried. Native crashes,
+forced termination, and handled exceptions do not produce an uncaught Python
+traceback and are not reported. Deploy the website's crash endpoint before
+releasing the updated client.
+
+The sea chest includes the Titles and Clothing pages by default. Titles can be
+selected for the pirate's and captain's ship nametags. The Clothing page
+currently directs players to a tailor to manage their wardrobe.
+
 ## Resources: bundle or download separately?
 
 The resources checkout is about 650 MB (3,100 `.bam` models, 1,200 `.jpg`,

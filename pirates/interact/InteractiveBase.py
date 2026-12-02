@@ -3,6 +3,7 @@ from direct.fsm import FSM
 from direct.gui.DirectGui import *
 from panda3d.core import *
 from direct.interval.IntervalGlobal import *
+from pirates.distributed.TargetManagerBase import TargetRegistrations
 from pirates.piratesbase import PiratesGlobals
 from pirates.piratesgui import NewTutorialPanel
 USE_KEY_EVENT = 'shift'
@@ -25,6 +26,7 @@ class InteractiveBase(FSM.FSM):
         self.__mouseClick = 0
         self.__mouseOver = 0
         self.__isTarget = 0
+        self._targetRegistrations = None
         self.hasProximityCollision = 0
         self.proximityCollisionId = None
         self.proximityCollisionNodePath = None
@@ -64,11 +66,14 @@ class InteractiveBase(FSM.FSM):
         
         FSM.FSM.cleanup(self)
         if self.__isTarget:
-            if hasattr(base.cr, 'targetMgr') and self.proximityCollisionId:
-                base.cr.targetMgr.removeTarget(self.proximityCollisionId)
-            
+            self._unregisterTarget(self.proximityCollisionId, base.cr)
             self.__isTarget = 0
-        
+
+        registrations = getattr(self, '_targetRegistrations', None)
+        self._targetRegistrations = None
+        if registrations is not None:
+            registrations.destroy()
+
         if hasattr(base, 'localAvatar') and localAvatar.currentTarget is self:
             localAvatar.currentTarget = None
         
@@ -115,18 +120,34 @@ class InteractiveBase(FSM.FSM):
             else:
                 self.proximityCollisionNodePath.setScale(sphereScale)
         if isTarget or mouseClick or mouseOver:
-            if hasattr(base.cr, 'targetMgr'):
-                self.makeTargetable()
-            else:
-                self.acceptOnce('targetMgrCreated', self.makeTargetable)
+            self.makeTargetable()
         self.__isExclusiveInteraction = exclusive
         self.__endInteract = endInteract
         self.allowInteract = allowInteract
         self.request('Idle')
 
     def makeTargetable(self):
-        base.cr.targetMgr.addTarget(self.proximityCollisionId, self)
+        self._registerTarget(self.proximityCollisionId, base.cr)
         self.__isTarget = 1
+
+    def _registerTarget(self, nodePathId, cr):
+        registrations = getattr(self, '_targetRegistrations', None)
+        if registrations is None:
+            registrations = TargetRegistrations(cr, self)
+            self._targetRegistrations = registrations
+        registrations.add(nodePathId)
+
+    def _unregisterTarget(self, nodePathId, cr):
+        registrations = getattr(self, '_targetRegistrations', None)
+        if registrations is not None:
+            registrations.remove(nodePathId)
+            if not registrations.nodePathIds and self._targetRegistrations is registrations:
+                self._targetRegistrations = None
+                registrations.destroy()
+        else:
+            targetMgr = getattr(cr, 'targetMgr', None)
+            if targetMgr is not None:
+                targetMgr.removeTarget(nodePathId)
     
     def isExclusiveInteraction(self):
         return self.__isExclusiveInteraction

@@ -1880,7 +1880,10 @@ class DistributedShip(DistributedMovingObject, DistributedCharterableObject, Zon
         DistributedMovingObject.handleChildArrive(self, child, zoneId)
         if isinstance(child, DistributedBattleAvatar.DistributedBattleAvatar):
             child.swapFloorCollideMask(PiratesGlobals.FloorBitmask, PiratesGlobals.ShipFloorBitmask)
-            if not child.isLocal() and self.boardingInProgress:
+            if child.getParent().isEmpty() and child.isNpc:
+                # A newly generated deck NPC already has ship-relative coordinates.
+                child.reparentTo(self.root)
+            elif not child.isLocal() and self.boardingInProgress:
                 child.wrtReparentTo(self.root)
             elif child.getParent() != self.root:
                 # Panda's DistributedNode detaches a child leaving a grid for us,
@@ -2505,7 +2508,7 @@ class DistributedShip(DistributedMovingObject, DistributedCharterableObject, Zon
         return self.getTeam()
 
     def setBadge(self, titleId, rank):
-        if titleId < 0 or rank < 0:
+        if titleId <= 0 or rank <= 0:
             self.badge = None
         else:
             self.badge = (titleId, rank)

@@ -179,6 +179,8 @@ class GuiManager(FSM.FSM):
         if base.options:
             scale = base.options.getGUIScale()
 
+        self.mapPage = MapPage.MapPage()
+        self.chestPanel.addPage(self.mapPage)
         if self.WantClothingPage:
             self.clothingPage = ClothingPage.ClothingPage()
             self.chestPanel.addPage(self.clothingPage)
@@ -188,8 +190,6 @@ class GuiManager(FSM.FSM):
             self.titlesPage = TitlesPage.TitlesPage()
             self.chestPanel.addPage(self.titlesPage)
 
-        self.mapPage = MapPage.MapPage()
-        self.chestPanel.addPage(self.mapPage)
         self.weaponPage = WeaponPage.WeaponPage()
         self.chestPanel.addPage(self.weaponPage)
         self.shipPage = ShipPage.ShipPage()

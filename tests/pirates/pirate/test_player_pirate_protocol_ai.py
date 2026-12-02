@@ -60,6 +60,80 @@ class BadgeIconTests(unittest.TestCase):
         player.requestBadgeIcon(TitleGlobals.LandPVPTitle, 1)
         self.assertEqual(player.getBadgeIcon(), (-1, -1))
 
+    def test_founder_badge_requires_server_founder_status(self):
+        player = self.makePlayer()
+        player.b_setFounder(False)
+        player.sendUpdate.reset_mock()
+        player.requestBadgeIcon(TitleGlobals.FounderTitle, 1)
+        self.assertEqual(player.getBadgeIcon(), (-1, -1))
+        player.sendUpdate.assert_not_called()
+
+        player.b_setFounder(True)
+        player.sendUpdate.reset_mock()
+        player.requestBadgeIcon(TitleGlobals.FounderTitle, 1)
+        self.assertEqual(player.getBadgeIcon(), (TitleGlobals.FounderTitle, 1))
+        player.sendUpdate.assert_called_once_with('setBadgeIcon', [TitleGlobals.FounderTitle, 1])
+
+        player.b_setFounder(False)
+        player.sendUpdate.reset_mock()
+        player.requestShipBadgeIcon(TitleGlobals.FounderTitle, 1)
+        self.assertEqual(player.getShipBadgeIcon(), (-1, -1))
+        player.sendUpdate.assert_not_called()
+
+    def test_ship_badge_updates_only_the_captains_active_ship(self):
+        from panda3d.core import NodePath
+        from pirates.ship.PlayerShipAI import PlayerShipAI
+
+        player = self.makePlayer(infamy=TitleGlobals.RenownBreakpointsLand[2])
+        player.activeShipId = player.crewShipId = 200
+        ship = PlayerShipAI.__new__(PlayerShipAI)
+        NodePath.__init__(ship, 'ship')
+        ship.captainId = player.doId
+        ship.badge = [-1, -1]
+        ship.sendUpdate = Mock()
+        player.air.doId2do = {200: ship}
+
+        player.requestShipBadgeIcon(TitleGlobals.LandPVPTitle, 2)
+        self.assertEqual(ship.getBadge(), [TitleGlobals.LandPVPTitle, 2])
+        ship.sendUpdate.assert_called_once_with('setBadge', [TitleGlobals.LandPVPTitle, 2])
+
+        ship.captainId = player.doId + 1
+        ship.sendUpdate.reset_mock()
+        player.requestShipBadgeIcon(-1, -1)
+        ship.sendUpdate.assert_not_called()
+
+        player.activeShipId = 300
+        player.crewShipId = 0
+        player.air.doId2do[300] = object()
+        player.requestShipBadgeIcon(TitleGlobals.LandPVPTitle, 2)
+
+    def test_deployed_ship_inherits_its_captains_selected_badge(self):
+        from panda3d.core import NodePath
+        from pirates.ship.PlayerShipAI import PlayerShipAI
+
+        player = self.makePlayer()
+        player.shipBadgeIcon = (TitleGlobals.ShipPVPTitle, 2)
+        ship = PlayerShipAI.__new__(PlayerShipAI)
+        NodePath.__init__(ship, 'ship')
+        ship.captainId = 0
+        ship.badge = [-1, -1]
+        ship.air = SimpleNamespace(doId2do={player.doId: player})
+        ship.isGenerated = Mock(return_value=True)
+        ship.sendUpdate = Mock()
+        ship.accept = Mock()
+        ship.ignore = Mock()
+        ship.updateBandId = Mock()
+
+        ship.setCaptainId(player.doId)
+        self.assertEqual(ship.getBadge(), [TitleGlobals.ShipPVPTitle, 2])
+        ship.sendUpdate.assert_called_once_with('setBadge', [TitleGlobals.ShipPVPTitle, 2])
+
+        ship.isGenerated.return_value = False
+        ship.sendUpdate.reset_mock()
+        ship.setCaptainId(0)
+        self.assertEqual(ship.getBadge(), [-1, -1])
+        ship.sendUpdate.assert_not_called()
+
 
 class AreaSphereTests(unittest.TestCase):
 

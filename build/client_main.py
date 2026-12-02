@@ -393,6 +393,21 @@ def check_startup():
     print('Panda3D startup imports OK')
 
 
+def install_crash_reporting():
+    if not is_release():
+        opts, _ = parse_args(sys.argv[1:])
+        game_dir = find_game_dir(opts.get('--game-dir'))
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        if repo_root not in sys.path:
+            sys.path.insert(0, repo_root)
+        if game_dir:
+            sys.path.insert(0, game_dir)
+
+    from pirates.piratesbase import ClientCrashReporter
+    version = getattr(poc_client_files, 'CLIENT_VERSION', 'unknown') if is_release() else 'development'
+    ClientCrashReporter.install(version)
+
+
 def main():
     opts, rest = parse_args(sys.argv[1:])
     sys.argv = sys.argv[:1] + rest
@@ -460,4 +475,5 @@ def main():
 
 
 if __name__ == '__main__':
+    install_crash_reporting()
     sys.exit(main())

@@ -384,6 +384,7 @@ def write_embedded_module(args):
         f.write('# The release config and dc files (and Panda3D\'s prc files), zlib\n')
         f.write('# compressed; build/client_main.py serves them to the game from memory.\n')
         f.write('import zlib\n\n')
+        f.write('CLIENT_VERSION = %r\n\n' % args.version)
         f.write('GAME_FILES = {\n')
         for name in sorted(game):
             f.write('    %r: %r,\n' % (name, read(game[name])))

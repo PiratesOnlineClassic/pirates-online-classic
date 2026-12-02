@@ -144,7 +144,26 @@ jobs:
         run: python build/nuitka_build.py --dry-run --version ${{ steps.version.outputs.version }} --resources-dir resources
 
       - name: Test release manifests and startup
-        run: python -m unittest tests.test_make_update tests.test_build_client_startup -v
+        run: >-
+          python -m unittest tests.test_make_update tests.test_build_client_startup
+          tests.test_build_embedded_client_files tests.test_client_crash_reporting -v
+
+      - name: Test target manager lifecycle
+        run: python -m unittest tests.pirates.battle.test_target_manager_lifecycle -v
+
+      - name: Test sea chest pages
+        run: python -m unittest tests.pirates.piratesgui.test_chest_pages -v
+
+      - name: Test title badge authorization
+        run: python -m unittest tests.pirates.pirate.test_player_pirate_protocol_ai.BadgeIconTests -v
+
+      - name: Test flagship deck crew
+        run: python -m unittest tests.pirates.ship.test_ship_ai.FlagshipDeckCrewTests -v
+
+      - name: Test ship client parenting and badges
+        run: >-
+          python -m unittest tests.pirates.ship.test_distributed_ship_deck_parenting
+          tests.pirates.ship.test_ship_client_crashes -v
 
       - name: Build
         shell: bash

@@ -10,9 +10,10 @@ from tests import REPO_ROOT
 
 class FakeBattleAvatar(NodePath):
 
-    def __init__(self, name, local=False):
+    def __init__(self, name, local=False, npc=False):
         NodePath.__init__(self, name)
         self.local = local
+        self.isNpc = npc
         self.swapFloorCollideMask = Mock()
         self.refreshActiveQuestStep = Mock()
 
@@ -58,6 +59,33 @@ class ShipDeckParentingTests(unittest.TestCase):
         self.assertEqual(beck.getParent(), self.ship.root)
         self.assertAlmostEqual(beck.getPos().getY(), -1.2, places=4)
         self.assertAlmostEqual(beck.getPos().getZ(), 9, places=4)
+
+    def test_npc_generated_during_boarding_keeps_its_deck_position(self):
+        self.ship.boardingInProgress = 1
+        crew = FakeBattleAvatar('deck crew', npc=True)
+        crew.setPos(-12, 14, 22.4)
+        self.handleChildArrive(self.ship, crew, 500)
+        self.assertEqual(crew.getParent(), self.ship.root)
+        self.assertTrue(crew.getPos().almostEqual((-12, 14, 22.4), 0.001))
+
+    def test_remote_boarder_during_boarding_keeps_its_world_position(self):
+        self.ship.boardingInProgress = 1
+        avatar = FakeBattleAvatar('remote boarder')
+        avatar.setPos(128.1, 127.4, 3.9)
+        worldPos = avatar.getPos()
+        self.handleChildArrive(self.ship, avatar, 500)
+        self.assertEqual(avatar.getParent(), self.ship.root)
+        self.assertTrue(avatar.getPos(self.render).almostEqual(worldPos, 0.001))
+
+    def test_existing_npc_during_boarding_keeps_its_world_position(self):
+        self.ship.boardingInProgress = 1
+        crew = FakeBattleAvatar('existing crew', npc=True)
+        crew.reparentTo(self.render)
+        crew.setPos(128.1, 127.4, 3.9)
+        worldPos = crew.getPos(self.render)
+        self.handleChildArrive(self.ship, crew, 500)
+        self.assertEqual(crew.getParent(), self.ship.root)
+        self.assertTrue(crew.getPos(self.render).almostEqual(worldPos, 0.001))
 
     def test_local_avatar_from_island_grid_keeps_world_position(self):
         # Panda's DistributedNode detaches a child still under the grid cell

@@ -1,3 +1,7 @@
+from . import ClientCrashReporter
+
+ClientCrashReporter.install()
+
 from panda3d.core import loadPrcFile
 
 from . import PiratesPreloader

@@ -161,9 +161,9 @@ class DistributedInteractiveProp(DistributedInteractive.DistributedInteractive, 
         aimTubeNodePath = self.attachNewNode(aimTubeNode)
         aimTubeNodePath.setTag('objType', str(PiratesGlobals.COLL_AV))
         aimTubeNodePath.setTag('avId', str(self.doId))
-        self.cr.targetMgr.addTarget(aimTubeNodePath.get_key(), self)
         self.aimTubeNodePaths.append(aimTubeNodePath)
         self.battleTubeNodePaths.append(battleTubeNodePath)
+        self._registerTarget(aimTubeNodePath.get_key(), self.cr)
 
     def deleteBattleCollisions(self):
         if self.battleTube:
@@ -174,8 +174,7 @@ class DistributedInteractiveProp(DistributedInteractive.DistributedInteractive, 
         
         self.battleTubeNodePaths = []
         for np in self.aimTubeNodePaths:
-            if hasattr(self.cr, 'targetMgr'):
-                self.cr.targetMgr.removeTarget(np.get_key())
+            self._unregisterTarget(np.get_key(), self.cr)
             
             np.removeNode()
         

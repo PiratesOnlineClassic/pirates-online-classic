@@ -93,6 +93,10 @@ whitelist-chat-enabled #f
 # Compass/Map:
 map-islands-debug #f
 
+# Sea chest:
+want-clothing-page #t
+want-titles-page #t
+
 # SRGB:
 framebuffer-srgb #f
 

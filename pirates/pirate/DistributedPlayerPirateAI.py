@@ -148,6 +148,7 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
         self.lootCarried = 0
         self.maxLootCarried = 0
         self.skillRechargeTimes = {}
+        self.founder = False
         self.badgeIcon = (-1, -1)
         self.shipBadgeIcon = (-1, -1)
         self.onWelcomeWorld = False
@@ -232,8 +233,15 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
     def isInBattle(self):
         return self.currentTarget is not None or self.gameFSM.getCurrentOrNextState() != 'LandRoam'
 
+    def setFounder(self, founder):
+        self.founder = bool(founder)
+
     def d_setFounder(self, founder):
         self.sendUpdate('setFounder', [founder])
+
+    def b_setFounder(self, founder):
+        self.setFounder(founder)
+        self.d_setFounder(founder)
 
     def setInventoryId(self, inventoryId):
         self.inventoryId = inventoryId
@@ -1327,6 +1335,11 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
     def b_setShipBadgeIcon(self, titleId, rank):
         self.setShipBadgeIcon(titleId, rank)
         self.d_setShipBadgeIcon(titleId, rank)
+        from pirates.ship.PlayerShipAI import PlayerShipAI
+        for shipId in {self.activeShipId, self.crewShipId} - {0}:
+            ship = self.air.doId2do.get(shipId)
+            if isinstance(ship, PlayerShipAI) and ship.getCaptainId() == self.doId:
+                ship.b_setBadge(titleId, rank)
 
     def getShipBadgeIcon(self):
         return self.shipBadgeIcon
@@ -1343,6 +1356,9 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
 
         if rank < 0 or rank > TitleGlobals.getMaxRank(titleId):
             return False
+
+        if titleId == TitleGlobals.FounderTitle:
+            return rank <= int(self.founder)
 
         inventoryType = TitleGlobals.getInventoryType(titleId)
         inventory = self.getInventory()
@@ -1461,7 +1477,7 @@ def setGMTag(gmNameTagState, gmNameTagColor, gmNameTagString):
 
     invoker = spellbook.getInvoker()
     invoker.b_setAllowGMNameTag(True)
-    invoker.d_setFounder(True)
+    invoker.b_setFounder(True)
     invoker.b_updateGMNameTag(gmNameTagState, gmNameTagColor, gmNameTagString)
 
     return 'Nametag set.'
@@ -1478,7 +1494,7 @@ def setFounder(state):
     Sets your founder state
     """
 
-    spellbook.getInvoker().d_setFounder(state)
+    spellbook.getInvoker().b_setFounder(state)
     return 'Founder set to: %s' % state
 
 @magicWord(category=CATEGORY_MODERATION, types=[str, str, str])
@@ -1488,7 +1504,7 @@ def toggleGM():
     """
 
     invoker = spellbook.getInvoker()
-    invoker.d_setFounder(True)
+    invoker.b_setFounder(True)
     invoker.b_setAllowGMNameTag(not invoker.getAllowGMNameTag())
     invoker.b_updateGMNameTag(not invoker.gmNameTagState, 'red',
         'Game Master')

@@ -103,6 +103,41 @@ class ShipWakeTests(unittest.TestCase):
                 self.assertIsNone(ship.wake)
 
 
+class ShipBadgeTests(unittest.TestCase):
+
+    def test_unset_and_rank_zero_badges_do_not_create_missing_graphics(self):
+        ship = SimpleNamespace(name='Test ship', setName=Mock())
+
+        for titleId, rank in ((0, 0), (1, 0), (-1, -1)):
+            with self.subTest(titleId=titleId, rank=rank):
+                DistributedShip.setBadge(ship, titleId, rank)
+                self.assertIsNone(ship.badge)
+
+        DistributedShip.setBadge(ship, 1, 1)
+        self.assertEqual(ship.badge, (1, 1))
+
+
+class PirateBadgeTests(unittest.TestCase):
+
+    def test_unset_and_rank_zero_badges_do_not_activate_a_title(self):
+        with patch.object(builtins.loader, 'loadModel', MagicMock()), \
+                patch.object(builtins.loader, 'loadFont', Mock(return_value=TextNode.getDefaultFont())):
+            from pirates.pirate.LocalPirate import LocalPirate
+
+        page = SimpleNamespace(initLandTitleActive=Mock(), initSeaTitleActive=Mock())
+        avatar = SimpleNamespace(guiMgr=SimpleNamespace(titlesPage=page), refreshName=Mock())
+        with patch.object(builtins, 'localAvatar', avatar, create=True):
+            for titleId, rank in ((0, 0), (1, 0), (-1, -1), (1, 1)):
+                with self.subTest(titleId=titleId, rank=rank):
+                    LocalPirate.setBadgeIcon(avatar, titleId, rank)
+                    LocalPirate.setShipBadgeIcon(avatar, titleId, rank)
+                    expected = (titleId, rank) if titleId > 0 and rank > 0 else None
+                    self.assertEqual(avatar.badge, expected)
+                    self.assertEqual(avatar.shipBadge, expected)
+                    page.initLandTitleActive.assert_called_with(titleId if expected else -1)
+                    page.initSeaTitleActive.assert_called_with(titleId if expected else -1)
+
+
 class FormationDisableTests(unittest.TestCase):
 
     def test_disable_while_formed_stops_smoothing_first(self):

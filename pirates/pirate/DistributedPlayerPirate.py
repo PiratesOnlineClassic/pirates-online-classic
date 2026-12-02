@@ -376,14 +376,14 @@ class DistributedPlayerPirate(DistributedPirateBase, DistributedPlayer, Distribu
 
     def setBadgeIcon(self, titleId, rank):
         self.badge = (titleId, rank)
-        if titleId < 0 or rank < 0:
+        if titleId <= 0 or rank <= 0:
             self.badge = None
 
         self.refreshName()
 
     def setShipBadgeIcon(self, titleId, rank):
         self.shipBadge = (titleId, rank)
-        if titleId < 0 or rank < 0:
+        if titleId <= 0 or rank <= 0:
             self.shipBadge = None
 
     def sendRequestSetBadgeIcon(self, titleId, rank):
