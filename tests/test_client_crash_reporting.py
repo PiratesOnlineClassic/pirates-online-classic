@@ -52,16 +52,20 @@ class ClientCrashReportingTests(unittest.TestCase):
         return subprocess.run([sys.executable, '-c', script], cwd=str(REPO_ROOT),
             env=env, capture_output=True, text=True, timeout=15)
 
-    def test_release_entrypoint_reports_startup_failure_and_redacts_credentials(self):
+    def test_compiled_entrypoint_reports_startup_failure_and_redacts_credentials(self):
         script = """
-import os, runpy, sys, urllib.parse
+import os, runpy, sys, types, urllib.parse
+sys.modules['ctypes'] = None
+files = types.ModuleType('poc_client_files')
+files.CLIENT_VERSION = '1.2.3.4'
+sys.modules['poc_client_files'] = files
 def fail(path):
     token = os.environ['POC_TOKEN']
     raise RuntimeError('startup crash: ' + token + ' ' + urllib.parse.quote(token, safe='') +
                        ' cli-secret-value ' + os.path.expanduser('~') + '/private-file')
 os.chdir = fail
 sys.argv = [%r, '--token', 'cli-secret-value', '--check-startup']
-runpy.run_path(sys.argv[0], run_name='__main__')
+runpy.run_path(sys.argv[0], run_name='__main__', init_globals={'__compiled__': object()})
 """ % str(REPO_ROOT / 'build' / 'client_main.py')
         with crash_receiver() as (server, endpoint):
             result = self.run_client(script, endpoint, POC_TOKEN='environment secret/value')
@@ -78,9 +82,25 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertNotIn('cli-secret-value', report['traceback'])
         self.assertIn('~/private-file', report['traceback'])
         self.assertEqual(report['platform'], sys.platform)
-        self.assertEqual(report['client_version'], 'development')
+        self.assertEqual(report['client_version'], '1.2.3.4')
 
-    def test_direct_game_entrypoint_reports_an_early_import_failure(self):
+    def test_source_release_entrypoint_does_not_report_startup_failure(self):
+        script = """
+import os, runpy, sys
+def fail(path):
+    raise RuntimeError('source startup crash')
+os.chdir = fail
+sys.argv = [%r, '--check-startup']
+runpy.run_path(sys.argv[0], run_name='__main__')
+""" % str(REPO_ROOT / 'build' / 'client_main.py')
+        with crash_receiver() as (server, endpoint):
+            result = self.run_client(script, endpoint)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('RuntimeError: source startup crash', result.stderr)
+        self.assertEqual(server.reports, [])
+
+    def test_direct_source_entrypoint_does_not_report_early_import_failure(self):
         script = """
 import runpy, sys
 sys.modules['panda3d.core'] = None
@@ -91,8 +111,7 @@ runpy.run_module('pirates.piratesbase.PiratesStart', run_name='__main__')
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('ModuleNotFoundError', result.stderr)
-        self.assertEqual(len(server.reports), 1)
-        self.assertIn('ModuleNotFoundError', server.reports[0][1]['traceback'])
+        self.assertEqual(server.reports, [])
 
     def test_handled_errors_and_normal_exit_are_not_reported(self):
         script = """

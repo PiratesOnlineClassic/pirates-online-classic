@@ -81,8 +81,9 @@ DIRECT_DYNAMIC = {
     'direct.task.TaskProfiler': 'Task manager profiling, importlib',
 }
 
-# Anything else that is loaded by name and that the scan cannot find.
+# Other entry-point modules the scan cannot find, and modules loaded by name.
 EXTRA_DYNAMIC = {
+    'pirates.piratesbase.ClientCrashReporter': 'compiled client_main startup',
 }
 
 # Dev-only tools Panda or the game import lazily.  They need tkinter/Pmw/wx,

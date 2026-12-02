@@ -86,6 +86,14 @@ jobs:
             fi
           done
 
+      - name: Prepare development test data
+        shell: bash
+        run: |
+          for phase in phase_2 phase_3; do
+            mkdir -p "../resources/$phase"
+            cp -R "resources/$phase/etc" "../resources/$phase/"
+          done
+
       - name: Work out the version
         id: version
         shell: bash

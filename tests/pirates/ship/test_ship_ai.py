@@ -1636,9 +1636,12 @@ class FlagshipDeckCrewTests(_TaskPatchedTestCase):
         from pirates.shipparts import HullDNA
 
         for resources in (REPO_ROOT / 'resources', REPO_ROOT.parent / 'resources'):
-            phase = resources / 'phase_3'
-            if phase.is_dir():
-                getModelPath().appendDirectory(Filename.fromOsSpecific(str(phase)))
+            if resources.is_dir():
+                getModelPath().appendDirectory(Filename.fromOsSpecific(str(resources)))
+            for name in ('phase_2', 'phase_3', 'phase_4', 'phase_5'):
+                phase = resources / name
+                if phase.is_dir():
+                    getModelPath().appendDirectory(Filename.fromOsSpecific(str(phase)))
 
         path = Filename(HullDNA.HullDict[NPCShipAI.DefaultDeckCrewHull] + '-collisions.bam')
         if not VirtualFileSystem.getGlobalPtr().resolveFilename(path, getModelPath().getValue()):

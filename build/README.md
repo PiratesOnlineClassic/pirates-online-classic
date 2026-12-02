@@ -220,9 +220,10 @@ Panda3D's own messages, go to a log file:
 `~/Library/Logs/PiratesOnlineClassic/logs/` on macOS,
 `~/.local/state/PiratesOnlineClassic/logs/` on Linux. `--log` forces it.
 
-Python errors that escape the client process also send a bounded traceback,
-OS type, Python version and compiled client version to the website for
-administrator review. The normal local traceback is unchanged. Known
+Python errors that escape the compiled client process also send a bounded
+traceback, OS type, Python version and compiled client version to the website
+for administrator review. Source checkouts do not initialize crash reporting.
+The normal local traceback is unchanged. Known
 token/password/secret environment values and launcher token arguments are
 redacted, but an exception may still contain other sensitive information. Set
 `POC_CRASH_REPORT_URL` to an empty value to disable reporting, or to the full

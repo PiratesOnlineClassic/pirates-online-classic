@@ -128,35 +128,6 @@ with tempfile.TemporaryDirectory() as root:
                     with mock.patch.dict(os.environ, {'POC_GAME_DIR': root}):
                         self.assertEqual(client_main.find_game_dir(), os.path.realpath(root))
 
-    def test_crash_reporter_uses_the_selected_source_game_directory(self):
-        with tempfile.TemporaryDirectory() as game_dir:
-            os.makedirs(os.path.join(game_dir, 'config'))
-            with open(os.path.join(game_dir, 'config', 'general.prc'), 'w'):
-                pass
-            package = os.path.join(game_dir, 'pirates', 'piratesbase')
-            os.makedirs(package)
-            for path in (os.path.join(game_dir, 'pirates', '__init__.py'),
-                         os.path.join(package, '__init__.py')):
-                with open(path, 'w'):
-                    pass
-            reporter = os.path.join(package, 'ClientCrashReporter.py')
-            with open(reporter, 'w') as handle:
-                handle.write('def install(version):\n    pass\n')
-            script = """
-import os, sys
-sys.path.insert(0, os.path.join(sys.argv[1], 'build'))
-sys.path.append(sys.argv[2])
-import client_main
-sys.argv = ['client_main', '--game-dir', sys.argv[2]]
-client_main.install_crash_reporting()
-from pirates.piratesbase import ClientCrashReporter
-print(ClientCrashReporter.__file__)
-"""
-            result = subprocess.run([sys.executable, '-c', script, str(REPO_ROOT), game_dir],
-                cwd=str(REPO_ROOT), capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(os.path.realpath(result.stdout.strip()), os.path.realpath(reporter))
-
     def test_panda_startup_imports_are_not_excluded(self):
         sys.path.insert(0, str(REPO_ROOT / 'build'))
         self.addCleanup(sys.path.remove, str(REPO_ROOT / 'build'))
@@ -165,6 +136,7 @@ print(ClientCrashReporter.__file__)
         modules = collect_modules.collect()
         self.assertIn('pirates.piratesbase.ClientCrashReporter', modules['client_closure'])
         flags = collect_modules.nuitka_flags(modules)
+        self.assertIn('--include-module=pirates.piratesbase.ClientCrashReporter', flags)
         self.assertNotIn('--nofollow-import-to=direct.directtools', flags)
 
     def run_startup_check(self, command):

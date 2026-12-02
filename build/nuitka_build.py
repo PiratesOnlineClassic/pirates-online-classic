@@ -399,7 +399,7 @@ def write_embedded_module(args):
         f.write('    return [(name, zlib.decompress(data).decode(\'utf-8\')) for name, data in PANDA_PRC]\n')
 
     log('embedded %d game files and %d Panda3D prc files in %s' % (
-        len(game), len(panda), os.path.relpath(EMBEDDED_MODULE, REPO_ROOT)))
+        len(game), len(panda), EMBEDDED_MODULE))
 
 
 def lay_out_game_dir(game_dir, dist_dir):
