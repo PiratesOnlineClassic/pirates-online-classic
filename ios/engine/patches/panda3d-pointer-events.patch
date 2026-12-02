@@ -1,0 +1,21 @@
+diff --git a/panda/src/device/inputDevice.cxx b/panda/src/device/inputDevice.cxx
+--- a/panda/src/device/inputDevice.cxx
++++ b/panda/src/device/inputDevice.cxx
+@@ -177,8 +177,7 @@ add_pointer(PointerType type, int id, bool primary) {
+   //nassertr(_lock.debug_is_locked(), -1);
+ 
+   PointerData data(id, primary, type);
+-  // _pointers[id] = data;
+-  _pointers.insert(std::pair<int, PointerData>(id, data));
++  _pointers[id] = data;
+   if (primary) {
+     _primary_pointer_id = id;
+   }
+@@ -208,6 +207,7 @@ remove_pointer(int id) {
+ 
+   PointerData &pointer = _pointers.at(id);
+   pointer.set_pressure(0.0);
++  pointer.set_phase(PointerPhase::ended);
+ 
+   throw_event(pointer);
+ }

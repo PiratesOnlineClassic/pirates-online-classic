@@ -1,0 +1,105 @@
+--- a/TestbedTests/TestbedTests.m
++++ b/TestbedTests/TestbedTests.m
+@@ -8,7 +8,7 @@
+ @implementation TestbedTests
+ 
+ 
+-- (void)testPython {
++- (void)runPython {
+     const char **argv;
+     int exit_code;
+     int failed;
+@@ -196,5 +196,13 @@
+     Py_Finalize();
+ }
+ 
++- (void)testPython {
++    XCTestExpectation *done = [self expectationWithDescription:@"Panda rendering"];
++    dispatch_async(dispatch_get_main_queue(), ^{
++        [self runPython];
++        [done fulfill];
++    });
++    [self waitForExpectations:@[done] timeout:120];
++}
+ 
+ @end
+--- a/iOSTestbed.xctestplan
++++ b/iOSTestbed.xctestplan
+@@ -1,46 +1,32 @@
+ {
+-  "configurations" : [
++  "configurations": [
+     {
+-      "id" : "F5A95CE4-1ADE-4A6E-A0E1-CDBAE26DF0C5",
+-      "name" : "Test Scheme Action",
+-      "options" : {
+-
+-      }
++      "id": "F5A95CE4-1ADE-4A6E-A0E1-CDBAE26DF0C5",
++      "name": "Test Scheme Action",
++      "options": {}
+     }
+   ],
+-  "defaultOptions" : {
+-    "commandLineArgumentEntries" : [
++  "defaultOptions": {
++    "commandLineArgumentEntries": [
+       {
+-        "argument" : "test"
+-      },
+-      {
+-        "argument" : "-uall"
+-      },
+-      {
+-        "argument" : "--single-process"
+-      },
+-      {
+-        "argument" : "--rerun"
+-      },
+-      {
+-        "argument" : "-W"
++        "argument": "panda_ios_render_smoke"
+       }
+     ],
+-    "targetForVariableExpansion" : {
+-      "containerPath" : "container:iOSTestbed.xcodeproj",
+-      "identifier" : "607A66112B0EFA380010BFC8",
+-      "name" : "iOSTestbed"
++    "targetForVariableExpansion": {
++      "containerPath": "container:iOSTestbed.xcodeproj",
++      "identifier": "607A66112B0EFA380010BFC8",
++      "name": "iOSTestbed"
+     }
+   },
+-  "testTargets" : [
++  "testTargets": [
+     {
+-      "parallelizable" : false,
+-      "target" : {
+-        "containerPath" : "container:iOSTestbed.xcodeproj",
+-        "identifier" : "607A662C2B0EFA3A0010BFC8",
+-        "name" : "iOSTestbedTests"
++      "parallelizable": false,
++      "target": {
++        "containerPath": "container:iOSTestbed.xcodeproj",
++        "identifier": "607A662C2B0EFA3A0010BFC8",
++        "name": "iOSTestbedTests"
+       }
+     }
+   ],
+-  "version" : 1
+-}
++  "version": 1
++}
+\ No newline at end of file
+--- a/iOSTestbed.xcodeproj/project.pbxproj
++++ b/iOSTestbed.xcodeproj/project.pbxproj
+@@ -250,7 +250,7 @@
+ 			);
+ 			runOnlyForDeploymentPostprocessing = 0;
+ 			shellPath = /bin/sh;
+-			shellScript = "set -e\nsource $PROJECT_DIR/Python.xcframework/build/utils.sh\ninstall_python Python.xcframework app app_packages\n";
++			shellScript = "set -e\nsource $PROJECT_DIR/Python.xcframework/build/utils.sh\ninstall_python Python.xcframework app app_packages\nmkdir -p \"$CODESIGNING_FOLDER_PATH/Frameworks\"\nfor lib in \"$PROJECT_DIR\"/engine-libs/*.dylib; do\n  cp \"$lib\" \"$CODESIGNING_FOLDER_PATH/Frameworks/\"\n  codesign --force --sign - --timestamp=none \"$CODESIGNING_FOLDER_PATH/Frameworks/$(basename \"$lib\")\"\ndone\n";
+ 			showEnvVarsInLog = 0;
+ 		};
+ /* End PBXShellScriptBuildPhase section */

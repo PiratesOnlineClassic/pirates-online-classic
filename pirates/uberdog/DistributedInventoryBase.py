@@ -43,7 +43,7 @@ class DistributedInventoryBase:
             requestId = None
             callback(inv)
         else:
-            requestId = next(cls.InvRequestSerialGen)
+            requestId = cls.InvRequestSerialGen.next()
             cls.GetInvRequests.setdefault(inventoryId, {})
             cls.GetInvRequests[inventoryId][requestId] = callback
             cls.GetInvRequestId2InvId[requestId] = inventoryId

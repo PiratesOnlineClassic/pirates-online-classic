@@ -1,0 +1,173 @@
+diff --git a/panda/src/downloader/httpChannel.cxx b/panda/src/downloader/httpChannel.cxx
+index f066b24..ad88cb5 100644
+--- a/panda/src/downloader/httpChannel.cxx
++++ b/panda/src/downloader/httpChannel.cxx
+@@ -29,6 +29,11 @@
+ 
+ #include "openSSLWrapper.h"
+ 
++#ifdef PANDA_IOS_STRICT_TLS
++#include <arpa/inet.h>
++#include <openssl/x509v3.h>
++#endif
++
+ #ifdef _WIN32
+   #include <winsock2.h>
+   #include <windows.h>  // for select()
+@@ -1450,6 +1455,13 @@ run_socks_proxy_connect_reply() {
+  */
+ bool HTTPChannel::
+ run_setup_ssl() {
++#ifdef PANDA_IOS_STRICT_TLS
++  if (_client->get_ssl_ctx() == nullptr) {
++    _status_entry._status_code = SC_ssl_no_handshake;
++    _state = S_failure;
++    return false;
++  }
++#endif
+   _sbio = BIO_new_ssl(_client->get_ssl_ctx(), true);
+   BIO_push(_sbio, *_bio);
+ 
+@@ -1652,6 +1664,13 @@ run_ssl_handshake() {
+   bool cert_preapproved = false;
+   bool cert_name_preapproved = false;
+   check_preapproved_server_certificate(cert, cert_preapproved, cert_name_preapproved);
++#ifdef PANDA_IOS_STRICT_TLS
++  if (cert_preapproved || cert_name_preapproved) {
++    downloader_cat.warning() << "Ignoring preapproved certificate override on iOS simulator.\n";
++  }
++  cert_preapproved = false;
++  cert_name_preapproved = false;
++#endif
+ 
+   // Now verify the server certificate is valid.
+   long verify_result = SSL_get_verify_result(ssl);
+@@ -3340,6 +3359,16 @@ bool HTTPChannel::
+ validate_server_name(X509 *cert) {
+   string hostname = _request.get_url().get_server();
+ 
++#ifdef PANDA_IOS_STRICT_TLS
++  unsigned char address[16];
++  if (inet_pton(AF_INET, hostname.c_str(), address) == 1 ||
++      inet_pton(AF_INET6, hostname.c_str(), address) == 1) {
++    return X509_check_ip_asc(cert, hostname.c_str(), 0) == 1;
++  }
++  return X509_check_host(cert, hostname.c_str(), hostname.size(),
++                         X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS |
++                         X509_CHECK_FLAG_NEVER_CHECK_SUBJECT, nullptr) == 1;
++#else
+   vector_string cert_names;
+ 
+   // According to RFC 2818, we should check the DNS name(s) in the
+@@ -3424,6 +3453,7 @@ validate_server_name(X509 *cert) {
+     << "\n";
+ 
+   return false;
++#endif
+ }
+ 
+ /**
+diff --git a/panda/src/downloader/httpClient.I b/panda/src/downloader/httpClient.I
+index b22edde..083c1e4 100644
+--- a/panda/src/downloader/httpClient.I
++++ b/panda/src/downloader/httpClient.I
+@@ -93,11 +93,6 @@ get_http_version() const {
+  * The parameter value is an enumerated type which indicates the level of
+  * security to which the client will insist upon.
+  */
+-INLINE void HTTPClient::
+-set_verify_ssl(HTTPClient::VerifySSL verify_ssl) {
+-  _verify_ssl = verify_ssl;
+-}
+-
+ /**
+  * Returns whether the client will insist on verifying the identity of the
+  * servers it connects to via SSL (that is, https).  See set_verify_ssl().
+diff --git a/panda/src/downloader/httpClient.cxx b/panda/src/downloader/httpClient.cxx
+index c451f13..149eaf8 100644
+--- a/panda/src/downloader/httpClient.cxx
++++ b/panda/src/downloader/httpClient.cxx
+@@ -217,7 +217,14 @@ HTTPClient() {
+               "multiple times."));
+ 
+   _http_version = HTTPEnum::HV_11;
++#ifdef PANDA_IOS_STRICT_TLS
++  if (!verify_ssl) {
++    downloader_cat.warning() << "Ignoring verify-ssl false: iOS simulator requires certificate verification.\n";
++  }
++  _verify_ssl = VS_normal;
++#else
+   _verify_ssl = verify_ssl ? VS_normal : VS_no_verify;
++#endif
+   _ssl_ctx = nullptr;
+ 
+   set_proxy_spec(http_proxy);
+@@ -1177,6 +1184,19 @@ get_ssl_ctx() {
+   init_random_seed();
+ 
+   _ssl_ctx = SSL_CTX_new(SSLv23_client_method());
++#ifdef PANDA_IOS_STRICT_TLS
++  if (_ssl_ctx == nullptr) {
++    downloader_cat.error() << "Unable to initialize the TLS context.\n";
++    return nullptr;
++  }
++  SSL_CTX_set_verify(_ssl_ctx, SSL_VERIFY_PEER, nullptr);
++  if (SSL_CTX_set_min_proto_version(_ssl_ctx, TLS1_2_VERSION) != 1) {
++    downloader_cat.error() << "Unable to enforce the minimum TLS version.\n";
++    SSL_CTX_free(_ssl_ctx);
++    _ssl_ctx = nullptr;
++    return nullptr;
++  }
++#endif
+ 
+ #ifndef NDEBUG
+   // If we have debugging enabled, set a callback that allows us to report the
+@@ -1201,6 +1221,17 @@ get_ssl_ctx() {
+   return _ssl_ctx;
+ }
+ 
++void HTTPClient::
++set_verify_ssl(HTTPClient::VerifySSL verify_ssl) {
++#ifdef PANDA_IOS_STRICT_TLS
++  if (verify_ssl != VS_normal) {
++    downloader_cat.warning() << "Ignoring request to weaken iOS simulator certificate verification.\n";
++    return;
++  }
++#endif
++  _verify_ssl = verify_ssl;
++}
++
+ /**
+  * Checks to see if the indicated certificate is on the pre-approved list for
+  * the indicated server's URL.
+diff --git a/panda/src/downloader/httpClient.h b/panda/src/downloader/httpClient.h
+index 93490fe..586a9cb 100644
+--- a/panda/src/downloader/httpClient.h
++++ b/panda/src/downloader/httpClient.h
+@@ -115,7 +115,7 @@ PUBLISHED:
+     VS_normal         // Identify certs and also check expiration dates.
+   };
+ 
+-  INLINE void set_verify_ssl(VerifySSL verify_ssl);
++  void set_verify_ssl(VerifySSL verify_ssl);
+   INLINE VerifySSL get_verify_ssl() const;
+ 
+   INLINE void set_cipher_list(const std::string &cipher_list);
+diff --git a/panda/src/express/openSSLWrapper.cxx b/panda/src/express/openSSLWrapper.cxx
+index d71818e..789794c 100644
+--- a/panda/src/express/openSSLWrapper.cxx
++++ b/panda/src/express/openSSLWrapper.cxx
+@@ -34,11 +34,13 @@ OpenSSLWrapper() {
+   OpenSSL_add_all_algorithms();
+ 
+   _x509_store = X509_STORE_new();
++#ifndef PANDA_IOS_STRICT_TLS
+   X509_STORE_set_default_paths(_x509_store);
+ 
+   // Load in the well-known certificate authorities compiled into this
+   // program.
+   load_certificates_from_der_ram((const char *)ca_bundle_data, ca_bundle_data_len);
++#endif
+ 
+   // Load in any default certificates listed in the Config.prc file.
+   ConfigVariableFilename ca_bundle_filename

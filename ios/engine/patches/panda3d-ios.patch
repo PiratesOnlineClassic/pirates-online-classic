@@ -1,0 +1,353 @@
+diff --git a/dtool/CompilerFlags.cmake b/dtool/CompilerFlags.cmake
+index 84841ec..566e2f0 100644
+--- a/dtool/CompilerFlags.cmake
++++ b/dtool/CompilerFlags.cmake
+@@ -152,7 +152,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "(GNU|Clang)")
+ 
+   if(NOT MSVC)
+     # These flags upset Clang when it's in MSVC mode
+-    set(release_flags "${release_flags} -fno-stack-protector -ffast-math -fno-unsafe-math-optimizations")
++    set(release_flags "${release_flags} -fstack-protector-strong -ffast-math -fno-unsafe-math-optimizations")
+ 
+     # Allow NaN to occur in the public SDK
+     set(standard_flags "${release_flags} -fno-finite-math-only")
+diff --git a/dtool/Package.cmake b/dtool/Package.cmake
+index a9a7a9f..54abe55 100644
+--- a/dtool/Package.cmake
++++ b/dtool/Package.cmake
+@@ -195,9 +195,13 @@ endif()
+ get_directory_property(_old_cache_vars CACHE_VARIABLES)
+ 
+ if(CMAKE_SYSTEM_NAME MATCHES "iOS")
+-  set(Python_LIBRARY ${Python_ROOT}/lib/libpython3.8.a)
+-  set(Python_INCLUDE_DIR ${Python_ROOT}/include/python3.8)
+-  find_package(Python ${WANT_PYTHON_VERSION} QUIET COMPONENTS Development)
++  if(NOT Python_LIBRARY)
++    set(Python_LIBRARY ${Python_ROOT}/lib/libpython3.8.a)
++  endif()
++  if(NOT Python_INCLUDE_DIR)
++    set(Python_INCLUDE_DIR ${Python_ROOT}/include/python3.8)
++  endif()
++  find_package(Python ${WANT_PYTHON_VERSION} COMPONENTS Development)
+ else()
+   find_package(Python ${WANT_PYTHON_VERSION} QUIET COMPONENTS Interpreter Development)
+ endif()
+@@ -254,11 +258,16 @@ if(CMAKE_VERSION VERSION_LESS "3.15")
+ 
+ endif()
+ 
++if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
++  set(_python_imported_target Python::Python)
++else()
++  set(_python_imported_target Python::Module)
++endif()
+ package_option(Python
+   DEFAULT ON
+   "Enables support for Python.  If INTERROGATE_PYTHON_INTERFACE
+ is also enabled, Python bindings will be generated."
+-  IMPORTED_AS Python::Module)
++  IMPORTED_AS ${_python_imported_target})
+ 
+ # Also detect the optimal install paths:
+ if(HAVE_PYTHON)
+diff --git a/dtool/src/interrogate/CMakeLists.txt b/dtool/src/interrogate/CMakeLists.txt
+index 0c8e535..3183acc 100644
+--- a/dtool/src/interrogate/CMakeLists.txt
++++ b/dtool/src/interrogate/CMakeLists.txt
+@@ -95,7 +95,7 @@ target_link_libraries(interrogate_module p3cppParser p3interrogatedb
+ if(NOT CMAKE_CROSSCOMPILING)
+   add_executable(host_interrogate ALIAS interrogate)
+   add_executable(host_interrogate_module ALIAS interrogate_module)
+-else()
++elseif(INTERROGATE_PYTHON_INTERFACE)
+   add_executable(host_interrogate ALIAS Panda3D::Core::interrogate)
+   add_executable(host_interrogate_module ALIAS Panda3D::Core::interrogate_module)
+ endif()
+diff --git a/dtool/src/interrogatedb/py_compat.h b/dtool/src/interrogatedb/py_compat.h
+index 2152a11..b644ac6 100644
+--- a/dtool/src/interrogatedb/py_compat.h
++++ b/dtool/src/interrogatedb/py_compat.h
+@@ -128,7 +128,11 @@ typedef long Py_hash_t;
+ #if PY_MAJOR_VERSION >= 3
+ // Python 3 versions before 3.3.3 defined this incorrectly.
+ #  undef _PyErr_OCCURRED
+-#  define _PyErr_OCCURRED() (PyThreadState_GET()->curexc_type)
++#  if PY_VERSION_HEX >= 0x030C0000
++#    define _PyErr_OCCURRED() PyErr_Occurred()
++#  else
++#    define _PyErr_OCCURRED() (PyThreadState_GET()->curexc_type)
++#  endif
+ 
+ // Python versions before 3.3 did not define this.
+ #  if PY_VERSION_HEX < 0x03030000
+@@ -139,6 +143,12 @@ typedef long Py_hash_t;
+ 
+ /* Python 3.6 */
+ 
++#if PY_VERSION_HEX >= 0x030D0000
++#  define _PyObject_CallNoArg PyObject_CallNoArgs
++#  define _PyObject_FastCall(func, args, nargs) PyObject_Vectorcall(func, args, nargs, nullptr)
++#  define _PyUnicode_EqualToASCIIString(value, ascii) (PyUnicode_CompareWithASCIIString(value, ascii) == 0)
++#endif
++
+ #if PY_VERSION_HEX < 0x03080000 && !defined(_PyObject_CallNoArg)
+ INLINE PyObject *_PyObject_CallNoArg(PyObject *func) {
+   static PyObject *empty_tuple = PyTuple_New(0);
+@@ -208,6 +218,17 @@ INLINE PyObject *_PyLong_Lshift(PyObject *a, size_t shiftby) {
+ }
+ #endif
+ 
++/* Python 3.12 */
++#if PY_VERSION_HEX < 0x030C0000
++#  define PyLong_IsNonNegative(value) (Py_SIZE((value)) >= 0)
++#else
++INLINE bool PyLong_IsNonNegative(PyObject *value) {
++  int overflow = 0;
++  long longval = PyLong_AsLongAndOverflow(value, &overflow);
++  return overflow == 1 || longval >= 0;
++}
++#endif
++
+ /* Other Python implementations */
+ 
+ // _PyErr_OCCURRED is an undocumented macro version of PyErr_Occurred.
+diff --git a/panda/CMakeLists.txt b/panda/CMakeLists.txt
+index 7b4c841..c327b7c 100644
+--- a/panda/CMakeLists.txt
++++ b/panda/CMakeLists.txt
+@@ -35,7 +35,6 @@ add_subdirectory(src/glxdisplay)
+ add_subdirectory(src/gobj)
+ add_subdirectory(src/grutil)
+ add_subdirectory(src/gsgbase)
+-add_subdirectory(src/ios)
+ add_subdirectory(src/linmath)
+ add_subdirectory(src/mathutil)
+ add_subdirectory(src/movies)
+diff --git a/panda/src/eagldisplay/eaglGraphicsBuffer.mm b/panda/src/eagldisplay/eaglGraphicsBuffer.mm
+index 0592174..40d8f04 100644
+--- a/panda/src/eagldisplay/eaglGraphicsBuffer.mm
++++ b/panda/src/eagldisplay/eaglGraphicsBuffer.mm
+@@ -14,6 +14,7 @@
+ #include "eaglGraphicsBuffer.h"
+ #include "eaglGraphicsStateGuardian.h"
+ #include "config_eagldisplay.h"
++#import <Foundation/Foundation.h>
+ 
+ TypeHandle EAGLGraphicsBuffer::_type_handle;
+ 
+@@ -37,6 +38,11 @@
+  */
+ bool EAGLGraphicsBuffer::
+ begin_frame(FrameMode mode, Thread *current_thread) {
++  if (_layer && ![NSThread isMainThread]) {
++    eagldisplay_cat.error() << "EAGL window frames must run on the UIKit main thread.\n";
++    return false;
++  }
++
+   if (_gsg == nullptr) {
+     return false;
+   }
+@@ -80,6 +86,10 @@
+ gl_color_renderbuffer_storage(GLenum target, GLenum internalformat,
+                               GLsizei width, GLsizei height) {
+   if (_layer) {
++    if (![NSThread isMainThread]) {
++      eagldisplay_cat.error() << "EAGL drawable storage must be created on the UIKit main thread.\n";
++      return;
++    }
+     EAGLGraphicsStateGuardian *eaglgsg = DCAST(EAGLGraphicsStateGuardian, _gsg);
+     [eaglgsg->_context renderbufferStorage:target
+                        fromDrawable:_layer];
+diff --git a/panda/src/eagldisplay/eaglGraphicsWindow.mm b/panda/src/eagldisplay/eaglGraphicsWindow.mm
+index 565299d..663797f 100644
+--- a/panda/src/eagldisplay/eaglGraphicsWindow.mm
++++ b/panda/src/eagldisplay/eaglGraphicsWindow.mm
+@@ -140,6 +140,11 @@
+  */
+ bool EAGLGraphicsWindow::
+ open_window() {
++  if (![NSThread isMainThread]) {
++    eagldisplay_cat.error() << "EAGL windows must be opened on the UIKit main thread.\n";
++    return false;
++  }
++
+   EAGLGraphicsPipe *eagl_pipe;
+   DCAST_INTO_R(eagl_pipe, _pipe, false);
+   
+@@ -173,13 +178,11 @@
+   // reset the GSG before it tries to use it.
+   eaglgsg->lock_context();
+ 
+-  dispatch_sync(dispatch_get_main_queue(), ^{
+-    UIWindow *main_window = UIApplication.sharedApplication.windows[0];
+-    _view = [[PandaEAGLView alloc] initWithFrame:main_window.frame graphicsWindow:this];
+-    main_window.rootViewController.view = _view;
+-    _backing_buffer->_layer = _view.layer;
+-    _properties.set_size(_view.frame.size.width, _view.frame.size.height);
+-  });
++  UIWindow *main_window = UIApplication.sharedApplication.windows[0];
++  _view = [[PandaEAGLView alloc] initWithFrame:main_window.frame graphicsWindow:this];
++  main_window.rootViewController.view = _view;
++  _backing_buffer->_layer = _view.layer;
++  _properties.set_size(_view.frame.size.width, _view.frame.size.height);
+ 
+   [EAGLContext setCurrentContext:eaglgsg->_context];
+   
+diff --git a/panda/src/event/pythonTask.cxx b/panda/src/event/pythonTask.cxx
+index 23320bb..7e0c271 100644
+--- a/panda/src/event/pythonTask.cxx
++++ b/panda/src/event/pythonTask.cxx
+@@ -562,7 +562,18 @@ do_python_task() {
+       Py_DECREF(_generator);
+       _generator = nullptr;
+ 
++#if PY_VERSION_HEX >= 0x030D0000
++      if (PyErr_ExceptionMatches(PyExc_StopIteration)) {
++        PyObject *exc = PyErr_GetRaisedException();
++        result = ((PyStopIterationObject *)exc)->value;
++        if (result == nullptr) {
++          result = Py_None;
++        }
++        result = Py_NewRef(result);
++        Py_DECREF(exc);
++#else
+       if (_PyGen_FetchStopIterationValue(&result) == 0) {
++#endif
+         PyErr_Clear();
+ 
+         if (_must_cancel) {
+diff --git a/panda/src/putil/bitArray_ext.cxx b/panda/src/putil/bitArray_ext.cxx
+index ec3a95b..1391e37 100644
+--- a/panda/src/putil/bitArray_ext.cxx
++++ b/panda/src/putil/bitArray_ext.cxx
+@@ -20,7 +20,30 @@
+  */
+ void Extension<BitArray>::
+ __init__(PyObject *init_value) {
+-  if (!PyLong_Check(init_value) || Py_SIZE(init_value) < 0) {
++#if PY_VERSION_HEX >= 0x030e0000  // Python 3.14
++  BitArray::WordType word = 0;
++  Py_ssize_t result = PyLong_AsNativeBytes(init_value, &word, sizeof(word), Py_ASNATIVEBYTES_LITTLE_ENDIAN | Py_ASNATIVEBYTES_UNSIGNED_BUFFER | Py_ASNATIVEBYTES_REJECT_NEGATIVE);
++  if (result < 0) {
++    return;
++  }
++
++  if ((size_t)result <= sizeof(BitArray::WordType)) {
++    // It fit in a single word
++    _this->_array.clear();
++    if (word != 0) {
++      _this->_array.push_back(word);
++    }
++  } else {
++    // Requires multiple words.
++    size_t num_words = ((size_t)result + sizeof(BitArray::WordType) - 1) / sizeof(BitArray::WordType);
++    _this->_array.resize(num_words);
++
++    if (PyLong_AsNativeBytes(init_value, &_this->_array[0], num_words * sizeof(BitArray::WordType), Py_ASNATIVEBYTES_LITTLE_ENDIAN | Py_ASNATIVEBYTES_UNSIGNED_BUFFER | Py_ASNATIVEBYTES_REJECT_NEGATIVE) <= 0) {
++      return;
++    }
++  }
++#else
++  if (!PyLong_Check(init_value) || !PyLong_IsNonNegative(init_value)) {
+     PyErr_SetString(PyExc_ValueError, "BitArray constructor requires a positive integer");
+     return;
+   }
+@@ -32,8 +55,13 @@ __init__(PyObject *init_value) {
+     _PyLong_AsByteArray((PyLongObject *)init_value,
+       (unsigned char *)&_this->_array[0],
+       num_words * sizeof(BitArray::WordType),
+-      1, 0);
++      1, 0
++#if PY_VERSION_HEX >= 0x030d0000
++      , 1 // with_exceptions
++#endif
++      );
+   }
++#endif
+ }
+ 
+ /**
+@@ -51,19 +79,34 @@ __getstate__() const {
+   }
+ 
+   if (_this->_highest_bits == 0) {
++#if PY_VERSION_HEX >= 0x030e0000  // Python 3.14
++    return PyLong_FromUnsignedNativeBytes(
++      &_this->_array[0], _this->_array.size() * sizeof(BitArray::WordType),
++      Py_ASNATIVEBYTES_LITTLE_ENDIAN);
++#else
+     return _PyLong_FromByteArray(
+       (const unsigned char *)&_this->_array[0],
+       _this->_array.size() * sizeof(BitArray::WordType),
+       1, 0);
++#endif
+   } else {
+     // This is an infinite array, so we invert it to make it a finite array and
+     // store it as an inverted long.
+     BitArray copy(*_this);
+     copy.invert_in_place();
++#if PY_VERSION_HEX >= 0x030e0000  // Python 3.14
++    PyObject *state = PyLong_FromUnsignedNativeBytes(
++      &copy._array[0], copy._array.size() * sizeof(BitArray::WordType),
++      Py_ASNATIVEBYTES_LITTLE_ENDIAN);
++#else
+     PyObject *state = _PyLong_FromByteArray(
+       (const unsigned char *)&copy._array[0],
+       copy._array.size() * sizeof(BitArray::WordType),
+       1, 0);
++#endif
++    if (state == nullptr) {
++      return nullptr;
++    }
+     PyObject *inverted = PyNumber_Invert(state);
+     Py_DECREF(state);
+     return inverted;
+@@ -76,7 +119,7 @@ __getstate__() const {
+  */
+ void Extension<BitArray>::
+ __setstate__(PyObject *state) {
+-  if (Py_SIZE(state) >= 0) {
++  if (PyLong_IsNonNegative(state)) {
+     __init__(state);
+   } else {
+     PyObject *inverted = PyNumber_Invert(state);
+diff --git a/panda/src/putil/doubleBitMask_ext.I b/panda/src/putil/doubleBitMask_ext.I
+index f63fbc5..1674ccc 100644
+--- a/panda/src/putil/doubleBitMask_ext.I
++++ b/panda/src/putil/doubleBitMask_ext.I
+@@ -17,7 +17,7 @@
+ template<class BMType>
+ INLINE void Extension<DoubleBitMask<BMType> >::
+ __init__(PyObject *init_value) {
+-  if (!PyLong_Check(init_value) || Py_SIZE(init_value) < 0) {
++  if (!PyLong_Check(init_value) || !PyLong_IsNonNegative(init_value)) {
+     PyErr_SetString(PyExc_ValueError, "DoubleBitMask constructor requires a positive integer");
+     return;
+   }
+@@ -31,7 +31,11 @@ __init__(PyObject *init_value) {
+   if (n > 0) {
+     size_t num_bytes = (n + 7) / 8;
+     unsigned char *bytes = (unsigned char *)alloca(num_bytes);
+-    _PyLong_AsByteArray((PyLongObject *)init_value, bytes, num_bytes, 1, 0);
++    _PyLong_AsByteArray((PyLongObject *)init_value, bytes, num_bytes, 1, 0
++#if PY_VERSION_HEX >= 0x030d0000
++      , 1 // with_exceptions
++#endif
++    );
+ 
+     for (size_t i = 0; i < num_bytes; ++i) {
+       this->_this->store(bytes[i], i * 8, 8);
+@@ -58,7 +62,13 @@ __int__() const {
+   if (!this->_this->_hi.is_zero()) {
+     PyObject *lo = result;
+     PyObject *hi = invoke_extension(&this->_this->_hi).__int__();
++#if PY_VERSION_HEX >= 0x030d0000
++    PyObject *half_bits = PyLong_FromUnsignedLong(DoubleBitMask<BMType>::half_bits);
++    PyObject *shifted = PyNumber_Lshift(hi, half_bits);
++    Py_DECREF(half_bits);
++#else
+     PyObject *shifted = _PyLong_Lshift(hi, DoubleBitMask<BMType>::half_bits);
++#endif
+     Py_DECREF(hi);
+     result = PyNumber_Or(shifted, lo);
+     Py_DECREF(shifted);

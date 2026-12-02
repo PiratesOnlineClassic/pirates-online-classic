@@ -1,0 +1,89 @@
+diff --git a/panda/src/eagldisplay/eaglGraphicsWindow.h b/panda/src/eagldisplay/eaglGraphicsWindow.h
+--- a/panda/src/eagldisplay/eaglGraphicsWindow.h
++++ b/panda/src/eagldisplay/eaglGraphicsWindow.h
+@@ -55,6 +55,7 @@ private:
+   PT(EAGLGraphicsBuffer) _backing_buffer;
+ 
+   void create_framebuffer(EAGLGraphicsStateGuardian *guardian);
++  void release_touches(NSSet<UITouch *> *touch_set);
+   void destroy_framebuffer(EAGLGraphicsStateGuardian *guardian);
+   
+ //  virtual void set_properties_now(WindowProperties &properties);
+diff --git a/panda/src/eagldisplay/eaglGraphicsWindow.mm b/panda/src/eagldisplay/eaglGraphicsWindow.mm
+--- a/panda/src/eagldisplay/eaglGraphicsWindow.mm
++++ b/panda/src/eagldisplay/eaglGraphicsWindow.mm
+@@ -43,5 +43,6 @@ GraphicsWindow(engine, pipe, name, fb_prop, win_prop, flags, gsg, host)
+ {
+   _view = nil;
++  _primary_touch = nil;
+ 
+   _input =
+     GraphicsWindowInputDevice::pointer_only(this, "device");
+@@ -240,6 +241,12 @@ void EAGLGraphicsWindow::
+ touches_began(NSSet<UITouch *> *touch_set) {
+   [touch_set enumerateObjectsUsingBlock:^(UITouch *touch, BOOL *stop) {
++    if (objc_getAssociatedObject(touch, &touch_id_key) != nil) {
++      return;
++    }
+     NSNumber *next_id = [_touchIDPool anyObject];
++    if (next_id == nil) {
++      return;
++    }
+     [_touchIDPool removeObject:next_id];
+ 
+     objc_setAssociatedObject(touch,
+@@ -266,6 +273,9 @@ void EAGLGraphicsWindow::
+ touches_moved(NSSet<UITouch *> *touch_set) {
+   [touch_set enumerateObjectsUsingBlock:^(UITouch *touch, BOOL *stop) {
+     NSNumber *touch_id = (NSNumber *)objc_getAssociatedObject(touch, &touch_id_key);
++    if (touch_id == nil) {
++      return;
++    }
+ 
+     CGPoint point = [touch locationInView:_view];
+     float scale = _view.layer.contentsScale;
+@@ -279,9 +289,24 @@ touches_moved(NSSet<UITouch *> *touch_set) {
+ 
+ void EAGLGraphicsWindow::
+ touches_ended(NSSet<UITouch *> *touch_set) {
++  release_touches(touch_set);
++}
++
++void EAGLGraphicsWindow::
++touches_cancelled(NSSet<UITouch *> *touch_set) {
++  // The pinned mouse/input consumers recognize ended as the release phase.
++  release_touches(touch_set);
++}
++
++void EAGLGraphicsWindow::
++release_touches(NSSet<UITouch *> *touch_set) {
+   [touch_set enumerateObjectsUsingBlock:^(UITouch *touch, BOOL *stop) {
+     NSNumber *touch_id = (NSNumber *)objc_getAssociatedObject(touch, &touch_id_key);
+-    [_touchIDPool addObject:touch_id];
++    if (touch_id == nil) {
++      return;
++    }
++
++    _input->remove_pointer([touch_id intValue]);
+     
+     objc_setAssociatedObject(touch,
+                              &touch_id_key,
+@@ -289,17 +314,9 @@ touches_ended(NSSet<UITouch *> *touch_set) {
+                              nil,
+                              OBJC_ASSOCIATION_ASSIGN);
+ 
+-    PointerData &ptr = _input->get_pointer([touch_id intValue]);
+-    ptr.set_phase(PointerPhase::ended);
+-
+-    _input->remove_pointer([touch_id intValue]);
+     if (_primary_touch == touch) {
+       _primary_touch = nil;
+     }
++    [_touchIDPool addObject:touch_id];
+   }];
+ }
+-
+-void EAGLGraphicsWindow::
+-touches_cancelled(NSSet<UITouch *> *touch_set) {
+-  
+-}

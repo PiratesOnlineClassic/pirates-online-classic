@@ -1,0 +1,11 @@
+--- a/TestbedTests/TestbedTests.m
++++ b/TestbedTests/TestbedTests.m
+@@ -198,7 +198,7 @@
+ 
+ - (void)testPython {
+     XCTestExpectation *done = [self expectationWithDescription:@"Panda rendering"];
+-    dispatch_async(dispatch_get_main_queue(), ^{
++    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+         [self runPython];
+         [done fulfill];
+     });

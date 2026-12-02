@@ -1,0 +1,18 @@
+diff --git a/panda/src/glstuff/glGraphicsStateGuardian_src.cxx b/panda/src/glstuff/glGraphicsStateGuardian_src.cxx
+index 0cf751c..7ce45df 100644
+--- a/panda/src/glstuff/glGraphicsStateGuardian_src.cxx
++++ b/panda/src/glstuff/glGraphicsStateGuardian_src.cxx
+@@ -1312,9 +1312,10 @@ reset() {
+   }
+ 
+ #ifdef OPENGLES
+-  // Note that these extensions only offer support for GL_BGRA, not GL_BGR.
+-  _supports_bgr = has_extension("GL_EXT_texture_format_BGRA8888") ||
+-                  has_extension("GL_APPLE_texture_format_BGRA8888");
++  // APPLE_texture_format_BGRA8888 requires GL_RGBA as the internal format,
++  // unlike EXT_texture_format_BGRA8888.  Use the RGBA conversion fallback
++  // for APPLE-only contexts rather than uploading an invalid GL_BGRA image.
++  _supports_bgr = has_extension("GL_EXT_texture_format_BGRA8888");
+   _supports_bgra_read = has_extension("GL_EXT_read_format_bgra");
+ #else
+   // In regular OpenGL, we have both GL_BGRA and GL_BGR.

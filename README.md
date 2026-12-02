@@ -105,6 +105,7 @@ Quick tips:
 | [Troubleshooting](docs/troubleshooting.md) | Fixes for common problems, and known issues |
 | [Architecture](docs/architecture.md) | How the client, Astron, the UberDOG and the AI fit together |
 | [Development](docs/development.md) | Code rules, tests, commits, branches, project layout |
+| [iOS simulator experiment](ios/game/README.md) | Experimental local development client; not a complete iPhone port |
 
 ## Screenshots
 

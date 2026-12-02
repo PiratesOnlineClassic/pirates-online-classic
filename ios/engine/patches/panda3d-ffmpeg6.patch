@@ -1,0 +1,26 @@
+diff --git a/panda/src/ffmpeg/ffmpegAudioCursor.cxx b/panda/src/ffmpeg/ffmpegAudioCursor.cxx
+index af66ef2..dcef91b 100644
+--- a/panda/src/ffmpeg/ffmpegAudioCursor.cxx
++++ b/panda/src/ffmpeg/ffmpegAudioCursor.cxx
+@@ -101,7 +101,7 @@ FfmpegAudioCursor(FfmpegAudio *src) :
+   _audio_rate = codecpar->sample_rate;
+   _audio_channels = codecpar->channels;
+ 
+-  AVCodec *pAudioCodec = avcodec_find_decoder(codecpar->codec_id);
++  const AVCodec *pAudioCodec = avcodec_find_decoder(codecpar->codec_id);
+   if (pAudioCodec == nullptr) {
+     cleanup();
+     return;
+diff --git a/panda/src/ffmpeg/ffmpegVideoCursor.cxx b/panda/src/ffmpeg/ffmpegVideoCursor.cxx
+index 8b700d2..cc12ce4 100644
+--- a/panda/src/ffmpeg/ffmpegVideoCursor.cxx
++++ b/panda/src/ffmpeg/ffmpegVideoCursor.cxx
+@@ -543,7 +543,7 @@ open_stream() {
+   _video_timebase = av_q2d(stream->time_base);
+   _min_fseek = (int)(3.0 / _video_timebase);
+ 
+-  AVCodec *pVideoCodec = nullptr;
++  const AVCodec *pVideoCodec = nullptr;
+   if (ffmpeg_prefer_libvpx) {
+ #if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(55, 0, 0)
+     if (codecpar->codec_id == AV_CODEC_ID_VP9) {
