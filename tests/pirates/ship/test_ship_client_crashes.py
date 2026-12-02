@@ -53,6 +53,15 @@ class ShipBoardingMovieTests(unittest.TestCase):
         builtins.messenger.send('generate-200', [self.fromShip])
         self.assertBoardingRequested(self.fromShip, ShipGlobals.SHIP_BOARD_FROM_WALK)
 
+    def test_boarding_waits_for_the_avatar(self):
+        del self.cr.doId2do[100]
+        self.ship.setMovie(ShipGlobals.SHIP_MOVIE_BOARD, 100, 200, 0, None)
+        self.avatar.gameFSM.request.assert_not_called()
+
+        self.cr.doId2do[100] = self.avatar
+        builtins.messenger.send('generate-100', [self.avatar])
+        self.assertBoardingRequested(self.fromShip, ShipGlobals.SHIP_BOARD_FROM_WALK)
+
     def test_timeout_with_missing_related_objects_does_not_board(self):
         for missingId in (100, 200):
             with self.subTest(missingId=missingId):
