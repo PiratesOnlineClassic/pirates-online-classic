@@ -2,12 +2,14 @@
 # (build/nuitka_build.py, see build/README.md). Nuitka can't cross-compile,
 # so each OS builds on its own runner.
 #
-# Runs on a version tag (v1.2.3 or beta-v1.2.3), which also publishes a GitHub Release,
-# and by hand from the Actions tab.
+# Runs on master pushes, version tags (v1.2.3 or beta-v1.2.3), and by hand.
+# Only version tags publish a GitHub Release.
 name: Build client
 
 on:
   push:
+    branches:
+      - master
     tags:
       - 'v*'
       - 'beta-v*'

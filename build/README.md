@@ -59,6 +59,8 @@ pip install -r requirements-build.txt
 runners (Windows Server 2022 with Visual Studio's clang-cl, macOS 15 on Apple Silicon, Ubuntu 22.04 for an old
 enough glibc), each with Python 3.12 and `requirements-build.txt`.
 
+- **Pushing to `master`** builds all three clients and attaches the archives as
+  workflow artifacts. Branch builds do not publish a release.
 - **Pushing a new tag like `v1.2.3` or `beta-v1.2.3`** builds version `1.2.3.0` and publishes a
   GitHub Release with the three archives, launcher manifests and compressed packs.
   Both tag formats publish to the latest release channel used by the launcher.
