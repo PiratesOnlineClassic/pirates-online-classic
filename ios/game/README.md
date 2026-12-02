@@ -328,3 +328,26 @@ xcrun devicectl device copy from --device "$UDID" --domain-type appDataContainer
 ```
 
 Set `POC_IOS_CONSOLE_OUTPUT=1` to keep output on the console instead.
+
+### Ad Hoc builds for testers
+
+`.github/workflows/build-ios.yml` builds, signs and publishes the app for the
+website's `/ios` page. Signing needs these repository secrets:
+
+| Secret | What |
+|---|---|
+| `IOS_DISTRIBUTION_P12` | Apple Distribution certificate and private key exported from Keychain Access as a `.p12`, base64 encoded (`base64 -i cert.p12 \| pbcopy`). |
+| `IOS_DISTRIBUTION_P12_PASSWORD` | The `.p12` export password. |
+| `ASC_ISSUER_ID`, `ASC_KEY_ID` | From App Store Connect → Users and Access → Integrations → App Store Connect API (team key, Developer role or higher). |
+| `ASC_PRIVATE_KEY` | The contents of that key's `AuthKey_<key id>.p8`. |
+
+With the API key, `ci-adhoc-signing.sh` makes a fresh Ad Hoc profile
+(`adhoc_profile.py`) with every enabled iPhone and iPad on the account for each
+build; without it, a fixed base64 profile in `IOS_ADHOC_PROFILE` is used.
+
+Players register their own iPhone on the website (one per account, see its
+`ios.registration` config): it adds the device through the same API key and
+starts `.github/workflows/resign-ios.yml`, which re-signs the published build
+with a new profile and points `ios.json` at it. Apple allows 100 iPhones per
+membership year, and removing one doesn't free its slot until the membership
+renews.

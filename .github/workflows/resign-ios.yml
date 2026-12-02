@@ -1,0 +1,104 @@
+# Re-signs the published iOS build with a fresh Ad Hoc profile, so iPhones
+# registered since it was built can install it. The website starts this when a
+# player registers their iPhone (ios.registration in its config); it can also be
+# run by hand after adding devices on developer.apple.com.
+#
+# Uses the same signing secrets as build-ios.yml, and needs the App Store
+# Connect API key ones (ASC_ISSUER_ID, ASC_KEY_ID, ASC_PRIVATE_KEY) to make the
+# profile. The re-signed copy is uploaded next to the original in the build's
+# ios-vX.Y.Z release and ios-latest's ios.json is pointed at it, with
+# profileUpdated telling the website which registered iPhones it covers.
+name: Re-sign iOS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Registrations that arrive while one runs collapse into a single follow-up run.
+concurrency:
+  group: resign-ios
+  cancel-in-progress: false
+
+jobs:
+  resign:
+    name: Re-sign for registered iPhones
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: ios/game
+
+      - name: Make the profile
+        env:
+          IOS_DISTRIBUTION_P12: ${{ secrets.IOS_DISTRIBUTION_P12 }}
+          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          if [ -z "$ASC_PRIVATE_KEY" ]; then
+            echo "::error::Add the ASC_ISSUER_ID, ASC_KEY_ID and ASC_PRIVATE_KEY secrets"
+            exit 1
+          fi
+          ios/game/ci-adhoc-signing.sh "$RUNNER_TEMP/signing"
+
+      - name: Re-sign and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          signing="$RUNNER_TEMP/signing"
+          updated="$(jq -r .profileUpdated "$signing/profile.json")"
+          name="PiratesOnlineClassic-$updated.ipa"
+          # A new build can be published while this runs; then re-sign that one instead.
+          for attempt in 1 2 3; do
+            rm -rf work && mkdir work
+            gh release download ios-latest --pattern ios.json --output work/ios.json
+            version="$(jq -r .version work/ios.json)"
+            ipa_url="$(jq -r .ipaUrl work/ios.json)"
+            tag="$(echo "$ipa_url" | sed -nE 's#^https://github.com/[^/]+/[^/]+/releases/download/([^/]+)/[^/]+$#\1#p')"
+            if [[ -z "$tag" ]]; then
+              echo "::error::ios.json's ipaUrl isn't a release asset: $ipa_url"
+              exit 1
+            fi
+            curl -fsSL "$ipa_url" -o work/in.ipa
+            (cd work && unzip -q in.ipa)
+            app="$(echo work/Payload/*.app)"
+            ios/game/package-ipa.sh "$app" "$signing/adhoc.mobileprovision" "$(cat "$signing/identity")" "work/$name"
+            gh release upload "$tag" "work/$name" --clobber
+
+            gh release download ios-latest --pattern ios.json --output work/now.json --clobber
+            if [[ "$(jq -r .version work/now.json)" != "$version" ]]; then
+              echo "::warning::ios-latest moved on from $version while re-signing, trying again"
+              continue
+            fi
+            jq --arg ipaUrl "https://github.com/$GH_REPO/releases/download/$tag/$name" \
+              --argjson profileUpdated "$updated" '.ipaUrl = $ipaUrl | .profileUpdated = $profileUpdated' \
+              work/now.json > work/ios.json.new
+            mv work/ios.json.new work/ios.json
+            gh release upload ios-latest work/ios.json --clobber
+            echo "Re-signed $version ($tag/$name)"
+
+            # Keep the original and the two newest re-signed copies (one may still be downloading).
+            gh release view "$tag" --json assets --jq '.assets[].name' \
+              | { grep -E '^PiratesOnlineClassic-[0-9]+\.ipa$' || true; } | sort -t- -k2 -n \
+              | awk '{ names[NR] = $0 } END { for (i = 1; i <= NR - 2; i++) print names[i] }' \
+              | while read -r old; do gh release delete-asset "$tag" "$old" --yes; done
+            exit 0
+          done
+          echo "::error::ios-latest kept changing, run this again"
+          exit 1
+
+      - name: Remove the signing keychain
+        if: always()
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/signing/keychain" ]; then
+            security delete-keychain "$(cat "$RUNNER_TEMP/signing/keychain")" || true
+          fi
+          rm -rf "$RUNNER_TEMP/signing"

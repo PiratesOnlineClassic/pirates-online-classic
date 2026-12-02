@@ -3,15 +3,18 @@
 #
 # Runs on iOS version tags (ios-v1.2.3) and by hand. Each build is uploaded to
 # its own ios-vX.Y.Z release; the rolling ios-latest release holds ios.json
-# ({"version", "ipaUrl"}), which the website reads (ios.release_info_url) to
-# offer the newest build, and the app checks for updates when it starts.
-# iOS releases are never marked latest, that stays the desktop launcher's.
+# ({"version", "ipaUrl", "profileUpdated"}), which the website reads
+# (ios.release_info_url) to offer the newest build, and the app checks for
+# updates when it starts. iOS releases are never marked latest, that stays the
+# desktop launcher's. resign-ios.yml re-signs the published build when a player
+# registers a new iPhone on the website.
 #
-# Signing secrets (Apple Developer, team RGVCDFS96L):
+# Signing secrets (Apple Developer, team RGVCDFS96L), see ios/game/ci-adhoc-signing.sh:
 #   IOS_DISTRIBUTION_P12           base64 Apple Distribution certificate + key (.p12)
 #   IOS_DISTRIBUTION_P12_PASSWORD  its export password
-#   IOS_ADHOC_PROFILE              base64 Ad Hoc provisioning profile for
-#                                  org.piratesonlineclassic.iosdev with every tester's device
+#   ASC_ISSUER_ID, ASC_KEY_ID,     App Store Connect API key (Developer role or higher)
+#   ASC_PRIVATE_KEY                that makes the Ad Hoc profile with every registered
+#                                  iPhone; without it a fixed IOS_ADHOC_PROFILE (base64) is used
 name: Build iOS
 
 on:
@@ -47,6 +50,7 @@ jobs:
     timeout-minutes: 300
     outputs:
       version: ${{ steps.version.outputs.version }}
+      profile-updated: ${{ steps.sign.outputs.profile-updated }}
     steps:
       - uses: actions/checkout@v4
 
@@ -126,37 +130,32 @@ jobs:
             "$IOS/device-engine" "$GITHUB_WORKSPACE/resources" "$RUNNER_TEMP/python-deps"
 
       - name: Sign and package
+        id: sign
         shell: bash
         env:
-          P12: ${{ secrets.IOS_DISTRIBUTION_P12 }}
-          P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
-          PROFILE: ${{ secrets.IOS_ADHOC_PROFILE }}
+          IOS_DISTRIBUTION_P12: ${{ secrets.IOS_DISTRIBUTION_P12 }}
+          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_ADHOC_PROFILE: ${{ secrets.IOS_ADHOC_PROFILE }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          if [[ -z "$P12" || -z "$PROFILE" ]]; then
-            echo "::error::Add the IOS_DISTRIBUTION_P12, IOS_DISTRIBUTION_P12_PASSWORD and IOS_ADHOC_PROFILE secrets"
-            exit 1
-          fi
-          keychain="$RUNNER_TEMP/signing.keychain-db"
-          keychain_password="$(uuidgen)"
-          echo "$P12" | base64 --decode > "$RUNNER_TEMP/distribution.p12"
-          echo "$PROFILE" | base64 --decode > "$RUNNER_TEMP/adhoc.mobileprovision"
-          security create-keychain -p "$keychain_password" "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"
-          security unlock-keychain -p "$keychain_password" "$keychain"
-          security import "$RUNNER_TEMP/distribution.p12" -P "$P12_PASSWORD" -A -f pkcs12 -k "$keychain"
-          security set-key-partition-list -S apple-tool:,apple: -k "$keychain_password" "$keychain" > /dev/null
-          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Apple Distribution/ {print $2; exit}')"
-          if [[ -z "$identity" ]]; then
-            echo "::error::IOS_DISTRIBUTION_P12 has no Apple Distribution identity"
-            exit 1
-          fi
+          signing="$RUNNER_TEMP/signing"
+          ios/game/ci-adhoc-signing.sh "$signing"
           mkdir -p dist
           ios/game/package-ipa.sh "$RUNNER_TEMP/app/DerivedData/Build/Products/Release-iphoneos/iOSTestbed.app" \
-            "$RUNNER_TEMP/adhoc.mobileprovision" "$identity" dist/PiratesOnlineClassic.ipa
-          security delete-keychain "$keychain"
-          rm -f "$RUNNER_TEMP/distribution.p12" "$RUNNER_TEMP/adhoc.mobileprovision"
+            "$signing/adhoc.mobileprovision" "$(cat "$signing/identity")" dist/PiratesOnlineClassic.ipa
+          echo "profile-updated=$(jq -r .profileUpdated "$signing/profile.json")" >> "$GITHUB_OUTPUT"
+
+      - name: Remove the signing keychain
+        if: always()
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/signing/keychain" ]; then
+            security delete-keychain "$(cat "$RUNNER_TEMP/signing/keychain")" || true
+          fi
+          rm -rf "$RUNNER_TEMP/signing"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -183,6 +182,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.build.outputs.version }}
+          PROFILE_UPDATED: ${{ needs.build.outputs.profile-updated }}
         run: |
           set -euo pipefail
           tag="ios-v$VERSION"
@@ -206,5 +206,6 @@ jobs:
           fi
           jq -n --arg version "$VERSION" \
             --arg ipaUrl "https://github.com/$GH_REPO/releases/download/$tag/PiratesOnlineClassic.ipa" \
-            '{version: $version, ipaUrl: $ipaUrl}' > ios.json
+            --argjson profileUpdated "${PROFILE_UPDATED:-0}" \
+            '{version: $version, ipaUrl: $ipaUrl, profileUpdated: $profileUpdated}' > ios.json
           gh release upload ios-latest ios.json --clobber
