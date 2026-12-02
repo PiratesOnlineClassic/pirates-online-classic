@@ -3,6 +3,7 @@ from panda3d.core import *
 from direct.gui.DirectGui import *
 from direct.task.Task import Task
 from pirates.piratesgui import PiratesGuiGlobals
+from pirates.piratesgui import SafeArea
 
 class BorderFrame(DirectFrame):
     pieceNames = ('background', 'top', 'right', 'bottom', 'left', 'topRight', 'bottomRight', 'bottomLeft', 'topLeft')
@@ -242,8 +243,9 @@ class BorderFrame(DirectFrame):
             else:
                 w = 1
                 h = 1
-            x = min(base.a2dRight - w, max(base.a2dLeft, x))
-            z = min(base.a2dTop - h, max(base.a2dBottom, z))
+            left, right, bottom, top = SafeArea.getBounds()
+            x = min(right - w, max(left, x))
+            z = min(top - h, max(bottom, z))
             self.setPos(aspect2d, x, y, z)
         
         return Task.cont

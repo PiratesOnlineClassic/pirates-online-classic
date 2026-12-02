@@ -393,8 +393,10 @@ class LocalPirate(DistributedPlayerPirate, LocalAvatar):
 
     def announceGenerate(self):
         if TouchControls.shouldEnableTouchControls(base.config):
+            # The Ns corners stay at the raw screen edges (no safe-area
+            # inset or UI scale), matching the controls' hit testing.
             self.touchControls = TouchControls.TouchControls(
-                base.a2dBottomLeft, base.a2dBottomRight, self)
+                base.a2dBottomLeftNs, base.a2dBottomRightNs, self)
         self.invInterest = self.addInterest(2, 'localAvatar-inventory')
         if self.guildId:
             self.cr.guildManager.addInterest(self.guildId, self.uniqueName('guild'))

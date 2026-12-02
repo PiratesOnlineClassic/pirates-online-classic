@@ -3,6 +3,7 @@ from direct.task.Task import Task
 from panda3d.core import *
 from direct.interval.IntervalGlobal import *
 from pirates.piratesgui import PiratesGuiGlobals
+from pirates.piratesgui import SafeArea
 
 class GuiTray(DirectFrame):
     
@@ -57,8 +58,9 @@ class GuiTray(DirectFrame):
             x = x - x % 0.05
             y = 0.0
             z = z - z % 0.05
-            x = min(base.a2dRight - self.width, max(base.a2dLeft, x))
-            z = min(base.a2dTop - self.height, max(base.a2dBottom, z))
+            left, right, bottom, top = SafeArea.getBounds()
+            x = min(right - self.width, max(left, x))
+            z = min(top - self.height, max(bottom, z))
             self.setPos(aspect2d, x, y, z)
         
         return Task.cont

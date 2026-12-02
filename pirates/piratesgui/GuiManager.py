@@ -12,6 +12,7 @@ from pirates.piratesbase import PLocalizer
 from pirates.battle import WeaponGlobals
 from pirates.reputation import ReputationGlobals
 from pirates.piratesgui import PiratesGuiGlobals
+from pirates.piratesgui import SafeArea
 from pirates.piratesgui import SkillPage
 from pirates.piratesgui import StatusTray
 from pirates.piratesgui import ClothingPage
@@ -946,7 +947,7 @@ class GuiManager(FSM.FSM):
             self.tradePanel.destroy()
 
         self.tradePanel = TradePanel.TradePanel(trade)
-        self.tradePanel.setPos(base.a2dLeft, 0, -0.15)
+        self.tradePanel.setPos(SafeArea.getBounds()[0], 0, -0.15)
 
     def handlePVPInvite(self, avId, avName):
         if self.pvpInviter:
@@ -1013,7 +1014,7 @@ class GuiManager(FSM.FSM):
 
     def createObjectiveList(self, tm):
         self.tmObjectiveList = ObjectivesPanel('Treasure Map Objectives', tm)
-        self.tmObjectiveList.setPos(base.a2dLeft, 0, 0.45)
+        self.tmObjectiveList.setPos(SafeArea.getBounds()[0], 0, 0.45)
 
     def showTMCompleteUI(self, tm, results):
         if self.showTMCompleteLerp:
@@ -1420,7 +1421,7 @@ class GuiManager(FSM.FSM):
 
     def createHighSeasScoreboard(self, portName, missionData, playerData, ship):
         self.scoreboard = HighSeasScoreboard.HighSeasScoreboard(portName, missionData, playerData, ship)
-        self.scoreboard.setPos(-(self.scoreboard.width) / 2.0, 0, -0.95)
+        self.scoreboard.setPos(-(self.scoreboard.width) / 2.0, 0, max(-0.95, SafeArea.getBounds()[2]))
 
     def loadOffscreenHitEffects(self):
         if self.offscreenHitEffects:

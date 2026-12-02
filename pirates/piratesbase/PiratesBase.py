@@ -18,6 +18,7 @@ from pirates.piratesbase import MusicManager
 from pirates.piratesbase import PLocalizer
 from pirates.piratesgui.GameOptions import Options
 from pirates.piratesgui import PiratesGuiGlobals
+from pirates.piratesgui import SafeArea
 from pirates.shipparts import TextureFlattenManager
 from pirates.piratesbase import PiratesAmbientManager
 from pirates.piratesgui import ScreenshotViewer
@@ -49,6 +50,7 @@ class PiratesBase(OTPBase):
     
     def __init__(self):
         OTPBase.__init__(self)
+        self.safeArea = SafeArea.install(self)
         self.hasEmbedded = hasEmbedded
         self.holidays = {}
         self.saintPatricksDay = base.config.GetBool('test-saint-patricks-day', 0)
@@ -711,6 +713,8 @@ class PiratesBase(OTPBase):
         NametagGlobals.setNametagCard(card, VBase4(-1, 1, -1, 1))
         if self.mouseWatcherNode:
             NametagGlobals.setMouseWatcher(self.mouseWatcherNode)
+        from pirates.piratesgui import TouchTapAssist
+        self.touchTapAssist = TouchTapAssist.install(self)
         
         NametagGlobals.setSpeechBalloon3d(speech3d)
         NametagGlobals.setThoughtBalloon3d(thought3d)

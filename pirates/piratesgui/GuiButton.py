@@ -6,6 +6,7 @@ from direct.gui.DirectGui import *
 from direct.task.Task import Task
 from pirates.piratesbase import PLocalizer
 from pirates.piratesgui import PiratesGuiGlobals
+from pirates.piratesgui import SafeArea
 from pirates.piratesbase import PiratesGlobals
 from pirates.piratesgui.BorderFrame import BorderFrame
 
@@ -123,8 +124,9 @@ class GuiButton(DirectButton):
         self.helpBox.hide()
         self.helpBox.setClipPlaneOff()
         pos = self.helpBox.getPos(aspect2d)
-        x = min(pos[0], base.a2dRight - width)
-        z = max(pos[2], base.a2dBottom - height)
+        left, right, bottom, top = SafeArea.getBounds()
+        x = min(pos[0], right - width)
+        z = max(pos[2], bottom - height)
         self.helpBox.setPos(aspect2d, x, 0, z)
         if self['helpColorOff']:
             self.helpBox.setColorOff()

@@ -6,6 +6,7 @@ from otp.otpbase import OTPGlobals
 from pirates.friends import PirateFriendSecret
 from pirates.piratesgui import GuiPanel
 from pirates.piratesgui import PiratesGuiGlobals
+from pirates.piratesgui import SafeArea
 from pirates.piratesbase import PiratesGlobals
 from pirates.piratesbase import PLocalizer
 from pirates.piratesbase import Freebooter
@@ -244,8 +245,9 @@ class PirateAvatarPanel(IdentityPanel.IdentityPanel):
         width = self.getWidth()
         cHeight = self.chain.getHeight()
         pos = self.getPos(aspect2d)
-        x = max(min(pos[0], base.a2dRight - width), base.a2dLeft)
-        z = max(min(pos[2], base.a2dTop - height), base.a2dBottom + cHeight)
+        left, right, bottom, top = SafeArea.getBounds()
+        x = max(min(pos[0], right - width), left)
+        z = max(min(pos[2], top - height), bottom + cHeight)
         return self.setPos(aspect2d, x, 0, z)
 
 

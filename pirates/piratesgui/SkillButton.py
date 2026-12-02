@@ -6,6 +6,7 @@ from direct.task.Task import Task
 from direct.interval.IntervalGlobal import *
 from pirates.piratesbase import PLocalizer
 from pirates.piratesgui import PiratesGuiGlobals
+from pirates.piratesgui import SafeArea
 from pirates.piratesgui.BorderFrame import BorderFrame
 from pirates.piratesbase import PiratesGlobals
 from pirates.battle import WeaponGlobals
@@ -533,8 +534,9 @@ class SkillButton(DirectFrame):
             rankText.reparentTo(self.helpFrame)
         
         pos = self.helpFrame.getPos(aspect2d)
-        x = min(pos[0], base.a2dRight - width)
-        z = max(pos[2], base.a2dBottom - height)
+        left, right, bottom, top = SafeArea.getBounds()
+        x = min(pos[0], right - width)
+        z = max(pos[2], bottom - height)
         self.helpFrame.setPos(aspect2d, x, 0, z)
 
     def showDetails(self, event):

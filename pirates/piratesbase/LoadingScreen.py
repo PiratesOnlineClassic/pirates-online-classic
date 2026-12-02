@@ -275,7 +275,7 @@ class LoadingScreen(DirectObject.DirectObject):
         elif self.snapshot:
             self.snapshot.show()
         
-        self.snapshotFrame = DirectFrame(parent = aspect2dp, relief = DGG.FLAT, frameColor = (0.0, 0.0, 0.0, 1.0), frameSize = (-2.0, 2.0, 2.0, -2.0))
+        self.snapshotFrame = DirectFrame(parent = aspect2dp, relief = DGG.FLAT, frameColor = (0.0, 0.0, 0.0, 1.0), frameSize = (-4.0, 4.0, 2.0, -2.0))  # wide enough for ~2.17:1 phones
         self.snapshotFrame.setBin('fixed', 0)
         self.model.reparentTo(aspect2dp, NO_FADE_SORT_INDEX)
         self.locationLabel.reparentTo(aspect2dp, NO_FADE_SORT_INDEX)

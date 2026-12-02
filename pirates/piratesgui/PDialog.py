@@ -5,6 +5,7 @@ from otp.otpgui import OTPDialog
 from pirates.piratesbase import PLocalizer
 from pirates.piratesgui import BorderFrame
 from pirates.piratesgui import PiratesGuiGlobals
+from pirates.piratesgui import SafeArea
 
 class PDialog(DirectDialog):
     loadedAssets = False
@@ -93,6 +94,9 @@ class PDialog(DirectDialog):
         self.postInitialiseFuncList.append(cleanupBorderFrame)
         self.createcomponent('title', (), None, DirectLabel, (self,), relief = None, text_pos = (0, 0.16))
         self.initialiseoptions(PDialog)
+        touchScale = SafeArea.dialogScale()
+        if touchScale != 1.0 and self.getParent() == aspect2d:
+            self.setScale(self, touchScale)
         self.accept('clientLogout', self.destroy)
         self.accept('shardSwitchComplete', self.destroy)
 

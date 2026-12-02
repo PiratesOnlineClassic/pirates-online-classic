@@ -24,6 +24,11 @@ class CGRect(ctypes.Structure):
         return "(%g,%g %gx%g)" % (self.x, self.y, self.w, self.h)
 
 
+class UIEdgeInsets(ctypes.Structure):
+    _fields_ = [("top", ctypes.c_double), ("left", ctypes.c_double),
+                ("bottom", ctypes.c_double), ("right", ctypes.c_double)]
+
+
 def _msg(restype, *argtypes):
     return ctypes.CFUNCTYPE(restype, ctypes.c_void_p, ctypes.c_void_p, *argtypes)(_send)
 
@@ -36,6 +41,7 @@ _bool = _msg(ctypes.c_bool)
 _long = _msg(ctypes.c_long)
 _rect = _msg(CGRect)
 _double = _msg(ctypes.c_double)
+_insets = _msg(UIEdgeInsets)
 
 
 def _sel(name):
@@ -85,3 +91,25 @@ def describe():
             hits.append("(%g,%g)->%s" % (point.x, point.y, _name(_call(_obj_hit, window, "hitTest:withEvent:", point, None))))
         lines.append("  hits " + " ".join(hits))
     return "\n".join(lines)
+
+
+def edge_fractions(insets, bounds):
+    """Insets as (top, left, bottom, right) fractions of the window bounds."""
+    if insets is None or bounds is None or bounds.w <= 0 or bounds.h <= 0:
+        return None
+    return (insets.top / bounds.h, insets.left / bounds.w,
+            insets.bottom / bounds.h, insets.right / bounds.w)
+
+
+def safe_area_fractions():
+    """Key window safe-area insets as edge fractions, or None if unavailable."""
+    application = _call(_obj, _objc.objc_getClass(b"UIApplication"), "sharedApplication")
+    windows = _call(_obj, application, "windows")
+    chosen = None
+    for index in range(_call(_count, windows, "count") or 0):
+        window = _call(_obj_index, windows, "objectAtIndex:", index)
+        if chosen is None or _call(_bool, window, "isKeyWindow"):
+            chosen = window
+    if not chosen:
+        return None
+    return edge_fractions(_call(_insets, chosen, "safeAreaInsets"), _call(_rect, chosen, "bounds"))
