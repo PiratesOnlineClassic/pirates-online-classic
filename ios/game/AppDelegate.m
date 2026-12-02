@@ -65,9 +65,10 @@ int POCIOSApplicationIsActive(void) {
 }
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [self runPythonGame];
-    });
+    // The game never returns and pumps the run loop itself. Start it from a run
+    // loop timer, not a main-queue block: GCD will not drain the main queue while
+    // one of its blocks is running, which leaves alerts and the keyboard inert.
+    [self performSelector:@selector(runPythonGame) withObject:nil afterDelay:1.0];
     return YES;
 }
 
