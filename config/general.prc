@@ -95,7 +95,7 @@ map-islands-debug #f
 
 # Sea chest:
 want-clothing-page #t
-want-titles-page #t
+want-titles-page #f
 
 # SRGB:
 framebuffer-srgb #f
