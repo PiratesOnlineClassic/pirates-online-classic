@@ -165,3 +165,12 @@ local/
 *.eg
 # Claude Code local state and agent worktrees
 .claude/
+
+# IOS
+*.ipa
+*.app
+*.xcarchive
+*.xcodeproj
+*.xcworkspace
+ios/
+.ios-keyboard-work
