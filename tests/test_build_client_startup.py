@@ -68,6 +68,61 @@ with tempfile.TemporaryDirectory() as root:
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_resource_multifiles_keep_sgi_images_seekable(self):
+        script = r'''
+import os
+import struct
+import sys
+import tempfile
+from types import SimpleNamespace
+sys.path.insert(0, sys.argv[1])
+import client_main
+import nuitka_build
+from panda3d.core import Filename, Multifile, PNMImage
+
+with tempfile.TemporaryDirectory() as root:
+    source = os.path.join(root, 'source')
+    resources = os.path.join(root, 'release', 'resources')
+    game = os.path.join(root, 'release', 'game')
+    os.makedirs(game)
+    for phase in ('phase_2', 'phase_3', 'phase_4', 'phase_5'):
+        os.makedirs(os.path.join(source, phase))
+
+    maps = os.path.join(source, 'phase_4', 'maps')
+    os.makedirs(maps)
+    header = struct.pack('>HBBHHHHII', 474, 0, 1, 2, 256, 256, 1, 0, 255)
+    image_data = header.ljust(512, b'\0') + b'\x7f' * (256 * 256)
+    extensions = ('rgb', 'rgba', 'sgi', 'RGB', 'RgBa', 'sGi')
+    for index, extension in enumerate(extensions):
+        with open(os.path.join(maps, 'image-%d.%s' % (index, extension)), 'wb') as handle:
+            handle.write(image_data)
+    for extension in ('dat', 'jpg', 'png', 'mp3', 'ogg'):
+        with open(os.path.join(maps, 'other.' + extension), 'wb') as handle:
+            handle.write(b'A' * 70000)
+
+    nuitka_build.lay_out_resources(resources, SimpleNamespace(resources_dir=source))
+    client_main.mount_resource_archives(game)
+    for index, extension in enumerate(extensions):
+        image = PNMImage()
+        path = Filename.fromOsSpecific(os.path.join(game, 'phase_4', 'maps',
+                                                    'image-%d.%s' % (index, extension)))
+        assert image.read(path), extension
+        assert (image.getXSize(), image.getYSize()) == (256, 256), extension
+        assert image.getGrayVal(255, 255) == 127, extension
+
+    archive = Multifile()
+    assert archive.openRead(Filename.fromOsSpecific(os.path.join(resources, 'phase_4.mf')))
+    for number, extension in enumerate(extensions):
+        index = archive.findSubfile('phase_4/maps/image-%d.%s' % (number, extension))
+        assert index >= 0 and not archive.isSubfileCompressed(index), extension
+    for extension in ('dat', 'jpg', 'png', 'mp3', 'ogg'):
+        index = archive.findSubfile('phase_4/maps/other.' + extension)
+        assert index >= 0 and archive.isSubfileCompressed(index) == (extension == 'dat'), extension
+'''
+        result = subprocess.run([sys.executable, '-c', script, str(REPO_ROOT / 'build')],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_username_and_token_remain_separate(self):
         sys.path.insert(0, str(REPO_ROOT / 'build'))
         self.addCleanup(sys.path.remove, str(REPO_ROOT / 'build'))

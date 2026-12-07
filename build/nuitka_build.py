@@ -28,6 +28,7 @@ Contents/Resources/.
 
 import argparse
 import glob
+import itertools
 import os
 import platform
 import shlex
@@ -450,13 +451,20 @@ def lay_out_resources(resources_dir, args):
             raise SystemExit('multify not found; use the Python environment with Panda3D installed')
         log('packing resources from %s' % args.resources_dir)
         os.makedirs(resources_dir, exist_ok=True)
+        # multify matches extensions case-sensitively; SGI decoding requires seekable files.
+        sgi_extensions = [
+            ''.join(parts)
+            for extension in ('rgb', 'rgba', 'sgi')
+            for parts in itertools.product(*zip(extension, extension.upper()))
+        ]
+        uncompressed = ','.join(['jpg', 'png', 'mp3', 'ogg'] + sgi_extensions)
         with tempfile.TemporaryDirectory(prefix='poc-resources-') as stage:
             for phase in ('phase_2', 'phase_3', 'phase_4', 'phase_5'):
                 source = os.path.join(args.resources_dir, phase)
                 if not os.path.isdir(source):
                     raise SystemExit('missing resource phase: %s' % source)
                 copy_tree(source, os.path.join(stage, phase), RESOURCE_IGNORE)
-                subprocess.run([multify, '-c', '-z', '-T', '0', '-X', '', '-f',
+                subprocess.run([multify, '-c', '-z', '-Z', uncompressed, '-T', '0', '-X', '', '-f',
                                 os.path.abspath(os.path.join(resources_dir, phase + '.mf')),
                                 '-C', stage, phase], check=True)
     else:

@@ -248,6 +248,9 @@ changes on its own schedule.
 and editor files. The client mounts these archives read-only through Panda3D's
 virtual filesystem before startup imports; no phase directories are extracted.
 Both `phase_N/...` and `../resources/phase_N/...` paths remain available.
+SGI images (`.rgb`, `.rgba`, `.sgi`) are stored uncompressed so the image
+decoder can seek within them; other resources retain `multify`'s normal
+compression behavior.
 The source resource checkout and server deployment still use loose directories.
 Resource archives remain separate from the executable, so the launcher can
 update an archive without replacing the client.
