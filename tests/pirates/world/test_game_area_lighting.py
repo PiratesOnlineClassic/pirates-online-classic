@@ -111,6 +111,15 @@ class GameAreaLightingTests(unittest.TestCase):
         self.tod.setEnvironment.assert_called_once_with(interiorModule.TODGlobals.ENV_DEFAULT)
         self.assertTrue(self.scene.hasLight(self.ambient))
 
+    def test_door_locator_falls_back_to_first_door_then_interior(self):
+        area = self.makeArea()
+        with patch.object(area.notify, 'warning'):
+            self.assertEqual(area._findDoorLocator(2), area)
+        doorLeft = area.attachNewNode('door_left')
+        self.assertEqual(area._findDoorLocator(2), doorLeft)
+        locator = area.attachNewNode('door_locator_3')
+        self.assertEqual(area._findDoorLocator(2), locator)
+
 
 if __name__ == '__main__':
     unittest.main()

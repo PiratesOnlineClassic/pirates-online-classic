@@ -56,16 +56,24 @@ def setObjectVisibleByUid(uid, hide = True):
     existingObject = base.cr.doId2do.get(existingObjectId)
     if existingObject:
         if hide:
-            funcRef = existingObject.stash
             if hasattr(existingObject, 'setAllowInteract'):
                 existingObject.setAllowInteract(False)
             
-        else:
-            funcRef = existingObject.unstash
-            if hasattr(existingObject, 'setAllowInteract'):
-                existingObject.setAllowInteract(True)
-            
-        hideObjectFunc = Func(funcRef)
+        elif hasattr(existingObject, 'setAllowInteract'):
+            existingObject.setAllowInteract(True)
+
+        def setObjectVisible():
+            # The object may be deleted (e.g. on zone teardown) before the
+            # interval runs or is finished early by Cutscene.destroy.
+            if existingObject.isEmpty():
+                return
+
+            if hide:
+                existingObject.stash()
+            else:
+                existingObject.unstash()
+
+        hideObjectFunc = Func(setObjectVisible)
     else:
         
         def dummyFunc():

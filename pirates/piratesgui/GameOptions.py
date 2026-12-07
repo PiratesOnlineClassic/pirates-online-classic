@@ -4934,6 +4934,13 @@ class GameOptions(BorderFrame):
     def update(self):
         self.options.options_to_config()
 
+    def __bool__(self):
+        # With the simple options GUI the NodePath base is never constructed,
+        # so NodePath truthiness would raise; the facade itself is always valid.
+        if getattr(self, 'gui', None) is not None:
+            return True
+        return NodePath.__bool__(self)
+
     def isHidden(self):
         if self.gui:
             return self.gui.isHidden()

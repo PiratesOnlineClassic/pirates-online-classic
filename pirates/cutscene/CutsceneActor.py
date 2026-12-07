@@ -77,7 +77,7 @@ class CutsceneActor:
         
         del self._cutsceneName
         del self._csComponents
-        if self.Uid and self.modelLoaded:
+        if self.Uid and self.modelLoaded and not self.modelLoaded.isEmpty():
             self.modelLoaded.unstash()
 
     @staticmethod

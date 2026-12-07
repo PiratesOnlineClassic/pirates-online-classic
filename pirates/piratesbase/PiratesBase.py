@@ -771,7 +771,7 @@ class PiratesBase(OTPBase):
         self.overrideShipVisibility = value
         if value:
             self.shipsVisibleFromIsland = 2
-        elif localAvatar.guiMgr.gameOptions:
+        elif localAvatar.guiMgr.gameOptions is not None:
             localAvatar.guiMgr.gameOptions.updateShipVisibility()
         else:
             self.shipsVisibleFromIsland = self.options.ocean_visibility
