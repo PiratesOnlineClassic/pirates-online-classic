@@ -5277,15 +5277,6 @@ class GameOptions(BorderFrame):
 
             config_variable.setValue(value)
 
-    def updateShipVisibility(self):
-        if self.enable_ship_visibility:
-            if self.options.ocean_visibility == 0:
-                self.off_ship_vis_button_function()
-            elif self.options.ocean_visibility == 1:
-                self.low_ship_vis_button_function()
-            elif self.options.ocean_visibility == 2:
-                self.high_ship_vis_button_function()
-
     def __loadFeedbackPanel(self):
         from pirates.piratesgui import FeedbackPanel
         self.close_button_function()
