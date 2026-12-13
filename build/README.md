@@ -208,6 +208,8 @@ The username comes from `--username`, `POC_USERNAME`, or a terminal prompt.
 The separate website authentication token comes from `--token` or `POC_TOKEN`;
 prefer the environment so it does not appear in process arguments. Release
 clients require both. Unfrozen local developer clients need only a username.
+A release missing either one (run directly instead of from the launcher) says
+to start it from the launcher, in a message box on Windows and macOS, and exits.
 
 Command line: `PiratesOnlineClassic --username NAME --token TOKEN --server HOST [--game-dir DIR] [--log]`.
 Deploy the matching launcher, game client, website verification endpoint and
