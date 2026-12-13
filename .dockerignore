@@ -30,6 +30,10 @@ config/environ/local.env
 **/last_working_options.txt
 local/
 cache/
+poc-data-backup.tar.gz
+*.tar.gz
+*.tar
+*.log
 astron/databases/**
 astron/logs/**
 resources/

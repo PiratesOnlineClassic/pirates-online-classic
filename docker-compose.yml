@@ -9,11 +9,10 @@
 # Startup order follows deploy/linux/poc-server.sh: the UberDOG
 # starts once Astron is accepting connections, and the AI only
 # once the UberDOG's RPC server answers a ping (it starts after
-# the UberDOG's global services are up). If Astron later dies and
-# restarts, the Python servers' entrypoint notices the lost
-# message-director connection and exits so Docker restarts them
-# against it. Only the client-agent port is published, bound to
-# localhost; everything else stays on the Compose network.
+# the UberDOG's global services are up). Only the client-agent
+# port is published, bound to localhost; everything else stays on
+# the Compose network. No platform is pinned: images build for
+# the host architecture (ARM64 or AMD64).
 x-logging: &logging
   driver: local
   options:
@@ -50,8 +49,6 @@ services:
       astron:
         condition: service_healthy
     environment:
-      POC_ASTRON_HOST: astron
-      POC_ASTRON_PORT: "7199"
       POC_REQUIRE_RESOURCES: "1"
     volumes:
       - poc-data:/data
@@ -98,8 +95,6 @@ services:
       uberdog:
         condition: service_healthy
     environment:
-      POC_ASTRON_HOST: astron
-      POC_ASTRON_PORT: "7199"
       POC_REQUIRE_RESOURCES: "1"
     volumes:
       - type: bind

@@ -77,16 +77,8 @@ which only happens after its global services are up — so the AI,
 which depends on that healthcheck, cannot register its district
 before the UberDOG is ready to see it.
 
-If Astron itself restarts, the Python servers do not reconnect by
-themselves (the native supervisor restarts the whole stack for
-this reason). Their container entrypoint therefore watches the
-process's connection to Astron's message director: if it has been
-gone for about 30 seconds, the entrypoint exits and Docker's
-restart policy brings the server back against the new Astron.
-This was verified end-to-end: killing `astrond` brought all three
-services back with Abassa re-registered, with no manual step. If
-you ever need to force it, wait for Astron to be healthy
-(`docker compose ps`) and run `docker compose restart uberdog ai`.
+Images build for the host architecture; nothing pins a platform,
+so the same files work on ARM64 (Apple Silicon) and AMD64 hosts.
 
 ## Ports
 
@@ -222,13 +214,20 @@ this should not happen from a cold start. Check the logs anyway
 : The server image contains a snapshot of this repository, so
 rebuild after editing code: `docker compose up -d --build`.
 
-**Astron restarted but the UberDOG/AI look stuck**
-: Give it a minute: the entrypoint watchdog described above
-exits each Python server once its message-director connection
-has been gone ~30s, and Docker restarts it against the new
-Astron. To force it sooner, wait for Astron to be healthy
-(`docker compose ps`) and run
-`docker compose restart uberdog ai`.
+**A backend service failed or Astron restarted**
+: Crashed processes restart automatically (`restart:
+unless-stopped`). But Astron is the root of the stack and the
+UberDOG/AI do not reconnect to a new Astron by themselves (the
+native supervisor in [deployment](deployment.md) restarts the
+whole stack for this reason). After Astron is healthy again
+(`docker compose ps`), restart its clients:
+
+```bash
+docker compose restart uberdog ai
+```
+
+`docker compose restart` (no service name) restarts everything
+in dependency order and is the simplest recovery when in doubt.
 
 ## Limitations
 
