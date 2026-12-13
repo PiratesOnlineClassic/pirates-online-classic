@@ -1,5 +1,7 @@
 from panda3d.core import *
 
+from .CullCallback import makeCullCallback
+
 
 class PopupHandle:
     def __init__(self, popup):
@@ -28,7 +30,7 @@ class MarginManager(PandaNode):
 
         # self.setCullCallback()
         self.cbNode = CallbackNode(self.getName() + '-cbNode')
-        self.cbNode.setCullCallback(PythonCallbackObject(self.cullCallback))
+        self.cbNode.setCullCallback(makeCullCallback(self.cullCallback))
         self.addChild(self.cbNode)
 
         self.m_cells = []
