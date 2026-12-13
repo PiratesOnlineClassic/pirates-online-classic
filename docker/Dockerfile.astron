@@ -32,6 +32,7 @@ RUN apt-get update \
 COPY --from=build /src/build/astrond /usr/local/bin/astrond
 COPY astron/config/ /app/astron/config/
 COPY astron/dclass/ /app/astron/dclass/
+COPY docker/astron-healthcheck.sh /usr/local/bin/
 # Generate the container copy of the config the same way
 # deploy/linux/poc-server.sh generates astrond.runtime.yml natively:
 # internal services listen on all interfaces (reachable only on the
@@ -47,8 +48,11 @@ RUN sed -e 's|bind: 127.0.0.1:7199|bind: 0.0.0.0:7199|' \
  && grep -q 'directory: /data/astrondb' /app/astron/config/astrond.runtime.yml \
  && grep -q 'output: /data/logs/' /app/astron/config/astrond.runtime.yml \
  && mkdir -p /data/astrondb /data/logs \
- && chown -R poc:poc /app /data
+ && chown -R poc:poc /app /data \
+ && chmod +x /usr/local/bin/astron-healthcheck.sh
 USER poc
 WORKDIR /app/astron
 EXPOSE 6667
 CMD ["astrond", "--loglevel", "info", "config/astrond.runtime.yml"]
+HEALTHCHECK --interval=10s --timeout=3s --retries=18 --start-period=5s \
+    CMD ["/usr/local/bin/astron-healthcheck.sh"]

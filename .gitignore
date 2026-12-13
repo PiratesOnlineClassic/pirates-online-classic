@@ -81,6 +81,10 @@ celerybeat-schedule
 
 # Environments
 .env
+# Docker Compose local overrides (docs/docker.md); never commit them
+docker-compose.override.yml
+docker-compose.local.yml
+poc-data-backup.tar.gz
 .venv
 env/
 venv/

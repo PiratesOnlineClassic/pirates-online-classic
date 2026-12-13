@@ -13,6 +13,8 @@ COPY requirements.txt .
 RUN python -m pip install -r requirements.txt
 COPY . .
 RUN mkdir -p /app/local \
- && chown -R poc:poc /app
+ && chown -R poc:poc /app \
+ && chmod +x docker/entrypoint.sh
 USER poc
+ENTRYPOINT ["docker/entrypoint.sh"]
 CMD ["python", "-m", "pirates.uberdog.ServiceStart"]

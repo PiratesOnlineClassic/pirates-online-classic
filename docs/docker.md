@@ -31,8 +31,13 @@ From the repository root:
 docker compose up -d --build
 ```
 
-Services start in dependency order — Astron, then the UberDOG,
-then the AI — and each restarts automatically if it crashes.
+Services start in dependency order, gated on readiness exactly as
+the native supervisor in [deployment](deployment.md) gates them:
+the UberDOG starts once Astron is accepting connections, and the
+AI starts only once the UberDOG's RPC server answers a ping —
+which happens after its global services are initialized, so the
+AI's district registers properly. Each service also restarts
+automatically if it crashes.
 
 Follow the logs with `docker compose logs -f`. The AI is ready
 once it logs `District (Abassa) is now ready.`
@@ -64,13 +69,24 @@ same codebase, differing only in the command Compose passes. Both
 run as the unprivileged `poc` user (no root, no privileged
 containers, `no-new-privileges`).
 
-The UberDOG must be running before the AI registers its district
-(otherwise the district never shows up in the shard list), which
-is why the AI depends on it in `docker-compose.yml`. On a loaded
-machine the AI can still occasionally beat the UberDOG to
-readiness; if the district list is empty, restart the AI
-(`docker compose restart ai`) once the UberDOG log shows
-`UberDOG ready!`.
+Startup ordering follows `deploy/linux/poc-server.sh`: Astron's
+healthcheck requires the message director and client agent ports
+(the client agent only binds once every Astron role exists); the
+UberDOG's requires `cluster.ping` to answer on its RPC port,
+which only happens after its global services are up — so the AI,
+which depends on that healthcheck, cannot register its district
+before the UberDOG is ready to see it.
+
+If Astron itself restarts, the Python servers do not reconnect by
+themselves (the native supervisor restarts the whole stack for
+this reason). Their container entrypoint therefore watches the
+process's connection to Astron's message director: if it has been
+gone for about 30 seconds, the entrypoint exits and Docker's
+restart policy brings the server back against the new Astron.
+This was verified end-to-end: killing `astrond` brought all three
+services back with Abassa re-registered, with no manual step. If
+you ever need to force it, wait for Astron to be healthy
+(`docker compose ps`) and run `docker compose restart uberdog ai`.
 
 ## Ports
 
@@ -83,12 +99,12 @@ Only one port reaches the host, bound to localhost:
 | 6484 | UberDOG RPC (`/PRPC2`) | Compose network only |
 
 Everything else stays inside the Compose network. In particular
-the RPC port is **not** published by default; to call it from a
-website on the host, add a local Compose override (see
-[Configuration](#configuration)) publishing
-`127.0.0.1:6484:6484` on the `uberdog` service — and keep it on
-localhost, as the signed-RPC notes in
-[configuration](configuration.md#website-server-status) explain.
+the RPC port is **not** published: it accepts commands from
+whitelisted hosts (see
+[configuration](configuration.md#website-server-status)), so it
+stays on the Compose network only, reachable by the servers
+themselves. A website that needs it should run on that network
+too, or behind the private-network setup described there.
 
 ## Where the data lives
 
@@ -104,10 +120,28 @@ and UberDOG containers, with the same layout
 
 `docker compose down` keeps the volume; recreating containers or
 rebuilding images does not touch it. To wipe the server and start
-fresh, run `docker compose down -v` (this deletes the volume —
-back up pirates you care about first, e.g. with
-`docker compose exec astron tar -cf - /data | tar -xf -` on a
-host with tar, or `docker run --rm -v pirates-online-classic_poc-data:/data -v "$PWD":/backup busybox tar -cf /backup/poc-data.tar /data`).
+fresh, run `docker compose down -v` (this deletes the volume).
+
+To back up, stop the database writers first so the tarball is a
+consistent snapshot, then archive the volume from a throwaway
+container (adjust the volume name to your project, e.g. with
+`docker volume ls`):
+
+```bash
+docker compose stop
+docker run --rm -v pirates-online-classic_poc-data:/data:ro \
+  -v "$PWD:/backup" debian:bookworm-slim \
+  tar -czf /backup/poc-data-backup.tar.gz -C /data .
+docker compose up -d
+```
+
+This procedure was verified: restoring the tarball into a scratch
+volume reproduced all 21 database/log files byte-for-byte
+(SHA-256). To restore for real, stop the stack, empty `/data`
+through a throwaway container (`rm -rf /data/*` in one), extract
+the tarball the same way, and `docker compose up -d`. Keep
+backups out of version control (`poc-data-backup.tar.gz` is
+git-ignored).
 
 Logs on stdout are capped (10 MB × 3 per service); the full event
 log is in `/data/logs` above.
@@ -163,15 +197,21 @@ docker compose down -v         # stop and delete all data
 ## Troubleshooting
 
 **The UberDOG or AI exits saying it cannot find the resources**
-: They cannot see `phase_2` under `/resources`. Clone
-`poc-resources` next to this repository, or set
-`POC_RESOURCES_PATH` in `.env` to where it is.
+: They cannot see `phase_2` under `/resources`, and their
+entrypoint refuses to start. The bind mount uses
+`create_host_path: false` so Compose will not silently invent an
+empty resources directory (Docker Desktop on Windows may still
+create the empty host folder; the entrypoint check is what
+guarantees a loud failure either way). Clone `poc-resources`
+next to this repository, or set `POC_RESOURCES_PATH` in `.env`
+to where it is.
 
 **The district list is empty in the client**
-: The AI must start after the UberDOG. Check the logs — the
-UberDOG should show `UberDOG ready!` and the AI
+: The AI starts only after the UberDOG answers its RPC ping, so
+this should not happen from a cold start. Check the logs anyway
+— the UberDOG should show `UberDOG ready!` and the AI
 `District (…) is now ready.` — and restart the AI
-(`docker compose restart ai`) if it registered too early.
+(`docker compose restart ai`) if needed.
 
 **Port 6667 is already in use on the host**
 : A native `astrond` is probably running. Stop it, or set
@@ -182,12 +222,13 @@ UberDOG should show `UberDOG ready!` and the AI
 : The server image contains a snapshot of this repository, so
 rebuild after editing code: `docker compose up -d --build`.
 
-**Astron restarted but the UberDOG/AI lost their connection**
-: Astron is the root of the stack; if it dies, its clients do not
-currently reconnect by themselves (the native supervisor in
-[deployment](deployment.md) restarts the whole stack for this
-reason). Bring the stack back with `docker compose restart`
-(no service name) or `docker compose up -d`.
+**Astron restarted but the UberDOG/AI look stuck**
+: Give it a minute: the entrypoint watchdog described above
+exits each Python server once its message-director connection
+has been gone ~30s, and Docker restarts it against the new
+Astron. To force it sooner, wait for Astron to be healthy
+(`docker compose ps`) and run
+`docker compose restart uberdog ai`.
 
 ## Limitations
 
