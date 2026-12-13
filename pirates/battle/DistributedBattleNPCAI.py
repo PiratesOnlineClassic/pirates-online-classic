@@ -283,14 +283,12 @@ class DistributedBattleNPCAI(PosHprBroadcasterAI, DistributedBattleAvatarAI):
         return ''
 
     def getTeamTalkPhrase(self):
-        if self.avatarType == AvatarTypes.Navy:
+        if self.avatarType.isA(AvatarTypes.Navy):
             return PLocalizer.getNavyTeamTalkPhrase()
-        elif self.avatarType == AvatarTypes.Undead:
+        elif self.avatarType.isA(AvatarTypes.Undead):
             return PLocalizer.getUndeadTeamTalkPhrase()
-        elif self.avatarType == AvatarTypes.TradingCo:
+        elif self.avatarType.isA(AvatarTypes.TradingCo):
             return PLocalizer.getEITCTeamTalkPhrase()
-        elif self.avatarType == AvatarTypes.EarthUndead:
-            return PLocalizer.getDavyJonesGuysTeamTalkPhrase()
 
         return ''
 

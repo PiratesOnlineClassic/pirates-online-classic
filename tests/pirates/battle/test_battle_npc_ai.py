@@ -1276,6 +1276,270 @@ class EnemyFightScenarioTests(unittest.TestCase):
         npc.b_setHp.assert_called()
 
 
+class EnemyGangUpTests(unittest.TestCase):
+    def setUp(self):
+        self.area = NodePath('area')
+        self.addCleanup(self.area.removeNode)
+        self.npcs = {}
+        self.battleMgr = SimpleNamespace(obeysPirateCode=Mock(return_value=True),
+            getModifiedExperienceGrade=Mock(return_value=EnemyGlobals.YELLOW))
+        self.air = SimpleNamespace(doId2do=self.npcs, battleMgr=self.battleMgr)
+        self.mgr = NPCFactionBattleMgrAI(self.air)
+        self.pirate = self.makePirate(10)
+
+    def makePirate(self, level):
+        return SimpleNamespace(doId=42, isNpc=False, getLevel=lambda: level,
+            getTeam=lambda: PiratesGlobals.PLAYER_TEAM, getDamagable=lambda: True, getImmortal=lambda: False)
+
+    def makeNPC(self, doId, x, avatarType=AvatarTypes.Clod, team=PiratesGlobals.UNDEAD_TEAM,
+            state='Idle', parentId=1, **attributes):
+        node = self.area.attachNewNode('npc-%d' % doId)
+        node.setX(x)
+        npc = SimpleNamespace(doId=doId, parentId=parentId, avatarType=avatarType, currentTarget=None,
+            aggroMode=EnemyGlobals.AGGRO_MODE_DEFAULT)
+        npc.state = state
+        npc.getTeam = lambda: team
+        npc.getHp = lambda: [100, False]
+        npc.isDeleted = lambda: False
+        npc.getParent = node.getParent
+        npc.getParentObj = lambda: self.area
+        npc.getPos = node.getPos
+        npc.gameFSM = SimpleNamespace(getCurrentOrNextState=lambda: npc.state, getUsableSkills=lambda: [1],
+            joinFight=Mock(side_effect=lambda target: self.engage(npc, target)))
+        for name, value in attributes.items():
+            setattr(npc, name, value)
+
+        self.npcs[doId] = npc
+        self.mgr.addNPC(npc)
+        return npc
+
+    def engage(self, npc, target):
+        npc.currentTarget = target
+        npc.state = 'Battle'
+
+    def makeCaller(self, **kwargs):
+        caller = self.makeNPC(1, 0, **kwargs)
+        self.engage(caller, self.pirate)
+        return caller
+
+    def callForHelp(self, caller, roll=0.0):
+        with patch('pirates.battle.NPCFactionBattleMgrAI.random.random', return_value=roll):
+            return [npc.doId for npc in self.mgr.callForHelp(caller, self.pirate)]
+
+    def test_idle_enemies_close_by_join_in(self):
+        caller = self.makeCaller()
+        self.makeNPC(2, EnemyGlobals.TEAM_AGGRO_RADIUS, avatarType=AvatarTypes.Sludge, state='Patrol')
+        self.makeNPC(3, -5, state='Walk')
+        self.makeNPC(4, EnemyGlobals.TEAM_AGGRO_RADIUS + 1)
+        self.assertEqual(self.callForHelp(caller), [3, 2])
+        self.npcs[2].gameFSM.joinFight.assert_called_once_with(self.pirate)
+
+    def test_each_of_them_only_sometimes_joins(self):
+        caller = self.makeCaller()
+        self.makeNPC(2, 5)
+        chance = EnemyGlobals.BASE_GANGUP_CHANCE / 100.0
+        self.assertEqual(self.callForHelp(caller, chance), [])
+        self.assertEqual(self.callForHelp(caller, chance - 0.01), [2])
+
+    def test_ganging_up_can_be_turned_off(self):
+        caller = self.makeCaller()
+        self.makeNPC(2, 5)
+        self.mgr.gangUpChance = 0
+        self.assertEqual(self.callForHelp(caller), [])
+
+    def test_the_weaker_the_pirate_the_fewer_come(self):
+        for level, expected in ((EnemyGlobals.NEWBIE_GANGUP_HELP_LEVEL, 0),
+                (EnemyGlobals.LOW_LEVEL_GANGUP_HELP_LEVEL, 1), (6, EnemyGlobals.GANGUP_LIMIT - 1)):
+            with self.subTest(level=level):
+                self.setUp()
+                self.pirate = self.makePirate(level)
+                caller = self.makeCaller()
+                for doId in range(2, 10):
+                    self.makeNPC(doId, doId)
+
+                self.assertEqual(len(self.callForHelp(caller)), expected)
+
+    def test_those_already_fighting_the_pirate_count_towards_the_limit(self):
+        caller = self.makeCaller()
+        for doId in range(2, 2 + EnemyGlobals.GANGUP_LIMIT - 1):
+            self.engage(self.makeNPC(doId, 40 + doId), self.pirate)
+
+        self.makeNPC(20, 5)
+        self.assertEqual(self.callForHelp(caller), [])
+
+    def test_only_free_enemies_of_the_same_kind_come(self):
+        caller = self.makeCaller()
+        self.makeNPC(2, 1, avatarType=AvatarTypes.Cadet, team=PiratesGlobals.NAVY_TEAM)
+        self.makeNPC(3, 1, avatarType=AvatarTypes.Crab)
+        self.makeNPC(4, 1, state='Battle')
+        self.makeNPC(5, 1, state='Ambush')
+        self.makeNPC(6, 1, state='BreakCombat')
+        self.makeNPC(7, 1, aggroMode=EnemyGlobals.AGGRO_MODE_NEVER)
+        self.makeNPC(8, 1, isStationary=lambda: True)
+        self.makeNPC(9, 1, parentId=2)
+        self.assertEqual(self.callForHelp(caller), [])
+
+    def test_beasts_only_answer_their_own_kind(self):
+        caller = self.makeCaller(avatarType=AvatarTypes.Crab)
+        self.makeNPC(2, 1, avatarType=AvatarTypes.Crab)
+        self.makeNPC(3, 1, avatarType=AvatarTypes.Alligator)
+        self.assertEqual(self.callForHelp(caller), [2])
+
+    def test_those_who_would_ignore_the_pirate_stay_out_of_it(self):
+        caller = self.makeCaller()
+        self.makeNPC(2, 1)
+        self.battleMgr.getModifiedExperienceGrade.return_value = EnemyGlobals.GREY
+        self.assertEqual(self.callForHelp(caller), [])
+
+    def makeFSM(self, npc):
+        fsm = EnemyCombatFSM.__new__(EnemyCombatFSM)
+        fsm.avatar = npc
+        fsm.air = SimpleNamespace(npcFactionBattleMgr=Mock())
+        return fsm
+
+    def test_a_fight_is_only_called_out_once(self):
+        fsm = self.makeFSM(SimpleNamespace(currentTarget=self.pirate))
+        manager = fsm.air.npcFactionBattleMgr
+        fsm.callForHelp()
+        fsm.callForHelp()
+        manager.callForHelp.assert_called_once_with(fsm.avatar, self.pirate)
+
+        fsm.resetCombat()
+        fsm.callForHelp()
+        self.assertEqual(manager.callForHelp.call_count, 2)
+
+    def test_rival_enemies_and_those_answering_a_call_do_not_call(self):
+        fsm = self.makeFSM(SimpleNamespace(currentTarget=SimpleNamespace(isNpc=True)))
+        fsm.callForHelp()
+        fsm.avatar.currentTarget = self.pirate
+        fsm.avatar.handleClientAggro = Mock()
+        fsm.joinFight(self.pirate)
+        fsm.callForHelp()
+        fsm.air.npcFactionBattleMgr.callForHelp.assert_not_called()
+        fsm.avatar.handleClientAggro.assert_called_once_with(self.pirate)
+
+    def test_enemies_ganging_up_now_and_then_crow_about_it(self):
+        fsm = self.makeFSM(SimpleNamespace(d_setChat=Mock(), getTeamTalkPhrase=lambda: 'We outnumber ye!'))
+        manager = fsm.air.npcFactionBattleMgr
+        roll = 'pirates.pirate.BattleNPCGameFSMAI.random.random'
+        manager.countGang.return_value = 1
+        with patch(roll, return_value=0.0):
+            fsm.teamTalk(self.pirate)
+
+        manager.countGang.return_value = 2
+        with patch(roll, return_value=EnemyGlobals.TEAMTALK_PROB / 100.0):
+            fsm.teamTalk(self.pirate)
+
+        fsm.avatar.d_setChat.assert_not_called()
+        with patch(roll, return_value=0.0):
+            fsm.teamTalk(self.pirate)
+
+        fsm.avatar.d_setChat.assert_called_once_with('We outnumber ye!')
+
+
+class EnemyGangUpScenarioTests(unittest.TestCase):
+    def test_setting_upon_one_enemy_brings_its_neighbour_but_not_the_whole_camp(self):
+        area = NodePath('area')
+        self.addCleanup(area.removeNode)
+
+        class Pirate(NodePath):
+            doId = 42
+            isNpc = False
+
+            def getParentObj(self):
+                return area
+
+            def getTeam(self):
+                return PiratesGlobals.PLAYER_TEAM
+
+            def getLevel(self):
+                return 10
+
+            def getDamagable(self):
+                return True
+
+            def getImmortal(self):
+                return False
+
+        pirate = Pirate('pirate')
+        pirate.reparentTo(area)
+        pirate.setX(-5)
+        air = SimpleNamespace(targetMgr=Mock(), doId2do={},
+            battleMgr=SimpleNamespace(obeysPirateCode=lambda *args: True,
+                getModifiedExperienceGrade=lambda *args: EnemyGlobals.YELLOW))
+        air.targetMgr.getAttackers.return_value = []
+        air.npcFactionBattleMgr = manager = NPCFactionBattleMgrAI(air)
+
+        class NPC(NodePath):
+            isNpc = True
+            avatarType = AvatarTypes.Clod
+            currentTarget = None
+            currentWeaponId = 0
+            isWeaponDrawn = False
+            parentId = 1
+            aggroMode = EnemyGlobals.AGGRO_MODE_DEFAULT
+
+            def __init__(self, doId, x):
+                NodePath.__init__(self, 'npc-%d' % doId)
+                self.doId = doId
+                self.reparentTo(area)
+                self.setX(x)
+                for name in ('d_setGameState', 'startLookAt', 'stopLookAt', 'd_setChat', 'b_setCurrentWeapon',
+                        'b_setAnimSet', 'kickPosHprBroadcast'):
+                    setattr(self, name, Mock())
+
+                self.gameFSM = BattleNPCGameFSMAI(air, self)
+                self.gameFSM.getUsableSkills = lambda: [InventoryType.CutlassSlash]
+
+            def getParentObj(self):
+                return area
+
+            def getTeam(self):
+                return PiratesGlobals.UNDEAD_TEAM
+
+            def getHp(self):
+                return [100, False]
+
+            def isDeleted(self):
+                return False
+
+            def getSkillEffectIds(self):
+                return []
+
+            def isTargetValid(self, candidate):
+                return candidate is pirate
+
+            def uniqueName(self, name):
+                return '%s-%s' % (name, self.doId)
+
+            taskName = uniqueName
+
+            def getSpawnNode(self):
+                return None
+
+            def b_setCurrentTarget(self, doId):
+                self.currentTarget = pirate if doId else None
+
+            def handleClientAggro(self, avatar):
+                self.b_setCurrentTarget(avatar.doId)
+                self.gameFSM.demand('Battle')
+
+        # the third stands near the second, out of earshot of the first
+        npcs = [NPC(987801, 0), NPC(987802, 12), NPC(987803, 24)]
+        for npc in npcs:
+            air.doId2do[npc.doId] = npc
+            manager.addNPC(npc)
+            self.addCleanup(npc.gameFSM.destroy)
+            npc.gameFSM.demand('Idle')
+
+        with patch('pirates.battle.NPCFactionBattleMgrAI.random.random', return_value=0.0):
+            npcs[0].handleClientAggro(pirate)
+
+        self.assertEqual([npc.gameFSM.state for npc in npcs], ['Battle', 'Battle', 'Idle'])
+        self.assertIs(npcs[1].currentTarget, pirate)
+        self.assertEqual(manager.countGang(pirate), 2)
+
+
 class EnemyChatterTests(unittest.TestCase):
     def makeNPC(self, avatarType):
         npc = DistributedBattleNPCAI.__new__(DistributedBattleNPCAI)
@@ -1290,6 +1554,7 @@ class EnemyChatterTests(unittest.TestCase):
                 (AvatarTypes.Clod, EnemyGlobals.SKELETON_TALK_PROB),
                 (AvatarTypes.FrenchUndeadA, EnemyGlobals.SKELETON_TALK_PROB)):
             npc = self.makeNPC(avatarType)
+            self.assertTrue(npc.getTeamTalkPhrase())
             for getPhrase in (npc.getAggroPhrase, npc.getTauntPhrase, npc.getBreakCombatPhrase):
                 with patch('pirates.battle.DistributedBattleNPCAI.random.random', return_value=(chance - 1) / 100.0):
                     self.assertTrue(getPhrase())

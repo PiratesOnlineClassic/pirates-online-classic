@@ -53,6 +53,9 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
     # whether we've had our say to the target we're fighting
     _hasTaunted = False
 
+    # whether this fight has already been called to the attention of those around us
+    _calledForHelp = False
+
     # idle enemies wander around their spawn node (at least this far) as well
     WantIdleWander = ConfigVariableBool('want-idle-enemy-wander', True)
     IdleWanderRadius = ConfigVariableDouble('idle-enemy-wander-radius', 6.0)
@@ -322,6 +325,7 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         self._nextAttackTime = 0.0
         self._skillReadyTimes = None
         self._hasTaunted = False
+        self._calledForHelp = False
 
     def getTaunter(self):
         # taunting an enemy pulls it's aggression (see PLocalizer.SkillDescriptions),
@@ -349,6 +353,30 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
             self.attuneTarget(taunter)
 
         return True
+
+    def callForHelp(self):
+        # as we get into a fight with a pirate, those around us may join in
+        target = self.avatar.currentTarget
+        manager = getattr(self.air, 'npcFactionBattleMgr', None)
+        if not manager or self._calledForHelp or getattr(target, 'isNpc', True):
+            return
+
+        self._calledForHelp = True
+        manager.callForHelp(self.avatar, target)
+
+    def joinFight(self, target):
+        # we're answering another's call, we don't call for help of our own
+        self._calledForHelp = True
+        self.avatar.handleClientAggro(target)
+
+    def teamTalk(self, target):
+        # enemies ganging up on a pirate now and then crow about it
+        manager = getattr(self.air, 'npcFactionBattleMgr', None)
+        if not manager or getattr(target, 'isNpc', True) or random.random() * 100.0 >= EnemyGlobals.TEAMTALK_PROB:
+            return
+
+        if manager.countGang(target) > 1:
+            self.avatar.d_setChat(self.avatar.getTeamTalkPhrase())
 
     def getNewAttackTarget(self):
         attackTargetDoId = self.air.targetMgr.findTargetableObject(self.avatar.doId)
@@ -476,6 +504,8 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         areaIdList = []
         timestamp = globalClockDelta.getRealNetworkTime(bits=16)
         self.avatar.useTargetedSkill(self.avatar, target, skillId, 0, areaIdList, timestamp, self.avatar.getPos(), 0)
+
+        self.teamTalk(target)
 
         # once the enemy has completed it's attack, select another
         # attack until this loop is broken...
@@ -782,6 +812,7 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         # start attacking our target
         self.beginAttackingTarget()
         self.__updateBattleStateTask = taskMgr.add(self.__updateBattleState, self.getUpdateBattleStateTaskName())
+        self.callForHelp()
 
     def exitBattle(self):
         if self.__updateBattleStateTask:
