@@ -108,7 +108,7 @@ class DistributedMast(DistributedShippart.DistributedShippart, DistributedDestru
         self.prop.projectileWeaponHit(skillId, ammoSkillId, skillResult, targetEffects, pos, normal, codes, attacker)
     
     def playDeath(self, index = None):
-        if self.prop.mastsState[index] == 0 and self.isGenerated():
+        if self.prop and self.prop.mastsState[index] == 0 and self.isGenerated():
             if index != None and self.prop:
                 self.prop.death(index)
 
@@ -119,7 +119,7 @@ class DistributedMast(DistributedShippart.DistributedShippart, DistributedDestru
                     self.prop.respawn(i)
     
     def setBreakAnim(self, index, animMultiplier = 1.0):
-        if self.prop.mastsState[index] == 0:
+        if self.prop and self.prop.mastsState[index] == 0:
             self.prop.setBreakAnim(index, animMultiplier)
     
     def loadStats(self):

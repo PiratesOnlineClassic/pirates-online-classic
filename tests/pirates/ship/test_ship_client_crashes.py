@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 from tests.pirates.pirate.test_player_pirate_ai import makePlayer  # noqa: F401
 from direct.distributed.RelatedObjectMgr import RelatedObjectMgr
-from panda3d.core import TextNode
+from panda3d.core import NodePath, TextNode
 from pirates.battle import WeaponGlobals
 from pirates.ship import ShipGlobals
 
@@ -17,6 +17,10 @@ with patch.object(builtins.loader, 'loadModel', MagicMock()), \
     from pirates.ship.DistributedShip import DistributedShip
     from pirates.ship.DistributedFormation import DistributedFormation
     from pirates.pvp.SiegeManager import SiegeManager
+    from pirates.ship.DistributedShip import CachedShipData
+    from pirates.shipparts.Sail import Sail
+    from pirates.shipparts.DistributedSail import DistributedSail
+    from pirates.shipparts.DistributedMast import DistributedMast
 
 
 class ShipBoardingMovieTests(unittest.TestCase):
@@ -82,6 +86,50 @@ class ShipBoardingMovieTests(unittest.TestCase):
         self.avatar.gameFSM.getCurrentOrNextState.return_value = 'ShipBoarding'
         self.ship.setMovie(ShipGlobals.SHIP_MOVIE_BOARD, 100, 200, 0, None)
         self.avatar.gameFSM.request.assert_not_called()
+
+
+class FlushedShipPartTests(unittest.TestCase):
+    # A ship is deleted (and it's models cached) before it's parts leave, the cache
+    # can then delete the models while a part is still receiving field updates.
+
+    def makeSail(self):
+        sail = Sail.__new__(Sail)
+        NodePath.__init__(sail, 'sail')
+        sail.cr = None
+        sail.sailTearSfx = ()
+        sail.sailFSM = Mock()
+        sail.SailAnimDict = {}
+        sail.sailActor = Mock()
+        sail.clearTargetableCollisions = Mock()
+        return sail
+
+    def flush(self, sails={}, masts={}):
+        CachedShipData(0, None, None, None, masts, sails, {}, None, None, None, None, None,
+                       None, None, None, None, None, None, None, None, None, Mock()).flush()
+
+    def test_sail_anim_state_after_the_cache_is_flushed(self):
+        part = DistributedSail.__new__(DistributedSail)
+        part.prop = self.makeSail()
+        self.flush(sails={0: {0: [part.prop, part]}})
+
+        part.setAnimState('Rolldown')
+        self.assertEqual(part.getAnimState(), 'Rolldown')
+        self.assertIsNone(part.prop)
+
+    def test_mast_break_after_the_cache_is_flushed(self):
+        part = DistributedMast.__new__(DistributedMast)
+        part.prop = Mock()
+        self.flush(masts={0: [part.prop, part]})
+
+        part.setBreakAnim(0, 1.0)
+        part.playDeath(0)
+        self.assertIsNone(part.prop)
+
+    def test_flush_leaves_a_part_that_has_a_new_model(self):
+        newProp = Mock()
+        part = SimpleNamespace(prop=newProp)
+        self.flush(masts={0: [Mock(), part]})
+        self.assertIs(part.prop, newProp)
 
 
 class ShipWakeTests(unittest.TestCase):
