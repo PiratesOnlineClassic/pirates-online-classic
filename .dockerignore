@@ -1,0 +1,18 @@
+# Keep the server image to the code it runs: no VCS, virtualenvs,
+# game resources (bind-mounted instead), or machine-local state.
+.git
+.github
+.venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.env
+config/personal.prc
+config/environ/local.env
+local/
+astron/databases/**
+astron/logs/**
+resources/
+screenshots/
+build/poc_client_files.py
+*.md
