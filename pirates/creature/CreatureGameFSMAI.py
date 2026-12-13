@@ -1,7 +1,4 @@
-import random
-
 from direct.directnotify.DirectNotifyGlobal import directNotify
-from direct.distributed.ClockDelta import globalClockDelta
 
 from pirates.pirate.BattleNPCGameFSMAI import BattleNPCGameFSMAI
 from pirates.battle import WeaponGlobals
@@ -35,34 +32,11 @@ class CreatureGameFSMAI(BattleNPCGameFSMAI):
         if not self.avatar.isStationary():
             return BattleNPCGameFSMAI._chooseNextAttack(self, task)
 
-        currentTarget = self.avatar.currentTarget
-        if not currentTarget:
+        self.switchToTaunter()
+        if not self.avatar.currentTarget:
             task.setDelay(WeaponGlobals.SHORT_DELAY)
             return task.again
 
-        # stunned creatures cannot attack until the stun wears off...
-        if WeaponGlobals.C_STUN in self.avatar.getSkillEffectIds():
-            task.setDelay(self.StunnedAttackDelay)
-            return task.again
-
-        # since we cannot move closer to our target, we can only use the skills
-        # that will actually reach it; if none do then just wait for the
-        # target to move back into our range...
-        skillList = self.getSkillsInRange(currentTarget, self.getUsableSkills())
-        if not skillList:
-            task.setDelay(WeaponGlobals.SHORT_DELAY)
-            return task.again
-
-        skillId = random.choice(skillList)
-
-        # enemy skills only hit our current target, see BattleNPCGameFSMAI._chooseNextAttack
-        areaIdList = []
-        timestamp = globalClockDelta.getRealNetworkTime(bits=16)
-        self.avatar.useTargetedSkill(self.avatar, currentTarget, skillId, 0, areaIdList, timestamp, self.avatar.getPos(), 0)
-
-        delay = WeaponGlobals.getAttackDelay(skillId)
-        delay += WeaponGlobals.getAttackDuration(skillId)
-        delay += self.getAttackDelayModdifier()
-
-        task.setDelay(delay)
-        return task.again
+        # since we cannot move closer to our target, only the skills that will
+        # actually reach it are used; we wait for it to come back into range...
+        return self._attackTarget(task, self.avatar.currentTarget)

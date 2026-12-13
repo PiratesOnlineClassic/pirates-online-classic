@@ -145,7 +145,7 @@ class CreatureFSMTests(unittest.TestCase):
         npc.air.battleMgr.getTargetInRange.return_value = False
         npc.gameFSM._chooseNextAttack(task)
         npc.useTargetedSkill.assert_not_called()
-        task.setDelay.assert_called_with(WeaponGlobals.SHORT_DELAY)
+        task.setDelay.assert_called_with(npc.gameFSM.AttackRetryDelay)
 
     def test_stunned_stationary_creature_waits_before_attacking(self):
         npc = makeCreature(DistributedCreatureAI, AvatarTypes.FlyTrap)
