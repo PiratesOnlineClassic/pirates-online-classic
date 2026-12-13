@@ -1276,6 +1276,35 @@ class EnemyFightScenarioTests(unittest.TestCase):
         npc.b_setHp.assert_called()
 
 
+class EnemyChatterTests(unittest.TestCase):
+    def makeNPC(self, avatarType):
+        npc = DistributedBattleNPCAI.__new__(DistributedBattleNPCAI)
+        npc.avatarType = avatarType
+        npc.sendUpdate = Mock()
+        return npc
+
+    def test_each_faction_speaks_up_as_often_as_it_is_given_to(self):
+        # the types enemies actually spawn as, not only their bare factions
+        for avatarType, chance in ((AvatarTypes.Cadet, EnemyGlobals.NAVY_TALK_PROB),
+                (AvatarTypes.Mercenary, EnemyGlobals.EITC_TALK_PROB),
+                (AvatarTypes.Clod, EnemyGlobals.SKELETON_TALK_PROB),
+                (AvatarTypes.FrenchUndeadA, EnemyGlobals.SKELETON_TALK_PROB)):
+            npc = self.makeNPC(avatarType)
+            for getPhrase in (npc.getAggroPhrase, npc.getTauntPhrase, npc.getBreakCombatPhrase):
+                with patch('pirates.battle.DistributedBattleNPCAI.random.random', return_value=(chance - 1) / 100.0):
+                    self.assertTrue(getPhrase())
+
+                with patch('pirates.battle.DistributedBattleNPCAI.random.random', return_value=chance / 100.0):
+                    self.assertEqual(getPhrase(), '')
+
+    def test_saying_nothing_is_not_sent(self):
+        npc = self.makeNPC(AvatarTypes.Navy)
+        npc.d_setChat('')
+        npc.sendUpdate.assert_not_called()
+        npc.d_setChat('Halt!')
+        npc.sendUpdate.assert_called_once_with('setChat', ['Halt!', 0])
+
+
 if __name__ == '__main__':
     unittest.main()
 

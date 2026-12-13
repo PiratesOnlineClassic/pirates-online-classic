@@ -1,3 +1,5 @@
+import random
+
 from direct.directnotify import DirectNotifyGlobal
 from direct.distributed.ClockDelta import globalClockDelta
 from direct.fsm.FSM import FSM
@@ -135,6 +137,10 @@ class DistributedBattleNPCAI(PosHprBroadcasterAI, DistributedBattleAvatarAI):
         return self.vehicleDoId
 
     def d_setChat(self, chatString, chatFlags=0):
+        # enemies with nothing to say (see wantsToTalk) stay quiet...
+        if not chatString:
+            return
+
         self.sendUpdate('setChat', [chatString, chatFlags])
 
     def setAnimSet(self, animSet):
@@ -225,39 +231,54 @@ class DistributedBattleNPCAI(PosHprBroadcasterAI, DistributedBattleAvatarAI):
     def stopLookAt(self):
         taskMgr.remove(self.getUpdateLookAtTaskName())
 
+    def getTalkChance(self):
+        if self.avatarType.isA(AvatarTypes.Navy):
+            return EnemyGlobals.NAVY_TALK_PROB
+        elif self.avatarType.isA(AvatarTypes.TradingCo):
+            return EnemyGlobals.EITC_TALK_PROB
+
+        return EnemyGlobals.SKELETON_TALK_PROB
+
+    def wantsToTalk(self):
+        # enemies don't speak up every time they get the chance
+        return random.random() * 100.0 < self.getTalkChance()
+
     def getAggroPhrase(self):
-        if self.avatarType == AvatarTypes.Navy:
+        if not self.wantsToTalk():
+            return ''
+
+        if self.avatarType.isA(AvatarTypes.Navy):
             return PLocalizer.getNavyAggroPhrase()
-        elif self.avatarType == AvatarTypes.Undead:
+        elif self.avatarType.isA(AvatarTypes.Undead):
             return PLocalizer.getUndeadAggroPhrase()
-        elif self.avatarType == AvatarTypes.TradingCo:
+        elif self.avatarType.isA(AvatarTypes.TradingCo):
             return PLocalizer.getEITCAggroPhrase()
-        elif self.avatarType == AvatarTypes.EarthUndead:
-            return PLocalizer.getDavyJonesGuysAggroPhrase()
 
         return ''
 
     def getBreakCombatPhrase(self):
-        if self.avatarType == AvatarTypes.Navy:
+        if not self.wantsToTalk():
+            return ''
+
+        if self.avatarType.isA(AvatarTypes.Navy):
             return PLocalizer.getNavyBreakCombatPhrase()
-        elif self.avatarType == AvatarTypes.Undead:
+        elif self.avatarType.isA(AvatarTypes.Undead):
             return PLocalizer.getUndeadBreakCombatPhrase()
-        elif self.avatarType == AvatarTypes.TradingCo:
+        elif self.avatarType.isA(AvatarTypes.TradingCo):
             return PLocalizer.getEITCBreakCombatPhrase()
-        elif self.avatarType == AvatarTypes.EarthUndead:
-            return PLocalizer.getDavyJonesGuysBreakCombatPhrase()
 
         return ''
 
     def getTauntPhrase(self):
-        if self.avatarType == AvatarTypes.Navy:
+        if not self.wantsToTalk():
+            return ''
+
+        if self.avatarType.isA(AvatarTypes.Navy):
             return PLocalizer.getNavyTauntPhrase()
-        elif self.avatarType == AvatarTypes.Undead:
+        elif self.avatarType.isA(AvatarTypes.Undead):
             return PLocalizer.getUndeadTauntPhrase()
-        elif self.avatarType == AvatarTypes.TradingCo:
+        elif self.avatarType.isA(AvatarTypes.TradingCo):
             return PLocalizer.getEITCTauntPhrase()
-        elif self.avatarType == AvatarTypes.EarthUndead:
-            return PLocalizer.getDavyJonesGuysTauntPhrase()
 
         return ''
 
