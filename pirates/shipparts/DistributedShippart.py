@@ -8,6 +8,9 @@ from pirates.piratesbase import PLocalizer
 class DistributedShippart(DistributedNode.DistributedNode):
     notify = directNotify.newCategory('DistributedShippart')
 
+    # a part is only generated once it's ship is, see OTPClientRepository.__doGenerate
+    requiresParentObj = True
+
     def __init__(self, cr):
         DistributedNode.DistributedNode.__init__(self, cr)
         self.dna = None

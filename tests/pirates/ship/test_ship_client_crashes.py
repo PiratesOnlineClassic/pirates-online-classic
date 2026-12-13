@@ -21,6 +21,10 @@ with patch.object(builtins.loader, 'loadModel', MagicMock()), \
     from pirates.shipparts.Sail import Sail
     from pirates.shipparts.DistributedSail import DistributedSail
     from pirates.shipparts.DistributedMast import DistributedMast
+    from pirates.shipparts.DistributedShippart import DistributedShippart
+    from pirates.battle.DistributedShipCannon import DistributedShipCannon
+    from pirates.battle.DistributedShipBroadside import DistributedShipBroadside
+    from pirates.shipparts.DistributedSteeringWheel import DistributedSteeringWheel
 
 
 class ShipBoardingMovieTests(unittest.TestCase):
@@ -130,6 +134,11 @@ class FlushedShipPartTests(unittest.TestCase):
         part = SimpleNamespace(prop=newProp)
         self.flush(masts={0: [Mock(), part]})
         self.assertIs(part.prop, newProp)
+
+    def test_every_ship_part_waits_for_its_ship(self):
+        for partClass in (DistributedShippart, DistributedSail, DistributedMast,
+                          DistributedShipCannon, DistributedShipBroadside, DistributedSteeringWheel):
+            self.assertTrue(partClass.requiresParentObj, partClass.__name__)
 
 
 class ShipWakeTests(unittest.TestCase):
