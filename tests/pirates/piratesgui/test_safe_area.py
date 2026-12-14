@@ -54,6 +54,23 @@ class SafeAreaTests(unittest.TestCase):
     def test_config_can_disable_on_ios(self):
         self.assertIsNone(self.install(makeBase(**{'want-safe-area': False})))
 
+    def test_android_uses_host_insets_and_no_ios_fallback(self):
+        base = makeBase()
+        safeArea = SafeArea.install(base, platform='android')
+        base.safeArea = safeArea
+        self.assertEqual(SafeArea.getBounds(base), (-2.1636, 2.1636, -1.0, 1.0))
+        safeArea.destroy()
+
+        base = makeBase()
+        base.androidSafeAreaFractions = lambda: (0.0, 0.05, 0.02, 0.05)
+        safeArea = SafeArea.install(base, platform='android')
+        base.safeArea = safeArea
+        left, right, bottom, top = SafeArea.getBounds(base)
+        self.assertAlmostEqual(left, -2.1636 + 0.05 * 4.3272, places=4)
+        self.assertAlmostEqual(right, 2.1636 - 0.05 * 4.3272, places=4)
+        self.assertAlmostEqual(bottom, -1 + 0.02 * 2, places=4)
+        safeArea.destroy()
+
     def test_fallback_insets_clear_notch_and_home_indicator(self):
         base = makeBase()
         self.install(base)
@@ -90,6 +107,7 @@ class SafeAreaTests(unittest.TestCase):
     def test_dialog_scale_only_on_ios(self):
         self.assertEqual(SafeArea.dialogScale('darwin'), 1.0)
         self.assertGreater(SafeArea.dialogScale('ios'), 1.0)
+        self.assertGreater(SafeArea.dialogScale('android'), 1.0)
 
 
 if __name__ == '__main__':

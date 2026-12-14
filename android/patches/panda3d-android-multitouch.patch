@@ -1,0 +1,196 @@
+diff --git a/panda/src/androiddisplay/androidGraphicsWindow.cxx b/panda/src/androiddisplay/androidGraphicsWindow.cxx
+index 3d66886..153f1c2 100644
+--- a/panda/src/androiddisplay/androidGraphicsWindow.cxx
++++ b/panda/src/androiddisplay/androidGraphicsWindow.cxx
+@@ -26,6 +26,9 @@
+ #include "throw_event.h"
+ #include "nativeWindowHandle.h"
+ 
++#include <cstdlib>
++#include <cstring>
++
+ #include "android_native_app_glue.h"
+ #include <android/window.h>
+ #include <android/log.h>
+@@ -56,6 +59,9 @@ AndroidGraphicsWindow(GraphicsEngine *engine, GraphicsPipe *pipe,
+   _egl_surface = 0;
+ 
+   _app = panda_android_app;
++  if (_app->activity != nullptr && _app->activity->internalDataPath != nullptr) {
++    setenv("POC_ANDROID_FILES_DIR", _app->activity->internalDataPath, 1);
++  }
+ 
+   PT(GraphicsWindowInputDevice) device = GraphicsWindowInputDevice::pointer_and_keyboard(this, "keyboard_mouse");
+   add_input_device(device);
+@@ -434,6 +440,7 @@ ns_handle_command(int32_t command) {
+       system_changed_properties(properties);
+       break;
+     case APP_CMD_TERM_WINDOW:
++      cancel_touches();
+       destroy_surface();
+       properties.set_minimized(true);
+       system_changed_properties(properties);
+@@ -452,14 +459,18 @@ ns_handle_command(int32_t command) {
+       system_changed_properties(properties);*/
+       break;
+     case APP_CMD_GAINED_FOCUS:
++      throw_event("poc-app-resume");
+       properties.set_foreground(true);
+       system_changed_properties(properties);
+       break;
+     case APP_CMD_LOST_FOCUS:
++      throw_event("poc-app-pause");
++      cancel_touches();
+       properties.set_foreground(false);
+       system_changed_properties(properties);
+       break;
+     case APP_CMD_DESTROY:
++      cancel_touches();
+       close_window();
+       properties.set_open(false);
+       system_changed_properties(properties);
+@@ -532,12 +543,69 @@ handle_key_event(const AInputEvent *event) {
+   return 1;
+ }
+ 
++/**
++ * Queues one touch contract event for the Python mobile controls.
++ */
++void AndroidGraphicsWindow::
++emit_touch_event(const char *phase, int32_t id, double x, double y) {
++  std::string name = "poc-touch-";
++  name += phase;
++  throw_event(name, id, x, y);
++}
++
++/**
++ * Updates one pointer from an Android MotionEvent and queues its phase.
++ */
++void AndroidGraphicsWindow::
++update_touch_event(const char *phase, const AInputEvent *event, int32_t index) {
++  int32_t tool = AMotionEvent_getToolType(event, index);
++  if (tool != AMOTION_EVENT_TOOL_TYPE_FINGER && tool != AMOTION_EVENT_TOOL_TYPE_STYLUS) {
++    return;
++  }
++  int32_t id = AMotionEvent_getPointerId(event, index);
++  if (strcmp(phase, "end") == 0 && _active_touches.find(id) == _active_touches.end()) {
++    return;
++  }
++  double x = AMotionEvent_getX(event, index) - _app->contentRect.left;
++  double y = AMotionEvent_getY(event, index) - _app->contentRect.top;
++  if (strcmp(phase, "begin") == 0 || strcmp(phase, "move") == 0) {
++    _active_touches[id] = std::make_pair(x, y);
++  }
++  emit_touch_event(phase, id, x, y);
++  if (strcmp(phase, "end") == 0 || strcmp(phase, "cancel") == 0) {
++    _active_touches.erase(id);
++  }
++}
++
++/**
++ * Cancels every active finger in deterministic ID order.
++ */
++void AndroidGraphicsWindow::
++cancel_touches() {
++  for (const auto &touch : _active_touches) {
++    emit_touch_event("cancel", touch.first, touch.second.first, touch.second.second);
++  }
++  _active_touches.clear();
++
++  // Release the primary touch emulated as mouse1, with the cursor outside the
++  // window so a focus-loss cancellation cannot click a held DirectGUI button.
++  if (_primary_pointer_down) {
++    double width = _app->window != nullptr ? ANativeWindow_getWidth(_app->window) : 1.0;
++    double height = _app->window != nullptr ? ANativeWindow_getHeight(_app->window) : 1.0;
++    _input->set_pointer_in_window(-width, -height);
++    _input->button_up(MouseButton::one());
++    _mouse_button_state &= ~AMOTION_EVENT_BUTTON_PRIMARY;
++    _primary_pointer_down = false;
++  }
++}
++
+ /**
+  * Processes a motion event.
+  */
+ int32_t AndroidGraphicsWindow::
+ handle_motion_event(const AInputEvent *event) {
+   int32_t action = AMotionEvent_getAction(event);
++  bool was_primary_pointer_down = _primary_pointer_down;
+   int32_t pointer_index = (action >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
+   action &= AMOTION_EVENT_ACTION_MASK;
+ 
+@@ -549,6 +617,43 @@ handle_motion_event(const AInputEvent *event) {
+     _primary_pointer_down = false;
+   }
+ 
++  // Android pointer indices are transient; pointer IDs remain stable for the
++  // lifetime of each finger. Preserve the native callback order in Panda's
++  // FIFO event queue, and report coordinates in the render surface's pixels.
++  int32_t pointer_count = AMotionEvent_getPointerCount(event);
++  switch (action) {
++    case AMOTION_EVENT_ACTION_DOWN:
++    case AMOTION_EVENT_ACTION_POINTER_DOWN:
++      update_touch_event("begin", event, pointer_index);
++      break;
++    case AMOTION_EVENT_ACTION_MOVE:
++      for (int32_t i = 0; i < pointer_count; ++i) {
++        int32_t id = AMotionEvent_getPointerId(event, i);
++        if (_active_touches.find(id) != _active_touches.end()) {
++          update_touch_event("move", event, i);
++        }
++      }
++      break;
++    case AMOTION_EVENT_ACTION_UP:
++    case AMOTION_EVENT_ACTION_POINTER_UP:
++      update_touch_event("end", event, pointer_index);
++      break;
++    case AMOTION_EVENT_ACTION_CANCEL:
++      for (int32_t i = 0; i < pointer_count; ++i) {
++        int32_t id = AMotionEvent_getPointerId(event, i);
++        if (_active_touches.find(id) != _active_touches.end()) {
++          update_touch_event("cancel", event, i);
++        }
++      }
++      cancel_touches();
++      if (was_primary_pointer_down) {
++        double width = _app->window != nullptr ? ANativeWindow_getWidth(_app->window) : 1.0;
++        double height = _app->window != nullptr ? ANativeWindow_getHeight(_app->window) : 1.0;
++        _input->set_pointer_in_window(-width, -height);
++      }
++      break;
++  }
++
+   int32_t button_state = AMotionEvent_getButtonState(event);
+ 
+   // Emulate mouse click; as long as the primary pointer is held down,
+diff --git a/panda/src/androiddisplay/androidGraphicsWindow.h b/panda/src/androiddisplay/androidGraphicsWindow.h
+index 0493434..f16d900 100644
+--- a/panda/src/androiddisplay/androidGraphicsWindow.h
++++ b/panda/src/androiddisplay/androidGraphicsWindow.h
+@@ -24,6 +24,8 @@
+ #include <android/input.h>
+ #include <android/native_activity.h>
+ #include <android/rect.h>
++#include <map>
++#include <utility>
+ 
+ struct android_app;
+ 
+@@ -62,6 +64,9 @@ private:
+   void ns_handle_command(int32_t command);
+   int32_t handle_key_event(const AInputEvent *event);
+   int32_t handle_motion_event(const AInputEvent *event);
++  void emit_touch_event(const char *phase, int32_t id, double x, double y);
++  void update_touch_event(const char *phase, const AInputEvent *event, int32_t index);
++  void cancel_touches();
+ 
+   ButtonHandle map_button(int32_t keycode);
+ 
+@@ -73,6 +78,7 @@ private:
+ 
+   bool _primary_pointer_down;
+   int32_t _mouse_button_state;
++  std::map<int32_t, std::pair<double, double>> _active_touches;
+ 
+   GraphicsWindowInputDevice *_input;
+ 

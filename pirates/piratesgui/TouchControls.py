@@ -1,5 +1,4 @@
 import math
-import sys
 
 from direct.gui import DirectGuiGlobals as DGG
 from direct.gui.DirectGui import DirectFrame
@@ -11,12 +10,11 @@ from direct.showbase.PythonUtil import reduceAngle
 from panda3d.core import (ClockObject, Geom, GeomNode, GeomTriangles, GeomVertexData,
                           GeomVertexFormat, GeomVertexWriter, NodePath, PGItem,
                           TextNode, TransparencyAttrib)
+from pirates.piratesgui import MobilePlatform
 
 
 def shouldEnableTouchControls(config, platform=None):
-    if platform is None:
-        platform = sys.platform
-    return platform == 'ios' and config.GetBool('want-touch-controls', True)
+    return MobilePlatform.isMobile(platform) and config.GetBool('want-touch-controls', True)
 
 
 def _disc():

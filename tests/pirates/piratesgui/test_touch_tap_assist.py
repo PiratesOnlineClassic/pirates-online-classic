@@ -202,6 +202,8 @@ class TouchTapAssistTests(unittest.TestCase):
         self.assertIsNotNone(assist)
         sorts = sorted(call.kwargs['sort'] for call in showBase.taskMgr.add.call_args_list)
         self.assertEqual(sorts, [-51, -49])
+        assist = TouchTapAssist.install(showBase, platform='android')
+        self.assertIsNotNone(assist)
 
 
 if __name__ == '__main__':

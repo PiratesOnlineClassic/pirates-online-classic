@@ -1,0 +1,15 @@
+# Current upstream Android renderer smoke inputs. Update only after rebuilding
+# and revalidating the complete runtime. These are public redistributable tools.
+python-host=3.13.15
+panda3d-host=1.11.0.dev4085+shaderpipeline.388
+panda3d-host-wheel-sha256=5d254d4d9005a41e493c85d765e00e4c25481b1265797d98148b17a5fdb7e10c
+setuptools=84.2.1
+protobuf=7.37.0
+panda3d-android-wheel=https://rdb.name/panda3d-1.11.0-cp313-cp313-android_arm64.whl
+panda3d-android-wheel-sha256=7c72074c16224c1a9f3de8bdca10388ef5d573ae9b8bf368588d4bea1319fc03
+android-sdk-platform=36
+android-build-tools=36.0.0
+android-ndk=29.0.14206865
+bundletool=1.18.3
+bundletool-sha256=a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29
+jdk=17

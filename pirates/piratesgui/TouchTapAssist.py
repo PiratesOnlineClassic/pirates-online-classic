@@ -16,11 +16,11 @@ changed, and the offset is removed right after dataLoop.
 """
 
 import math
-import sys
 
 from direct.directnotify import DirectNotifyGlobal
 from direct.gui.DirectGuiBase import DirectGuiWidget
 from panda3d.core import LVecBase4, PGButton, PGEntry, Point3
+from pirates.piratesgui import MobilePlatform
 
 CLICKABLE_ITEMS = (PGButton, PGEntry)
 # Probe points are pulled this far inside an item so they are not lost to
@@ -29,9 +29,7 @@ EDGE_INSET = 1e-4
 
 
 def shouldEnableTouchTapAssist(config, platform=None):
-    if platform is None:
-        platform = sys.platform
-    return platform == 'ios' and config.GetBool('want-touch-tap-assist', True)
+    return MobilePlatform.isMobile(platform) and config.GetBool('want-touch-tap-assist', True)
 
 
 def install(showBase, platform=None):

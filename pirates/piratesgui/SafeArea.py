@@ -6,9 +6,8 @@ to them avoids the notch and the home indicator. Their unscaled ``Ns`` twins
 keep the raw screen edges for full-bleed overlays. Desktop is unchanged.
 """
 
-import sys
-
 from direct.showbase.DirectObject import DirectObject
+from pirates.piratesgui import MobilePlatform
 
 # Landscape iPhone 12 Pro Max (926x428 pt) safe-area insets as
 # (top, left, bottom, right) points, used when UIKit cannot report them.
@@ -30,15 +29,11 @@ ANCHORS = (
 
 
 def isEnabled(config, platform=None):
-    if platform is None:
-        platform = sys.platform
-    return platform == 'ios' and config.GetBool('want-safe-area', True)
+    return MobilePlatform.isMobile(platform) and config.GetBool('want-safe-area', True)
 
 
 def dialogScale(platform=None):
-    if platform is None:
-        platform = sys.platform
-    return TOUCH_DIALOG_SCALE if platform == 'ios' else 1.0
+    return TOUCH_DIALOG_SCALE if MobilePlatform.isMobile(platform) else 1.0
 
 
 def fallbackFractions(aspectRatio):
@@ -58,6 +53,17 @@ def hostFractions():
         return None
 
 
+def androidFractions(base=None):
+    """Read the WindowInsets fractions published by the Android host bridge."""
+    if base is None:
+        import builtins
+        base = builtins.base
+    provider = getattr(base, 'androidSafeAreaFractions', None)
+    if callable(provider):
+        return provider()
+    return None
+
+
 def getBounds(base=None):
     """(left, right, bottom, top) of the usable aspect2d area."""
     if base is None:
@@ -69,18 +75,22 @@ def getBounds(base=None):
     return (base.a2dLeft, base.a2dRight, base.a2dBottom, base.a2dTop)
 
 
-def install(base, platform=None, provider=hostFractions):
+def install(base, platform=None, provider=None):
     if not isEnabled(base.config, platform):
         return None
-    return SafeArea(base, provider)
+    if provider is None:
+        provider = ((lambda: androidFractions(base)) if MobilePlatform.isAndroid(platform)
+                    else hostFractions)
+    return SafeArea(base, provider, platform)
 
 
 class SafeArea(DirectObject):
 
-    def __init__(self, base, provider=hostFractions):
+    def __init__(self, base, provider=hostFractions, platform=None):
         DirectObject.__init__(self)
         self.base = base
         self.provider = provider
+        self.platform = platform
         self.insets = (0.0, 0.0, 0.0, 0.0)
         self.bounds = (base.a2dLeft, base.a2dRight, base.a2dBottom, base.a2dTop)
         # ShowBase only repositions the anchors when the aspect ratio changes;
@@ -98,7 +108,8 @@ class SafeArea(DirectObject):
         height = base.a2dTop - base.a2dBottom
         fractions = self.provider()
         if fractions is None:
-            fractions = fallbackFractions(width / height)
+            fractions = ((0.0, 0.0, 0.0, 0.0) if MobilePlatform.isAndroid(self.platform)
+                         else fallbackFractions(width / height))
         top, left, bottom, right = [max(0.0, fraction) for fraction in fractions]
         self.insets = (top * height, left * width, bottom * height, right * width)
         safeLeft = base.a2dLeft + self.insets[1]

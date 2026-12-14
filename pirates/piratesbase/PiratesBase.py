@@ -19,6 +19,7 @@ from pirates.piratesbase import PLocalizer
 from pirates.piratesgui.GameOptions import Options
 from pirates.piratesgui import PiratesGuiGlobals
 from pirates.piratesgui import SafeArea
+from pirates.piratesgui import MobilePlatform
 from pirates.shipparts import TextureFlattenManager
 from pirates.piratesbase import PiratesAmbientManager
 from pirates.piratesgui import ScreenshotViewer
@@ -124,14 +125,14 @@ class PiratesBase(OTPBase):
         
         options.automaticGrapghicsApiSelection(base.pipe)
         # Desktop GPU recommendations turn off the GLES2 shaders used for sky and water.
-        if use_recommended_options and sys.platform != 'ios':
+        if use_recommended_options and not MobilePlatform.isMobile():
             options.recommendedOptions(base.pipe, False)
             options.log('Recommended Game Options')
-        if sys.platform == 'ios':
+        if MobilePlatform.isMobile():
             options.shader = 1
-            # The projected shadow buffer is incomplete on GLES2 and blackens the ground.
+            # The projected shadow buffer is incomplete on mobile GLES2 and blackens the ground.
             options.shadow = 0
-            loadPrcFileData('ios-shadows', 'want-avatar-shadows 0')
+            loadPrcFileData('mobile-shadows', 'want-avatar-shadows 0')
             options.runtime()
         
         overwrite_options = True

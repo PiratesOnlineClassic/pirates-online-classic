@@ -678,12 +678,14 @@ class TouchControlsTests(unittest.TestCase):
         controls.destroy()
         self.assertTrue(catcher.destroyed)
 
-    def test_enabled_by_default_only_on_ios_and_can_be_disabled(self):
+    def test_enabled_by_default_on_mobile_and_can_be_disabled(self):
         config = SimpleNamespace(GetBool=lambda key, default: default)
         self.assertTrue(TouchControls.shouldEnableTouchControls(config, 'ios'))
+        self.assertTrue(TouchControls.shouldEnableTouchControls(config, 'android'))
         self.assertFalse(TouchControls.shouldEnableTouchControls(config, 'darwin'))
         disabled = SimpleNamespace(GetBool=lambda key, default: False)
         self.assertFalse(TouchControls.shouldEnableTouchControls(disabled, 'ios'))
+        self.assertFalse(TouchControls.shouldEnableTouchControls(disabled, 'android'))
 
 
 if __name__ == '__main__':

@@ -26,6 +26,26 @@ class GameOptionsPathsTests(unittest.TestCase):
             with open(path) as options_file:
                 self.assertEqual(options_file.read(), 'settings')
 
+    def test_android_options_use_application_private_storage(self):
+        with tempfile.TemporaryDirectory() as private_dir:
+            path = prepare_options_file_path(
+                'game_options.txt', platform='android', home=private_dir)
+            self.assertEqual(path, os.path.join(
+                private_dir, 'PiratesOnlineClassic', 'game_options.txt'))
+            self.assertTrue(os.path.isdir(os.path.dirname(path)))
+
+    def test_android_requires_private_storage_for_game_options(self):
+        for private_dir in ('', 'relative-dir'):
+            with self.subTest(private_dir=private_dir), self.assertRaises(OSError):
+                options_file_path('game_options.txt', platform='android', home=private_dir)
+
+    def test_android_default_uses_private_dir_environment(self):
+        with tempfile.TemporaryDirectory() as private_dir, \
+                mock.patch.dict(os.environ, {'POC_ANDROID_FILES_DIR': private_dir}):
+            self.assertEqual(options_file_path('game_options.txt', platform='android'),
+                             os.path.join(private_dir, 'PiratesOnlineClassic',
+                                          'game_options.txt'))
+
     def test_ios_maps_all_recovery_files_out_of_the_bundle(self):
         with tempfile.TemporaryDirectory() as home:
             for filename in ('game_options.txt', 'last_working_options.txt',
@@ -48,7 +68,7 @@ class GameOptionsPathsTests(unittest.TestCase):
 
     def test_platform_defaults_to_sys_platform_and_home_environment(self):
         with tempfile.TemporaryDirectory() as home:
-            with mock.patch.object(GameOptionsPaths.sys, 'platform', 'ios'), \
+            with mock.patch.object(GameOptionsPaths.MobilePlatform.sys, 'platform', 'ios'), \
                     mock.patch.dict(os.environ, {'HOME': home}):
                 self.assertEqual(
                     options_file_path('game_options.txt'),
