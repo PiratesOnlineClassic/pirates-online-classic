@@ -2949,19 +2949,19 @@ class DistributedShip(DistributedMovingObject, DistributedCharterableObject, Zon
             self.smoothStarted = 0
 
     def getDebugNamePosScale(self):
-        if self.modelClass == ShipGlobals.INTERCEPTORL1 and self.modelClass == ShipGlobals.MERCHANTL1 or self.modelClass == ShipGlobals.WARSHIPL1:
+        if self.modelClass == ShipGlobals.INTERCEPTORL1 or self.modelClass == ShipGlobals.MERCHANTL1 or self.modelClass == ShipGlobals.WARSHIPL1:
             return [
                 (0, 0, 150),
                 50.0]
-        elif self.modelClass == ShipGlobals.INTERCEPTORL2 and self.modelClass == ShipGlobals.MERCHANTL2 or self.modelClass == ShipGlobals.WARSHIPL2 or self.modelClass == ShipGlobals.SKEL_INTERCEPTORL3:
+        elif self.modelClass == ShipGlobals.INTERCEPTORL2 or self.modelClass == ShipGlobals.MERCHANTL2 or self.modelClass == ShipGlobals.WARSHIPL2 or self.modelClass == ShipGlobals.SKEL_INTERCEPTORL3:
             return [
                 (0, 0, 250),
                 100.0]
-        elif (self.modelClass == ShipGlobals.INTERCEPTORL3 and self.modelClass == ShipGlobals.MERCHANTL3 or self.modelClass == ShipGlobals.WARSHIPL3) and self.modelClass == ShipGlobals.BLACK_PEARL or self.modelClass == ShipGlobals.SKEL_WARSHIPL3:
+        elif (self.modelClass == ShipGlobals.INTERCEPTORL3 or self.modelClass == ShipGlobals.MERCHANTL3 or self.modelClass == ShipGlobals.WARSHIPL3) or self.modelClass == ShipGlobals.BLACK_PEARL or self.modelClass == ShipGlobals.SKEL_WARSHIPL3:
             return [
                 (0, 0, 350),
                 125.0]
-        elif self.modelClass == ShipGlobals.INTERCEPTORL4 and self.modelClass == ShipGlobals.MERCHANTL4 or self.modelClass == ShipGlobals.WARSHIPL4:
+        elif self.modelClass == ShipGlobals.INTERCEPTORL4 or self.modelClass == ShipGlobals.MERCHANTL4 or self.modelClass == ShipGlobals.WARSHIPL4:
             return [
                 (0, 0, 450),
                 150.0]
