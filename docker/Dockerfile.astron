@@ -1,0 +1,58 @@
+# Astron (https://github.com/PiratesOnlineClassic/Astron), built from a
+# pinned revision so `docker compose up --build` is reproducible. Bump
+# ASTRON_REVISION deliberately, like updating the binary by hand.
+ARG ASTRON_REVISION=d42920ffa67f1db5648bc78ce43f8342bdc3d618
+ARG ASTRON_REPOSITORY=https://github.com/PiratesOnlineClassic/Astron.git
+
+FROM debian:bookworm-slim AS build
+ARG ASTRON_REVISION
+ARG ASTRON_REPOSITORY
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+        ca-certificates cmake g++ git make libboost-all-dev libssl-dev libyaml-cpp-dev \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+RUN git clone --quiet "$ASTRON_REPOSITORY" . \
+ && git checkout --quiet "$ASTRON_REVISION" \
+ && test "$(git rev-parse HEAD)" = "$ASTRON_REVISION"
+# -Wno-error=maybe-uninitialized: the pinned Astron trips this
+# specific warning (but not the general -Werror Astron sets) on
+# modern GCC, in Logger.cpp's severity-name selection.
+RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_CXX_FLAGS="-Wno-error=maybe-uninitialized" \
+ && cmake --build build --parallel
+
+FROM debian:bookworm-slim AS runtime
+# Boost and yaml-cpp link statically (see Astron's CMakeLists.txt); only
+# OpenSSL is needed at runtime.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libssl3 \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --uid 10001 --user-group --create-home poc
+COPY --from=build /src/build/astrond /usr/local/bin/astrond
+COPY astron/config/ /app/astron/config/
+COPY astron/dclass/ /app/astron/dclass/
+COPY docker/astron-healthcheck.sh /usr/local/bin/
+# Generate the container copy of the config the same way
+# deploy/linux/poc-server.sh generates astrond.runtime.yml natively:
+# internal services listen on all interfaces (reachable only on the
+# Compose network; only 6667 is published, to localhost), while the
+# YAML database and event logs go to the persistent /data volume.
+RUN sed -e 's|bind: 127.0.0.1:7199|bind: 0.0.0.0:7199|' \
+        -e 's|bind: 127.0.0.1:7197|bind: 0.0.0.0:7197|' \
+        -e 's|directory: ../databases/astrondb|directory: /data/astrondb|' \
+        -e 's|output: ../logs/|output: /data/logs/|' \
+        /app/astron/config/astrond.yml > /app/astron/config/astrond.runtime.yml \
+ && grep -q 'bind: 0.0.0.0:7199' /app/astron/config/astrond.runtime.yml \
+ && grep -q 'bind: 0.0.0.0:7197' /app/astron/config/astrond.runtime.yml \
+ && grep -q 'directory: /data/astrondb' /app/astron/config/astrond.runtime.yml \
+ && grep -q 'output: /data/logs/' /app/astron/config/astrond.runtime.yml \
+ && mkdir -p /data/astrondb /data/logs \
+ && chown -R poc:poc /app /data \
+ && chmod +x /usr/local/bin/astron-healthcheck.sh
+USER poc
+WORKDIR /app/astron
+EXPOSE 6667
+CMD ["astrond", "--loglevel", "info", "config/astrond.runtime.yml"]
+HEALTHCHECK --interval=10s --timeout=3s --retries=18 --start-period=5s \
+    CMD ["/usr/local/bin/astron-healthcheck.sh"]

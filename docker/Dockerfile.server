@@ -1,0 +1,20 @@
+# Shared image for the UberDOG and the AI: both are the same Python
+# codebase (pirates.*ServiceStart), differing only in the command
+# Compose gives them. The game resources are not copied in; Compose
+# bind-mounts the sibling ../resources directory read-only (see
+# docker-compose.yml), which is where config/dev.prc already points
+# model-path (../resources relative to the repository root).
+FROM python:3.11-slim-bookworm
+ENV PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+RUN useradd --uid 10001 --user-group --create-home poc
+WORKDIR /app
+COPY requirements.txt .
+RUN python -m pip install -r requirements.txt
+COPY . .
+RUN mkdir -p /app/local \
+ && chown -R poc:poc /app \
+ && chmod +x docker/entrypoint.sh
+USER poc
+ENTRYPOINT ["docker/entrypoint.sh"]
+CMD ["python", "-m", "pirates.uberdog.ServiceStart"]

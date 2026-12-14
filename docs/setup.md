@@ -155,6 +155,14 @@ address and you open port 6667. Everything else stays local.
 To wipe the server and start fresh, stop everything and empty those
 directories. Keep a copy first if there are pirates you care about.
 
+## Docker alternative
+
+If you would rather not build Astron or install the server
+Python packages by hand, [Docker](docker.md) runs Astron, the
+UberDOG and the AI in containers while the client stays native:
+`docker compose up -d --build`, then play against
+`127.0.0.1:6667` as usual.
+
 ## Next steps
 
 - [Playing](playing.md): the tutorial, the opening quests, ships.

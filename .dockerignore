@@ -1,0 +1,47 @@
+# Keep the server image to the code it runs: no VCS, virtualenvs,
+# agent/tool state, build output, caches, generated client
+# settings, machine-local databases or config, or game resources
+# (bind-mounted instead).
+.git
+.github
+.venv
+.venv*/
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+.mypy_cache/
+.pytest_cache/
+**/__pycache__
+*.py[cod]
+*.egg-info/
+.claude/
+.cursor/
+.vscode/
+.idea/
+.env
+docker-compose.override.yml
+docker-compose.local.yml
+config/personal.prc
+config/environ/local.env
+**/game_options.txt
+**/p_working_options.txt
+**/last_working_options.txt
+local/
+cache/
+poc-data-backup.tar.gz
+*.tar.gz
+*.tar
+*.log
+astron/databases/**
+astron/logs/**
+resources/
+screenshots/
+build/*
+!build/*.py
+!build/*.md
+!build/*.prc
+!build/*.env
+!build/icons/
+*.md

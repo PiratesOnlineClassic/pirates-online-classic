@@ -1,0 +1,131 @@
+# Development backend: Astron, the UberDOG and one AI district in
+# containers, with the game client running natively on the host
+# against 127.0.0.1:6667. See docs/docker.md.
+#
+#   docker compose up -d --build
+#   docker compose logs -f
+#   docker compose down
+#
+# Startup order follows deploy/linux/poc-server.sh: the UberDOG
+# starts once Astron is accepting connections, and the AI only
+# once the UberDOG's RPC server answers a ping (it starts after
+# the UberDOG's global services are up). Only the client-agent
+# port is published, bound to localhost; everything else stays on
+# the Compose network. No platform is pinned: images build for
+# the host architecture (ARM64 or AMD64).
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  astron:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.astron
+    <<: *hardening
+    logging: *logging
+    restart: unless-stopped
+    stop_grace_period: 20s
+    ports:
+      - "127.0.0.1:${POC_CLIENT_PORT:-6667}:6667"
+    volumes:
+      - poc-data:/data
+
+  uberdog:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.server
+    <<: *hardening
+    logging: *logging
+    restart: unless-stopped
+    stop_grace_period: 20s
+    depends_on:
+      astron:
+        condition: service_healthy
+    environment:
+      POC_REQUIRE_RESOURCES: "1"
+    volumes:
+      - poc-data:/data
+      - type: bind
+        source: "${POC_RESOURCES_PATH:-../resources}"
+        target: /resources
+        read_only: true
+        bind:
+          create_host_path: false
+    command:
+      - python
+      - -m
+      - pirates.uberdog.ServiceStart
+      - --base-channel
+      - "1000000"
+      - --max-channels
+      - "999999"
+      - --stateserver
+      - "10000"
+      - --astron-ip
+      - astron:7199
+      - --eventlogger-ip
+      - astron:7197
+      - config/general.prc
+      - config/dev.prc
+      - config/server.prc
+      - docker/data.prc
+    healthcheck:
+      test: ["CMD", "python", "docker/healthcheck.py"]
+      interval: 5s
+      timeout: 5s
+      retries: 36
+      start_period: 10s
+
+  ai:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.server
+    <<: *hardening
+    logging: *logging
+    restart: unless-stopped
+    stop_grace_period: 20s
+    depends_on:
+      uberdog:
+        condition: service_healthy
+    environment:
+      POC_REQUIRE_RESOURCES: "1"
+    volumes:
+      - type: bind
+        source: "${POC_RESOURCES_PATH:-../resources}"
+        target: /resources
+        read_only: true
+        bind:
+          create_host_path: false
+    command:
+      - python
+      - -m
+      - pirates.ai.ServiceStart
+      - --base-channel
+      - "401000000"
+      - --max-channels
+      - "999999"
+      - --stateserver
+      - "10000"
+      - --astron-ip
+      - astron:7199
+      - --eventlogger-ip
+      - astron:7197
+      - --district-name
+      - "${POC_DISTRICT_NAME:-Abassa}"
+      - config/general.prc
+      - config/dev.prc
+      - config/server.prc
+
+volumes:
+  # Astron's YAML database and logs, and the UberDOG's semidbm
+  # stores - the same layout deploy/linux/poc-server.sh keeps in
+  # its data directory. Survives `docker compose down` and image
+  # rebuilds; `docker compose down -v` wipes it.
+  poc-data:

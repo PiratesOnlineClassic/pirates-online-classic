@@ -98,6 +98,7 @@ Quick tips:
 | | |
 |---|---|
 | [Setup](docs/setup.md) | Installing, building Astron, starting the servers, ports, where data lives |
+| [Docker](docs/docker.md) | The same backend in Docker Compose, with the client running natively |
 | [Playing](docs/playing.md) | Controls, the tutorial, the opening quests, ships |
 | [Deployment](docs/deployment.md) | Running a Linux server that starts at boot, restarts after crashes or errors, and deploys new commits |
 | [Configuration](docs/configuration.md) | `config/personal.prc` and the settings worth knowing |
