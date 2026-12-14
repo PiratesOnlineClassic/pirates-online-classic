@@ -504,7 +504,7 @@ class AvatarChooser(StateData, DirectObject):
             self.av.setH(h)
     
     def __handleArrowUp(self):
-        if self.gameOptions and not self.gameOptions.isHidden():
+        if self.gameOptions is not None and not self.gameOptions.isHidden():
             return
         
         sub = self.choice[0]
@@ -536,7 +536,7 @@ class AvatarChooser(StateData, DirectObject):
             self.__handleHighlight(sub, slot)
 
     def __handleArrowDown(self):
-        if self.gameOptions and not self.gameOptions.isHidden():
+        if self.gameOptions is not None and not self.gameOptions.isHidden():
             return
         
         sub = self.choice[0]

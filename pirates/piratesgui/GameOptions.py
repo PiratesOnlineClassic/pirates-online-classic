@@ -4942,6 +4942,13 @@ class GameOptions(BorderFrame):
     def update(self):
         self.options.options_to_config()
 
+    def __bool__(self):
+        # With the simple options GUI the NodePath base is never constructed,
+        # so NodePath truthiness would raise; the facade itself is always valid.
+        if getattr(self, 'gui', None) is not None:
+            return True
+        return NodePath.__bool__(self)
+
     def isHidden(self):
         if self.gui:
             return self.gui.isHidden()
@@ -5277,15 +5284,6 @@ class GameOptions(BorderFrame):
                 value = 1.0
 
             config_variable.setValue(value)
-
-    def updateShipVisibility(self):
-        if self.enable_ship_visibility:
-            if self.options.ocean_visibility == 0:
-                self.off_ship_vis_button_function()
-            elif self.options.ocean_visibility == 1:
-                self.low_ship_vis_button_function()
-            elif self.options.ocean_visibility == 2:
-                self.high_ship_vis_button_function()
 
     def __loadFeedbackPanel(self):
         from pirates.piratesgui import FeedbackPanel

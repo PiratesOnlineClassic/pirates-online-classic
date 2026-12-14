@@ -266,12 +266,7 @@ class DistributedGAInterior(DistributedGameArea.DistributedGameArea, Distributed
             self.openDoorIval.append(LerpHprInterval(doorRight, self.tOpen, Vec3(90, 0, 0)))
             self.closeDoorIval.append(LerpHprInterval(doorRight, self.tOpen, Vec3(0, 0, 0)))
         
-        doorLocator = self.find(self.doorLocatorStr)
-        if doorLocator.isEmpty():
-            doorLocator = self.find(self.doorLeftStr)
-            if doorLocator.isEmpty():
-                doorLocator = self.find(self.doorRightStr)
-
+        doorLocator = self._findDoorLocator(doorIndex)
         localAvatar.reparentTo(doorLocator)
         localAvatar.setPos(0, 10, 0)
         localAvatar.setHpr(0, 0, 0)
@@ -328,19 +323,22 @@ class DistributedGAInterior(DistributedGameArea.DistributedGameArea, Distributed
             pt = self._getTunnelSpawnPos(index)
         return (pt[0], pt[1], pt[2], 0)
 
-    def _getDoorSpawnPos(self, index = 0):
-        doorIndexStr = ''
-        if index > 0:
-            index = '_' + str(index + 1)
-        
-        doorLocatorStr = '**/door_locator' + doorIndexStr
-        doorLocator = self.find(doorLocatorStr)
-        if doorLocator.isEmpty():
-            doorLocator = self.find(self.doorLeftStr)
-            if doorLocator.isEmpty():
-                doorLocator = self.find(self.doorRightStr)
+    def _findDoorLocator(self, index = 0):
+        # Some interior models lack nodes for a given door index; fall back to
+        # the first door, then the interior itself, rather than an empty NodePath.
+        suffixes = ['_' + str(index + 1)] if index > 0 else []
+        suffixes.append('')
+        for suffix in suffixes:
+            for name in ('door_locator', 'door_left', 'door_right'):
+                doorLocator = self.find('**/' + name + suffix)
+                if not doorLocator.isEmpty():
+                    return doorLocator
 
-        return self.getRelativePoint(doorLocator, Point3(0, 10, 0))
+        self.notify.warning('%s has no door locator for door index %s' % (self.modelPath, index))
+        return self
+
+    def _getDoorSpawnPos(self, index = 0):
+        return self.getRelativePoint(self._findDoorLocator(index), Point3(0, 10, 0))
 
     def turnOn(self, av = None):
         self.unstash()

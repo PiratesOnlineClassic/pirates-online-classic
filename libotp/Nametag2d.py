@@ -3,6 +3,7 @@ import math
 from panda3d.core import *
 
 from . import NametagGlobals
+from .CullCallback import makeCullCallback
 from .MarginPopup import MarginPopup
 from .Nametag import Nametag
 from ._constants import *
@@ -20,7 +21,7 @@ class Nametag2d(Nametag, MarginPopup):
 
         # self.setCullCallback()
         self.cbNode = CallbackNode(self.getName() + '-cbNode')
-        self.cbNode.setCullCallback(PythonCallbackObject(self.cullCallback))
+        self.cbNode.setCullCallback(makeCullCallback(self.cullCallback))
         self.addChild(self.cbNode)
 
         self.setName('unnamed')

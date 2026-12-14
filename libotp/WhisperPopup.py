@@ -1,4 +1,5 @@
 from .ClickablePopup import *
+from .CullCallback import makeCullCallback
 from .MarginPopup import *
 
 
@@ -26,7 +27,7 @@ class WhisperPopup(ClickablePopup, MarginPopup):
 
         # self.setCullCallback()
         self.cbNode = CallbackNode(self.getName() + '-cbNode')
-        self.cbNode.setCullCallback(PythonCallbackObject(self.cullCallback))
+        self.cbNode.setCullCallback(makeCullCallback(self.cullCallback))
         self.addChild(self.cbNode)
 
         self.m_time = 0

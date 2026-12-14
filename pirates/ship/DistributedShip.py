@@ -130,9 +130,11 @@ class CachedShipData(CachedDOData):
 
         for mast in list(self.sails.values()):
             for sail in list(mast.values()):
+                self._releaseProp(sail)
                 sail[0].delete()
 
         for mast in list(self.masts.values()):
+            self._releaseProp(mast)
             mast[0].delete()
 
         for entry in list(self.cannons.values()):
@@ -140,6 +142,13 @@ class CachedShipData(CachedDOData):
             cannon.delete()
 
         self.locators.detachNode()
+
+    def _releaseProp(self, entry):
+        # The client agent removes a ship's parts some time after the ship itself, so a
+        # part can still be here, receiving updates, when it's cached model is deleted...
+        prop, part = entry
+        if part is not None and part.prop is prop:
+            part.prop = None
 
 
 class ActorNodeMgr:

@@ -168,3 +168,9 @@ local/
 
 # Local iOS build caches
 .ios-keyboard-work/
+
+# Android build outputs
+.android-work/
+android/build/
+android/.gradle/
+android/local.properties

@@ -59,6 +59,7 @@ class PendingGenerateTests(unittest.TestCase):
         cr._OTPClientRepository__pendingGenerates = {7: [(500, 400, 2, 1, Datagram(b'\0' * 16), [])]}
         cr._OTPClientRepository__pendingMessages = {7: []}
         cr._OTPClientRepository__doId2pendingInterest = {500: 7}
+        cr._OTPClientRepository__orphanGenerates = {}
         cr._OTPClientRepository__doGenerate = Mock()
         cr._interests = {7: interest} if interest else {}
         return cr
@@ -104,6 +105,106 @@ class PendingGenerateTests(unittest.TestCase):
         doGenerate = self.receiveGenerate({7: self.makeInterest(True), 8: self.makeInterest(False)})
         doGenerate.assert_called_once()
         self.assertEqual(doGenerate.call_args[0][:4], (500, 400, 2, 1))
+
+
+@unittest.skipIf(OTPClientRepository is None, 'OTPClientRepository needs libotp')
+class OrphanGenerateTests(unittest.TestCase):
+    # The client agent sends the parts of a ship after acknowledging that we removed
+    # the interest in them, if the interest was still opening. They must wait for
+    # their ship, it won't send them again.
+
+    ShipId, SailId, MastId = 100000157, 401000001, 100000158
+    ShipClass, PartClass = 1, 2
+
+    def setUp(self):
+        class Part:
+            requiresParentObj = True
+
+        self.generated = []
+        cr = self.cr = OTPClientRepository.__new__(OTPClientRepository)
+        cr._interests = {}
+        cr.doId2do = {}
+        cr.handler = None
+        cr._OTPClientRepository__pendingGenerates = {}
+        cr._OTPClientRepository__pendingMessages = {}
+        cr._OTPClientRepository__doId2pendingInterest = {}
+        cr._OTPClientRepository__orphanGenerates = {}
+        cr.dclassesByNumber = {
+            classId: Mock(getClassDef=Mock(return_value=classDef))
+            for classId, classDef in ((self.ShipClass, object), (self.PartClass, Part))}
+
+        def generate(dclass, doId, di, parentId, zoneId):
+            self.generated.append((doId, di.getString()))
+            cr.doId2do[doId] = object()
+
+        cr.generateWithRequiredFields = generate
+        cr.handleUpdateField = Mock(side_effect=lambda di: self.generated.append(('update', di.getUint32())))
+        cr.handleDisable = Mock()
+
+    def receiveGenerate(self, doId, parentId, classId, data):
+        from panda3d.core import Datagram, DatagramIterator
+        dg = Datagram()
+        dg.addUint16(142)  # CLIENT_ENTER_OBJECT_REQUIRED
+        for value in (doId, parentId, 2):
+            dg.addUint32(value)
+        dg.addUint16(classId)
+        dg.addString(data)
+        di = DatagramIterator(dg)
+        di.getUint16()
+        self.cr.handleGenerateWithRequired(di)
+
+    def receiveMessage(self, msgType, doId):
+        from panda3d.core import Datagram, DatagramIterator
+        dg = Datagram()
+        dg.addUint16(msgType)
+        dg.addUint32(doId)
+        di = DatagramIterator(dg)
+        di.getUint16()
+        self.cr.handleMessageType(msgType, di)
+
+    def receiveShip(self):
+        self.receiveGenerate(self.ShipId, 1000, self.ShipClass, 'ship')
+
+    def test_part_waits_for_its_ship(self):
+        from otp.distributed.MsgTypes import CLIENT_OBJECT_SET_FIELD
+        self.receiveGenerate(self.SailId, self.ShipId, self.PartClass, 'sail')
+        self.receiveMessage(CLIENT_OBJECT_SET_FIELD, self.SailId)
+        self.assertEqual(self.generated, [])
+
+        self.receiveShip()
+        self.assertEqual(self.generated, [
+            (self.ShipId, 'ship'), (self.SailId, 'sail'), ('update', self.SailId)])
+        self.assertEqual(self.cr._OTPClientRepository__orphanGenerates, {})
+        self.assertEqual(self.cr._OTPClientRepository__doId2pendingInterest, {})
+        self.assertEqual(self.cr._OTPClientRepository__pendingMessages, {})
+
+    def test_part_of_a_present_ship_is_generated_at_once(self):
+        self.receiveShip()
+        self.receiveGenerate(self.SailId, self.ShipId, self.PartClass, 'sail')
+        self.assertEqual(self.generated[1], (self.SailId, 'sail'))
+
+    def test_part_that_leaves_first_is_never_generated(self):
+        from otp.distributed.MsgTypes import CLIENT_OBJECT_LEAVING
+        self.receiveGenerate(self.SailId, self.ShipId, self.PartClass, 'sail')
+        self.receiveGenerate(self.MastId, self.ShipId, self.PartClass, 'mast')
+        self.receiveMessage(CLIENT_OBJECT_LEAVING, self.SailId)
+        self.cr.handleDisable.assert_not_called()
+
+        self.receiveShip()
+        self.assertEqual(self.generated, [(self.ShipId, 'ship'), (self.MastId, 'mast')])
+
+    def test_part_sent_again_replaces_the_held_one(self):
+        self.receiveGenerate(self.SailId, self.ShipId, self.PartClass, 'old')
+        self.cr.doId2do[self.ShipId] = object()
+        self.receiveGenerate(self.SailId, self.ShipId, self.PartClass, 'new')
+        self.assertEqual(self.generated, [(self.SailId, 'new')])
+        self.assertEqual(self.cr._OTPClientRepository__orphanGenerates, {})
+
+    def test_leaving_the_shard_forgets_held_parts(self):
+        self.receiveGenerate(self.SailId, self.ShipId, self.PartClass, 'sail')
+        self.cr.clearOrphanGenerates()
+        self.receiveShip()
+        self.assertEqual(self.generated, [(self.ShipId, 'ship')])
 
 
 if __name__ == '__main__':

@@ -782,9 +782,9 @@ class PiratesBase(OTPBase):
         self.overrideShipVisibility = value
         if value:
             self.shipsVisibleFromIsland = 2
-        elif localAvatar.guiMgr.gameOptions:
-            localAvatar.guiMgr.gameOptions.updateShipVisibility()
         else:
+            # Restore the saved preference directly: the options window may be
+            # the simple GUI, which has no ship visibility buttons to drive.
             self.shipsVisibleFromIsland = self.options.ocean_visibility
             messenger.send('ship_vis_change', [
                 self.options.ocean_visibility])

@@ -713,8 +713,11 @@ class BattleAvatarGameFSM(FSM.FSM):
     def _doRepairingSfx(self, task = None):
         if globalClock.getRealTime() - self._repairingStartT > self._repairingIntoDur + 0.5:
             lastFrame = self._repairingFrame
-            curFrame = self.av.getCurrentFrame('repairfloor_loop')
+            curFrame = self.av.getCurrentFrame('repairfloor_idle')
             hitFrame = 15
+            if curFrame is None:
+                return task.cont
+
             if lastFrame < hitFrame and curFrame >= hitFrame:
                 base.playSfx(self.hammerSfx, node = self.av)
             

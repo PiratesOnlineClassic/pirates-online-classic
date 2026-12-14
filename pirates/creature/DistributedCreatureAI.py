@@ -44,10 +44,3 @@ class DistributedCreatureAI(DistributedBattleNPCAI):
             return
 
         DistributedBattleNPCAI.requestClientAggro(self)
-
-    def d_setChat(self, chatString, chatFlags=0):
-        # creatures do not have anything to say...
-        if not chatString:
-            return
-
-        DistributedBattleNPCAI.d_setChat(self, chatString, chatFlags)

@@ -1,3 +1,4 @@
+import random
 import traceback
 
 from direct.directnotify import DirectNotifyGlobal
@@ -14,6 +15,9 @@ class NPCFactionBattleMgrAI:
     a navy soldier that comes across the undead draws it's weapon on them and
     the undead fight back. Rather than every enemy looking for rivals around it,
     the enemies are periodically matched up by the area they are in...
+
+    It also keeps track of the enemies near to one another, which may join in
+    when one of them starts fighting a pirate.
     """
 
     notify = DirectNotifyGlobal.directNotify.newCategory('NPCFactionBattleMgrAI')
@@ -47,11 +51,16 @@ class NPCFactionBattleMgrAI:
     # the states in which an enemy is free to pick a fight with it's rivals
     SeekingStates = ('Idle', 'Patrol', 'Walk')
 
+    # the states in which an enemy has it's hands full with a fight
+    FightingStates = ('Battle', 'AttackChase')
+
     def __init__(self, air):
         self.air = air
         self.enabled = config.GetBool('want-npc-faction-battles', True)
         self.scanPeriod = config.GetDouble('npc-faction-battle-scan-period', 2.0)
         self.maxEngageRadius = config.GetDouble('npc-faction-battle-max-radius', 40.0)
+        # the percent chance of each nearby enemy joining a fight, 0 turns this off
+        self.gangUpChance = config.GetDouble('enemy-gangup-chance', EnemyGlobals.BASE_GANGUP_CHANCE)
 
         self.npcs = {}
         self.__scanTask = None
@@ -216,6 +225,102 @@ class NPCFactionBattleMgrAI:
         self.notify.debug('%s (%d) and %s (%d) are fighting!' % (npc.getName(), npc.doId, rival.getName(), rival.doId))
         npc.handleClientAggro(rival)
         rival.handleClientAggro(npc)
+
+    def getHelpPos(self, npc):
+        # npcs on a ship's deck aren't on a grid, their position is already in the ship's frame
+        if npc.getParent().isEmpty():
+            return npc.getPos()
+
+        return self.getAreaPos(npc)
+
+    def getGangLimit(self, target):
+        # the most enemies that may set upon a pirate by calling one another over,
+        # newcomers are only ever left to take them on one or two at a time...
+        level = target.getLevel()
+        if level <= EnemyGlobals.NEWBIE_GANGUP_HELP_LEVEL:
+            return 1
+        elif level <= EnemyGlobals.LOW_LEVEL_GANGUP_HELP_LEVEL:
+            return 2
+
+        return EnemyGlobals.GANGUP_LIMIT
+
+    def countGang(self, target):
+        return sum(1 for npc in list(self.npcs.values())
+            if npc.currentTarget is target and npc.gameFSM.getCurrentOrNextState() in self.FightingStates)
+
+    def isSameKind(self, npc, other):
+        # soldiers help soldiers and skeletons help skeletons,
+        # a beast only answers to it's own kind...
+        if npc.getTeam() != other.getTeam() or npc.avatarType.faction != other.avatarType.faction:
+            return False
+
+        if npc.avatarType.isA(AvatarTypes.Creature):
+            return npc.avatarType.getNonBossType() == other.avatarType.getNonBossType()
+
+        return True
+
+    def isWithinEarshot(self, other, npc):
+        # in the same area (or on the same deck) and no further than TEAM_AGGRO_RADIUS
+        onDeck = npc.getParent().isEmpty()
+        if other is npc or other.parentId != npc.parentId or other.getParent().isEmpty() != onDeck:
+            return False
+
+        if not onDeck and not other.getParentObj():
+            return False
+
+        return (self.getHelpPos(other) - self.getHelpPos(npc)).length() <= EnemyGlobals.TEAM_AGGRO_RADIUS
+
+    def canHelp(self, other, npc, target):
+        if not self.isSameKind(npc, other):
+            return False
+
+        # only those with nothing else to do come, not the ones lying in ambush...
+        if other.isDeleted() or other.doId not in self.air.doId2do or other.getHp()[0] <= 0 or \
+                other.gameFSM.getCurrentOrNextState() not in self.SeekingStates:
+            return False
+
+        # and they must be able to move and fight
+        isStationary = getattr(other, 'isStationary', None)
+        if other.aggroMode == EnemyGlobals.AGGRO_MODE_NEVER or (isStationary and isStationary()) or \
+                not other.gameFSM.getUsableSkills():
+            return False
+
+        # those who'd ignore a pirate this far above them stay out of it, see requestClientAggro
+        if self.air.battleMgr.getModifiedExperienceGrade(target, other) < EnemyGlobals.GREEN:
+            return False
+
+        return self.canAttack(other, target)
+
+    def callForHelp(self, npc, target):
+        """
+        Some of the enemies standing near to one that has started fighting a
+        pirate join in, returns the ones that did...
+        """
+
+        if self.gangUpChance <= 0:
+            return []
+
+        room = self.getGangLimit(target) - self.countGang(target)
+        if room <= 0:
+            return []
+
+        allies = [other for other in list(self.npcs.values())
+            if self.isWithinEarshot(other, npc) and self.canHelp(other, npc, target)]
+
+        # the nearest hear of it first
+        pos = self.getHelpPos(npc)
+        allies.sort(key=lambda other: ((self.getHelpPos(other) - pos).length(), other.doId))
+
+        helpers = []
+        for other in allies:
+            if len(helpers) >= room:
+                break
+
+            if random.random() * 100.0 < self.gangUpChance:
+                other.gameFSM.joinFight(target)
+                helpers.append(other)
+
+        return helpers
 
     def findRivalFor(self, npc):
         """

@@ -16,7 +16,8 @@ starts the game exactly like ``python -m pirates.piratesbase.PiratesStart``:
 3. Fills in the environment the game reads (GAME_* URLs, POC_GAMESERVER)
    from config/release.env, without overriding anything already set.
 4. Takes the username from --username, POC_USERNAME, or a terminal prompt,
-   and the separate authentication token from --token or POC_TOKEN.
+   and the separate authentication token from --token or POC_TOKEN.  A release
+   missing either tells the player to start the game from the launcher.
 5. Sends output to a log file when there is no console to show it.
 
 It also runs unfrozen from a checkout for testing:
@@ -212,12 +213,28 @@ def redirect_output_to_log():
     return path
 
 
-def has_console():
-    stream = sys.stdout
+def is_console(stream):
+    """True if the stream is a terminal someone can read or type at.  On
+    Windows isatty() is also true for the NUL device, which is what a
+    double-clicked client can be given for it's standard handles, so ask the
+    console API as well."""
     try:
-        return stream is not None and stream.isatty()
-    except (AttributeError, ValueError):
+        if stream is None or not stream.isatty():
+            return False
+        if sys.platform == 'win32':
+            import ctypes
+            import msvcrt
+            from ctypes import wintypes
+            handle = wintypes.HANDLE(msvcrt.get_osfhandle(stream.fileno()))
+            mode = wintypes.DWORD()
+            return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))
+        return True
+    except (AttributeError, OSError, ValueError):
         return False
+
+
+def has_console():
+    return is_console(sys.stdout)
 
 
 def load_env_text(text):
@@ -327,6 +344,16 @@ def show_error(message):
             ctypes.windll.user32.MessageBoxW(None, message, 'Pirates Online Classic', 0x10)
         except Exception:
             pass
+    elif sys.platform == 'darwin' and is_release() and not has_console():
+        # a double-clicked app has nowhere else to show this
+        try:
+            import subprocess
+            subprocess.run(['/usr/bin/osascript', '-e', 'on run argv',
+                            '-e', 'display alert "Pirates Online Classic" '
+                                  'message (item 1 of argv) as critical',
+                            '-e', 'end run', message], stdout=subprocess.DEVNULL)
+        except Exception:
+            pass
 
 
 def parse_args(argv):
@@ -352,20 +379,33 @@ def parse_args(argv):
 
 
 def configure_credentials(opts, console):
+    """The launcher passes the credentials in the environment or on the
+    command line.  Only a username can be typed in, at a real terminal."""
     if opts.get('--username'):
         os.environ['POC_USERNAME'] = opts['--username']
     if opts.get('--token'):
         os.environ['POC_TOKEN'] = opts['--token']
-    if not os.environ.get('POC_USERNAME') and console and sys.stdin is not None and sys.stdin.isatty():
-        username = input('Username: ').strip()
+    # a release can't sign in without the launcher's token, don't ask for a
+    # username only to turn the player away.
+    missing_token = is_release() and not os.environ.get('POC_TOKEN')
+    if not os.environ.get('POC_USERNAME') and not missing_token and \
+            console and is_console(sys.stdin):
+        try:
+            username = input('Username: ').strip()
+        except KeyboardInterrupt:
+            print('\nSign-in cancelled.')
+            return False
+        except (EOFError, OSError, RuntimeError, ValueError):
+            username = ''
         if username:
             os.environ['POC_USERNAME'] = username
+    if is_release() and not (os.environ.get('POC_USERNAME') and os.environ.get('POC_TOKEN')):
+        show_error('Please start Pirates Online Classic from the launcher, '
+                   'which signs you in to your account.')
+        return False
     if not os.environ.get('POC_USERNAME'):
         show_error('No username. Start the game from the launcher, or set POC_USERNAME '
                    '(--username for a local development server).')
-        return False
-    if is_release() and not os.environ.get('POC_TOKEN'):
-        show_error('No authentication token. Start the game from the launcher.')
         return False
     return True
 

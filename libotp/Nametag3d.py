@@ -3,6 +3,7 @@ import math
 from panda3d.core import *
 
 from . import NametagGlobals
+from .CullCallback import makeCullCallback
 from .Nametag import Nametag
 from ._constants import *
 
@@ -19,7 +20,7 @@ class Nametag3d(Nametag, PandaNode):
         # self.setCullCallback()
         # safe_to_flatten_below: 0
         self.cbNode = CallbackNode(self.getName() + '-cbNode')
-        self.cbNode.setCullCallback(PythonCallbackObject(self.cullCallback))
+        self.cbNode.setCullCallback(makeCullCallback(self.cullCallback))
         self.addChild(self.cbNode)
 
         self.m_billboard_offset = 3.0

@@ -13,6 +13,7 @@ from pirates.movement import MotionFSM
 from pirates.battle import WeaponGlobals
 from pirates.battle.EnemySkills import EnemySkills
 from pirates.pirate import AvatarTypes
+from pirates.uberdog.UberDogGlobals import InventoryType
 
 
 class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
@@ -23,6 +24,37 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
 
     # how long a stunned enemy waits before trying to attack again
     StunnedAttackDelay = 0.5
+
+    # how long until an enemy that had no attack to make looks for an opening again
+    AttackRetryDelay = 0.5
+
+    # the seconds an enemy takes between attacks, plus up to as many again,
+    # see EnemyGlobals.getAttackDelay...
+    BaseAttackDelay = (2, 2)
+
+    # how fast an npc runs after it's target and back to it's post. players run at
+    # PiratesGlobals.ToonForwardSpeed so that they can get away from a fight, the
+    # client plays the run animation from MotionFSM.NPC_RUN_CUTOFF upwards...
+    RunSpeed = ConfigVariableDouble('enemy-run-speed', 20.0)
+
+    # how long a chasing npc runs before looking where it's target has got to,
+    # any longer and it would run well past someone charging at it
+    ChaseStepDuration = 0.5
+
+    # the longest an enemy that only knows slow to recharge skills stands about
+    # before it uses one of them anyway, some only know a single skill...
+    MaxAttackWait = 10.0
+
+    # when we last and may next attack and when each of our skills will have recharged
+    _lastAttackTime = 0.0
+    _nextAttackTime = 0.0
+    _skillReadyTimes = None
+
+    # whether we've had our say to the target we're fighting
+    _hasTaunted = False
+
+    # whether this fight has already been called to the attention of those around us
+    _calledForHelp = False
 
     # idle enemies wander around their spawn node (at least this far) as well
     WantIdleWander = ConfigVariableBool('want-idle-enemy-wander', True)
@@ -257,14 +289,94 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
     def getMojoRegenTaskName(self):
         return self.avatar.taskName('mojo-regen')
 
-    def getAttackDelayModdifier(self):
-        delayInfo = [
-            WeaponGlobals.NO_DELAY,
-            WeaponGlobals.SHORT_DELAY,
-            WeaponGlobals.MED_DELAY,
-            WeaponGlobals.LONG_DELAY]
+    def getBattleTime(self):
+        return globalClock.getFrameTime()
 
-        return random.choice(delayInfo)
+    def getAttackInterval(self, skillId):
+        # grenades are paced by the skill they're thrown with, not by their ammo...
+        pacingSkillId = skillId
+        if WeaponGlobals.getAttackClass(skillId) == WeaponGlobals.AC_GRENADE:
+            pacingSkillId = InventoryType.GrenadeThrow
+
+        delay = EnemyGlobals.getAttackDelay(pacingSkillId, self.BaseAttackDelay)
+
+        # never cut an attack's animation short
+        return max(delay, WeaponGlobals.getAnimTime(skillId))
+
+    def getReadySkills(self, skillList):
+        now = self.getBattleTime()
+        readyTimes = self._skillReadyTimes or {}
+        readySkills = [skillId for skillId in skillList if now >= readyTimes.get(skillId, 0.0)]
+        if not readySkills and skillList and now - self._lastAttackTime >= self.MaxAttackWait:
+            # we've waited long enough, use whichever skill recharges first
+            return [min(skillList, key=lambda skillId: readyTimes.get(skillId, 0.0))]
+
+        return readySkills
+
+    def startSkillRecharge(self, skillId):
+        if self._skillReadyTimes is None:
+            self._skillReadyTimes = {}
+
+        self._skillReadyTimes[skillId] = self.getBattleTime() + WeaponGlobals.getAttackRechargeTime(skillId)
+
+    def resetCombat(self):
+        # the next fight starts afresh
+        self._lastAttackTime = 0.0
+        self._nextAttackTime = 0.0
+        self._skillReadyTimes = None
+        self._hasTaunted = False
+        self._calledForHelp = False
+
+    def getTaunter(self):
+        # taunting an enemy pulls it's aggression (see PLocalizer.SkillDescriptions),
+        # it goes after whoever taunted it last for as long as the taunt holds...
+        if WeaponGlobals.C_TAUNT not in self.avatar.getSkillEffectIds():
+            return None
+
+        for attackerDoId in reversed(self.avatar.getSkillEffectAttackers(WeaponGlobals.C_TAUNT)):
+            attacker = self.air.doId2do.get(attackerDoId)
+            if attacker and self.avatar.isTargetValid(attacker):
+                return attacker
+
+        return None
+
+    def switchToTaunter(self):
+        taunter = self.getTaunter()
+        if taunter is None or taunter is self.avatar.currentTarget:
+            return False
+
+        self.avatar.b_setCurrentTarget(taunter.doId)
+
+        # a voodoo doll follows us over to our new target
+        if self.attunedTargetIds:
+            self.unattuneTargets()
+            self.attuneTarget(taunter)
+
+        return True
+
+    def callForHelp(self):
+        # as we get into a fight with a pirate, those around us may join in
+        target = self.avatar.currentTarget
+        manager = getattr(self.air, 'npcFactionBattleMgr', None)
+        if not manager or self._calledForHelp or getattr(target, 'isNpc', True):
+            return
+
+        self._calledForHelp = True
+        manager.callForHelp(self.avatar, target)
+
+    def joinFight(self, target):
+        # we're answering another's call, we don't call for help of our own
+        self._calledForHelp = True
+        self.avatar.handleClientAggro(target)
+
+    def teamTalk(self, target):
+        # enemies ganging up on a pirate now and then crow about it
+        manager = getattr(self.air, 'npcFactionBattleMgr', None)
+        if not manager or getattr(target, 'isNpc', True) or random.random() * 100.0 >= EnemyGlobals.TEAMTALK_PROB:
+            return
+
+        if manager.countGang(target) > 1:
+            self.avatar.d_setChat(self.avatar.getTeamTalkPhrase())
 
     def getNewAttackTarget(self):
         attackTargetDoId = self.air.targetMgr.findTargetableObject(self.avatar.doId)
@@ -281,7 +393,7 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
             if attacker and not self.avatar.isTargetValid(attacker):
                 self.air.targetMgr.removeAttacker(attacker, self.avatar)
 
-        attackTarget = self.getNewAttackTarget()
+        attackTarget = self.getTaunter() or self.getNewAttackTarget()
         if not attackTarget or not self.avatar.isTargetValid(attackTarget):
             # nobody is attacking us, set upon any rival enemies around us instead...
             attackTarget = self.findRivalTarget()
@@ -368,16 +480,21 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
                 self.demand('BreakCombat')
                 return task.done
 
+        self.switchToTaunter()
+        return self._attackTarget(task, self.avatar.currentTarget)
+
+    def _attackTarget(self, task, target):
         # stunned enemies cannot attack until the stun wears off...
         if WeaponGlobals.C_STUN in self.avatar.getSkillEffectIds():
             task.setDelay(self.StunnedAttackDelay)
             return task.again
 
         # Choose only skills that can reach the target; a shorter skill must not
-        # prevent another available attack while we wait or chase.
-        skillList = self.getSkillsInRange(self.avatar.currentTarget, self.getUsableSkills())
+        # prevent another available attack while we wait or chase. Skills that
+        # are still recharging have to wait their turn...
+        skillList = self.getReadySkills(self.getSkillsInRange(target, self.getUsableSkills()))
         if not skillList:
-            task.setDelay(WeaponGlobals.SHORT_DELAY)
+            task.setDelay(self.AttackRetryDelay)
             return task.again
 
         skillId = random.choice(skillList)
@@ -386,21 +503,30 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         # of attackers here otherwise every client will play hit effects on them
         areaIdList = []
         timestamp = globalClockDelta.getRealNetworkTime(bits=16)
-        self.avatar.useTargetedSkill(self.avatar, self.avatar.currentTarget, skillId, 0, areaIdList, timestamp, self.avatar.getPos(), 0)
+        self.avatar.useTargetedSkill(self.avatar, target, skillId, 0, areaIdList, timestamp, self.avatar.getPos(), 0)
 
-        # get the total delay on how long it will take the enemy to
-        # use this attack, once the enemy has completed it's attack,
-        # select another attack until this loop is broken...
-        delay = WeaponGlobals.getAttackDelay(skillId)
-        delay += WeaponGlobals.getAttackDuration(skillId)
-        delay += self.getAttackDelayModdifier()
+        self.teamTalk(target)
+
+        # once the enemy has completed it's attack, select another
+        # attack until this loop is broken...
+        delay = self.getAttackInterval(skillId)
+        self.startSkillRecharge(skillId)
+        self._lastAttackTime = self.getBattleTime()
+        self._nextAttackTime = self._lastAttackTime + delay
 
         # update our task delay
         task.setDelay(delay)
         return task.again
 
     def beginAttackingTarget(self):
-        self.__nextAttackTask = taskMgr.doMethodLater(WeaponGlobals.SHORT_DELAY, self._chooseNextAttack, self.getNextAttackTaskName())
+        # a fight that carries on (chasing then standing to fight) keeps it's
+        # rhythm, rather than winding up all over again every time we move...
+        now = self.getBattleTime()
+        if not self._nextAttackTime:
+            self._nextAttackTime = now + WeaponGlobals.SHORT_DELAY
+
+        delay = max(self._nextAttackTime - now, self.AttackRetryDelay)
+        self.__nextAttackTask = taskMgr.doMethodLater(delay, self._chooseNextAttack, self.getNextAttackTaskName())
 
     def stopAttackingTarget(self):
         if self.__nextAttackTask:
@@ -417,7 +543,7 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         self.__chaseTargetTask = taskMgr.add(self._chaseTarget, self.getChaseTargetTaskName())
 
     def _returnToSpawn(self, task):
-        self.walkToPoint(self.getPatrolOrigin())
+        self.walkToPoint(self.getPatrolOrigin(), walkSpeed=self.RunSpeed.getValue())
         return task.done
 
     def doReturnToSpawn(self):
@@ -479,7 +605,8 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
             if self.__attackChaseTask is not None:
                 return
 
-            self.__attackChaseTask = taskMgr.doMethodLater(0.1, self._walkToPoint,
+            # the next step of a chase follows on from the last without stopping
+            self.__attackChaseTask = taskMgr.doMethodLater(0, self._walkToPoint,
                                                                 self.getWalkToPointChaseName(),
                                                                 extraArgs=[currentTarget],
                                                                 appendTask=False)
@@ -510,7 +637,8 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
 
             return
 
-        self.walkToPoint(self.getChasePoint(currentTarget), currentTarget.getParent())
+        self.walkToPoint(self.getChasePoint(currentTarget), currentTarget.getParent(),
+            self.RunSpeed.getValue(), self.ChaseStepDuration)
 
     def _walkToPointDone(self):
         self.__movementInterval = None
@@ -519,13 +647,25 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
 
         self.findNextWalkToPoint()
 
-    def walkToPoint(self, walkPoint, parent=None, walkSpeed=None):
+    def walkToPoint(self, walkPoint, parent=None, walkSpeed=None, maxDuration=None):
         if self.avatar.getParent().isEmpty():
             # an npc that isn't on a cartesian grid (standing on a ship's deck) is kept
             # relative to it's parent object, as is anyone it is fighting there...
             parent = None
         elif not parent or parent.isEmpty():
             parent = self.avatar.getParentObj()
+
+        # a chasing npc only runs part of the way before looking again, the
+        # last step up to it's target may be a very short one...
+        minDuration = MotionFSM.WALK_CUTOFF * 2
+        if maxDuration:
+            minDuration = 0.1
+            startPos = self.avatar.getPos(parent) if parent is not None else self.avatar.getPos()
+            step = Point3(*walkPoint) - startPos
+            stepDistance = walkSpeed * maxDuration
+            if step.length() > stepDistance:
+                step *= stepDistance / step.length()
+                walkPoint = startPos + step
 
         # setup a node applying the walkPoint relative to the parent
         # parameter provided by this function, this allows us to properly
@@ -540,11 +680,11 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
 
         self.acceptOnce(self.getWalkToPointDoneName(), self._walkToPointDone)
 
-        # walks along a patrol route take as long as the distance requires,
-        # otherwise we're only walking a short distance around our spawn node...
-        walkDuration = MotionFSM.WALK_CUTOFF * 2
+        # walks with a speed take as long as the distance requires, otherwise
+        # we're only walking a short distance around our spawn node...
+        walkDuration = minDuration
         if walkSpeed:
-            walkDuration = max(self.avatar.getDistance(walkPointNode) / walkSpeed, walkDuration)
+            walkDuration = max(self.avatar.getDistance(walkPointNode) / walkSpeed, minDuration)
 
         if WeaponGlobals.C_SLOW in self.avatar.getSkillEffectIds():
             walkDuration *= self.SlowedWalkModifier
@@ -611,6 +751,10 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
             currentTarget = self.findNewAttackTarget()
             if currentTarget and self.getCurrentOrNextState() == 'AttackChase':
                 self._stopMovement()
+        elif self.switchToTaunter():
+            currentTarget = self.avatar.currentTarget
+            if self.getCurrentOrNextState() == 'AttackChase':
+                self._stopMovement()
 
         if not currentTarget:
             self.demand('BreakCombat')
@@ -668,6 +812,7 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         # start attacking our target
         self.beginAttackingTarget()
         self.__updateBattleStateTask = taskMgr.add(self.__updateBattleState, self.getUpdateBattleStateTaskName())
+        self.callForHelp()
 
     def exitBattle(self):
         if self.__updateBattleStateTask:
@@ -703,7 +848,9 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         self.rememberPatrolOrigin()
         assert(self.avatar.currentTarget is not None)
         self.avatar.startLookAt()
-        self.avatar.d_setChat(self.avatar.getTauntPhrase())
+        if not self._hasTaunted:
+            self._hasTaunted = True
+            self.avatar.d_setChat(self.avatar.getTauntPhrase())
 
         # start attacking our target
         self.beginAttackingTarget()
@@ -739,6 +886,7 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         self.avatar.stopLookAt()
 
     def enterBreakCombat(self):
+        self.resetCombat()
         self.avatar.b_setCurrentTarget(0)
         self.avatar.d_setChat(self.avatar.getBreakCombatPhrase())
 
@@ -791,6 +939,7 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         self.avatar.b_setMojo(self.avatar.getMaxMojo())
 
     def enterDeath(self, *args, **kwargs):
+        self.resetCombat()
         self.air.battleMgr.rewardAttackers(self.avatar)
 
         # now that our attackers have been rewarded, clear them from the

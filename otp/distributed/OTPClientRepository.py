@@ -329,6 +329,7 @@ class OTPClientRepository(ClientRepositoryBase):
         self.__pendingGenerates = {}
         self.__pendingMessages = {}
         self.__doId2pendingInterest = {}
+        self.__orphanGenerates = {}
 
         self.centralLogger = self.generateGlobalObject(OtpDoGlobals.OTP_DO_ID_CENTRAL_LOGGER, 'CentralLogger')
         self.csm = None
@@ -1228,6 +1229,7 @@ class OTPClientRepository(ClientRepositoryBase):
         del self.cleanGameExit
         self.cache.flush()
         self.doDataCache.flush()
+        self.clearOrphanGenerates()
         self.handler = self.handleMessageType
 
     def exitGameOff(self):
@@ -1344,6 +1346,7 @@ class OTPClientRepository(ClientRepositoryBase):
         self.cleanGameExit = True
         self.cache.flush()
         self.doDataCache.flush()
+        self.clearOrphanGenerates()
         if base.slowCloseShard:
             taskMgr.doMethodLater(base.slowCloseShardDelay * 0.5, Functor(self._callRemoveShardInterestCallback, callback), 'slowCloseShardCallback')
         else:
@@ -1953,9 +1956,8 @@ class OTPClientRepository(ClientRepositoryBase):
             di = DatagramIterator(dg)
             # MsgType (2), zoneId, doId, parentId (3x4), classId (2)
             di.skipBytes(16)
+            self.__doId2pendingInterest.pop(doId, None)
             self.__doGenerate(doId, parentId, zoneId, classId, di, other)
-            if doId in self.__doId2pendingInterest:
-                del self.__doId2pendingInterest[doId]
 
         # Also play back any messages, if we have those too:
         self.__playBackMessages(handle)
@@ -1987,6 +1989,11 @@ class OTPClientRepository(ClientRepositoryBase):
         if doId not in self.__doId2pendingInterest:
             return False
 
+        if msgType == CLIENT_OBJECT_LEAVING and doId in self.__orphanGenerates:
+            # it left before it's parent arrived, it is never going to be generated:
+            self.__dropOrphan(doId)
+            return True
+
         pending = self.__pendingMessages.setdefault(
             self.__doId2pendingInterest[doId], [])
         pending.append(Datagram(di.getDatagram()))
@@ -1997,6 +2004,14 @@ class OTPClientRepository(ClientRepositoryBase):
         dclass = self.dclassesByNumber[classId]
         # if self._isInvalidPlayerAvatarGenerate(doId, dclass, parentId, zoneId):
         #    return
+        if doId in self.__orphanGenerates:
+            # the server has sent it again, the copy we were holding is stale:
+            self.__dropOrphan(doId)
+
+        if parentId not in self.doId2do and getattr(dclass.getClassDef(), 'requiresParentObj', False):
+            self.__holdOrphan(doId, parentId, zoneId, classId, di, other)
+            return
+
         dclass.startGenerate()
         if other:
             distObj = self.generateWithRequiredOtherFields(
@@ -2005,6 +2020,41 @@ class OTPClientRepository(ClientRepositoryBase):
             distObj = self.generateWithRequiredFields(
                 dclass, doId, di, parentId, zoneId)
         dclass.stopGenerate()
+        self.__generateOrphans(doId)
+
+    # The client agent does not cancel an interest that is removed while it is still
+    # opening: it acknowledges the removal and then sends the objects anyway. A ship
+    # that sails out of view as soon as it came in gets it's parts after it has gone.
+    # The client agent counts them as sent and won't send them again while they stay
+    # that way, so instead of dropping them they wait here for their ship to return.
+
+    def __holdOrphan(self, doId, parentId, zoneId, classId, di, other):
+        self.notify.debug('Holding generate for %d until it\'s parent %d arrives.' % (doId, parentId))
+        self.__orphanGenerates[doId] = (parentId, zoneId, classId,
+            Datagram(di.getDatagram().getMessage()), di.getCurrentIndex(), other)
+
+        # any messages for it are held along with it:
+        self.__doId2pendingInterest[doId] = ('orphan', doId)
+
+    def __dropOrphan(self, doId):
+        del self.__orphanGenerates[doId]
+        self.__doId2pendingInterest.pop(doId, None)
+        self.__pendingMessages.pop(('orphan', doId), None)
+
+    def __generateOrphans(self, parentId):
+        orphans = [(doId, entry) for doId, entry in self.__orphanGenerates.items()
+                   if entry[0] == parentId]
+
+        orphans.sort(key=lambda x: x[1][2])  # sort by classId
+        for doId, (parentId, zoneId, classId, dg, index, other) in orphans:
+            del self.__orphanGenerates[doId]
+            del self.__doId2pendingInterest[doId]
+            self.__doGenerate(doId, parentId, zoneId, classId, DatagramIterator(dg, index), other)
+            self.__playBackMessages(('orphan', doId))
+
+    def clearOrphanGenerates(self):
+        for doId in list(self.__orphanGenerates):
+            self.__dropOrphan(doId)
 
     def handleGenerateWithRequiredOwner(self, di, other=False):
         doId = di.getUint32()

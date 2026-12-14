@@ -70,6 +70,8 @@ defaults to five seconds.
 | `shard-type` | `1` | AI district type: `1` main, `2` low-latency, `3` welcome. Pass `--shard-type 3` to that AI's start script for a welcome shard. |
 | `want-welcome-worlds` | `#f` | Client: start eligible pirates in the welcome world. Enable this when a welcome shard is running. |
 | `want-townfolk` / `want-enemies` / `want-animals` | `#t` | Spawn that kind of NPC. Turn them off for a faster AI start while you work on something else. |
+| `enemy-gangup-chance` | `25` | The percent chance of each enemy within 15 feet joining when one starts fighting a pirate. `0` turns this off. Pirates of level 2 and under are never ganged up on. |
+| `enemy-run-speed` | `20` | How fast enemies run, in feet per second, when chasing a pirate and returning to their post. Pirates run at 24. |
 | `want-random-bosses` | `#f` in `dev.prc` | Let ordinary spawns occasionally roll a boss. |
 | `want-island-barriers` | `#t` | The invisible walls around islands. |
 | `want-npc-fleets` / `npc-fleet-pop-max` / `npc-fleet-spawn-delay` | `#t` / `2` / `300` | NPC fleets sailing in formation: whether they spawn, how many are kept at sea, and roughly how many seconds pass between checks to replace sunk fleets. |
