@@ -1,69 +1,107 @@
 # Android port build work
 
-The first artifact is an isolated Panda3D renderer smoke app. It contains no
-game assets and makes no network connection. It checks the Android Panda3D
-runtime, embedded CPython, GLES2 plugin, activity startup, and landscape
-surface before the game is packaged.
+Phase 2 delivers a signed APK containing the actual game (original Python
+client + expanded resources) that boots on Android, logs in to an isolated
+development server, creates a pirate, and enters Port Royal. The renderer
+smoke app (`build-smoke.sh`) remains as a minimal engine sanity check.
 
-## Linux toolchain
+## Engine wheels (patched Panda3D)
 
-The current smoke runtime is pinned in [dependencies.lock](dependencies.lock):
-CPython 3.13.15 on the build host, Panda3D host tools 1.11.0 development
-build 4085, Android Panda3D 1.11.0 CPython 3.13 ARM64 wheel (SHA-256 checked),
-Android SDK 36, Build Tools 36.0.0, NDK 29.0.14206865, JDK 17, and bundletool
-1.18.3 (SHA-256 checked). Panda's Android wheel embeds CPython, Panda3D,
-GLES2, OpenAL, and OpenSSL-backed `_ssl`; this proves the upstream runtime
-contents but does not yet prove certificate trust configuration or game TLS.
+`android/build-engine.sh` builds patched Panda3D Android wheels
+(arm64-v8a for the physical-device deliverable, x86_64 for the emulator)
+from Panda3D master at the commit pinned in `dependencies.lock`, applying
+`android/patches/panda3d-android-multitouch.patch`. See
+[engine-patches.md](engine-patches.md) for what the patch does and why.
+The script also works around two upstream packaging bugs (x86_64 OpenSSL
+objects shipped in every thirdparty ABI directory; AppleDouble files in
+the thirdparty tarball). Outputs land in `~/.cache/poc-android-classic/wheels/`
+(alongside the stock rdb.name wheels used by the smoke build).
 
-Install the pinned SDK components with Google's `sdkmanager`, then set
-`ANDROID_SDK_ROOT` and `JAVA_HOME`:
+## Game APK
 
 ```sh
-sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' \
-  'platform-tools' 'ndk;29.0.14206865'
 export ANDROID_SDK_ROOT="$HOME/Android/Sdk"
 export JAVA_HOME=/path/to/jdk-17
-android/build-smoke.sh
+# stock upstream wheels (smoke-level engine, no multitouch patch):
+android/build-game.sh --abi x86_64 --server 10.0.2.2
+# patched wheels from build-engine.sh:
+android/build-game.sh --abi arm64-v8a --server 192.168.4.68 \
+    --panda-wheel ~/.cache/poc-android-classic/wheels/panda3d-1.11.0-cp313-cp313-android_arm64.whl
 ```
 
-The Android wheel corresponds to Panda3D source commit
-`418d041252ab55850258012399bc63938552f65b` (2025-11-04); the local
-multitouch patch applies cleanly to that source revision. Host `bdist_apps`
-tools are pinned separately because Panda requires host-side deployment tools.
+`build-game.sh` stages the game with `prepare_game.py` (original code
+symlinked/copied into a staging tree outside the repo, expanded resources
+copied in, dev-server host baked into `android_client.json`, tutorial
+skipping enabled for dev builds), freezes it with Panda's `bdist_apps`,
+renames CPython extension libraries whose ABI suffix Android's
+`findLibrary` cannot resolve (`fixup_aab.py`), and produces a signed APK
+in `dist/android/` via bundletool. Signing keys, wheels, staging trees and
+resources stay outside git under `~/.cache/poc-android-classic`.
 
-The build script caches the Android engine wheel, host build dependencies,
-bundletool, and a development keystore outside the repository under
-`~/.cache/poc-android-classic`. It creates the signed universal ARM64 APK in
-`dist/android/`. The development signing key is local and must not be shared
-or committed. The script reports APK bytes and its elapsed build time; run it
-once with an empty `android/build` directory for a clean measurement and a
-second time for an incremental measurement.
+On first launch the boot entry (`android_game_boot.py`) extracts the
+bundled resources/config/dclass files from the APK assets into the app's
+private files directory (the asset VFS mount cannot list directories, so
+extraction follows the packaged `extract-manifest.json`), installs the
+bundled CA file for verified TLS, sets the VFS working directory to the
+game folder (Panda's VFS cwd is captured at engine init), then runs the
+game's own `build/client_main.py`. No gameplay logic lives in the boot.
 
-To install and inspect on an available emulator or device:
+## Development server
+
+The APK talks plain TCP to Astron on port 6667 (the game's developer
+account login; no website, no production server, no real credentials).
+From an emulator, `10.0.2.2` reaches host loopback. For a physical
+device, use the host's LAN IP (or `ios/game/forward-lan.py`).
 
 ```sh
-adb install -r dist/android/pirates-online-classic-smoke-arm64.apk
-adb logcat -c
-adb shell monkey -p online.piratesclassic.androiddev 1
-adb logcat -v brief 'Panda3D:V' 'Python:V' 'AndroidRuntime:I' '*:F'
+# astrond binary (gitignored): build the pirates-og docker image and copy
+# the binary out, or build Astron from source.
+docker build -f /home/glare/dev/pirates-og/deploy/Dockerfile.astron \
+    /home/glare/dev/pirates-og -t poc-astron
+docker create --name poc-astron-x poc-astron
+docker cp poc-astron-x:/usr/local/bin/astrond astron/astrond
+docker rm poc-astron-x
+
+# server python env (repo requirements pin panda3d 1.10.x server-side)
+uv venv --python 3.11 /tmp/poc-venv
+uv pip install --python /tmp/poc-venv/bin/python -r requirements.txt
+
+# stage + run loopback-only cluster (Astron + UberDOG + AI)
+export PATH=/tmp/poc-venv/bin:$PATH PYTHONPATH="$PWD"
+ios/game/run-local-server.sh /tmp/poc-server-test /path/to/poc-resources
 ```
 
-## Current evidence
+Login uses the fixed developer username baked into the APK
+(`android-dev`); the developer account DB accepts it without a password.
+To also skip the tutorial for new avatars on the server side, set
+`skip-tutorial #t` in the staged `game/config/dev.prc` (and
+`general.prc`) before starting the services; the client defaults match
+via `prepare_game.py`.
 
-On Linux (JDK 17, SDK 36, NDK 29.0.14206865), upstream `bdist_apps` runtime
-packaging and universal ARM64 APK signing succeeded. Clean `bdist_apps`:
-3 seconds; incremental `bdist_apps`: 4 seconds. End-to-end script: 5 seconds
-clean and 7 seconds incremental. These are single-run wall clock observations,
-not stable benchmarks. The signed APK is 54,933,180 bytes (52.4 MiB).
-Signature verification passed, and manifest inspection confirmed landscape,
-min API 26, target API 36, and cleartext traffic disabled.
+## Emulator verification (Phase 2 evidence)
 
-The smoke APK was not installed or launched. The available Device panel agent
-failed to start (`AgentDevice startup command failed`), so there is no emulator
-screenshot, startup/frame timing, memory, installed-size, or gameplay evidence.
-No Galaxy S24 Ultra or isolated development server was available. The
-multitouch patch has passed `git apply --check` against the wheel's source
-revision, but has not been compiled or included in this APK. Actual game
-resource staging, verified TLS behavior, lifecycle/IME/insets/audio
-integration, engine patch compilation, and gameplay remain open gates. Never
-use production credentials or servers for development builds.
+Standard SDK emulator workflow (no T3 Device panel dependency):
+
+```sh
+avdmanager create avd -n poc-android-api36-x86 \
+  -k 'system-images;android-36;google_apis;x86_64' --abi x86_64 --device pixel_9
+emulator -avd poc-android-api36-x86 -no-window -gpu swiftshader_indirect
+adb install -r dist/android/pirates-online-classic-game-x86_64.apk
+adb shell am start -n online.piratesclassic.androiddev/org.panda3d.android.PythonActivity
+```
+
+Verified on the x86_64 emulator (API 36, KVM): cold boot to login,
+developer login, avatar chooser, character creation (all pages),
+tutorial jail → island → cabin → sea-chest/journal steps, and Port Royal
+spawn (skip-tutorial avatar) with touch movement, camera look, USE/DRAW/
+JUMP buttons, NPC quest dialog, HUD and inventory/journal opening.
+Screenshots were captured at each milestone during development.
+
+Not verified: physical Galaxy S24 Ultra (no device available), arm64
+APK execution (built and signature/strings-verified only), native IME
+soft-keyboard text entry (hardware-key events via adb work; chat itself
+is disabled inside the tutorial), audio output (emulator runs with
+`-no-audio`; the OpenAL plugin currently fails to load there and falls
+back to Panda's null audio manager), and texture fidelity for some
+sRGB/compressed textures under the emulator's SwiftShader translator
+(terrain/button art can render white/black; see engine-patches.md).

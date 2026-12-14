@@ -109,3 +109,41 @@ installed size remain unmeasured.
 - [Panda3D Android build guide](https://docs.panda3d.org/1.11/python/distribution/building-for-android)
 - [Panda3D Android deployment discussion and current wheel notes](https://discourse.panda3d.org/t/deployment-for-android/28226)
 - [Panda3D Android source build instructions](https://github.com/panda3d/panda3d#android)
+
+## Phase 2 implementation (2026-12-14)
+
+The game now boots natively on Android from a signed APK containing the
+original Python client and expanded resources (see `android/README.md`):
+first launch extracts bundled assets to the app-private files directory,
+then runs the game's own `build/client_main.py`. Verified on the x86_64
+SDK emulator (API 36): developer login, avatar chooser, character
+creation, tutorial jail/island/cabin steps, sea-chest/journal UI, and
+Port Royal spawn (skip-tutorial dev avatar) with touch movement, camera
+look, USE/DRAW/JUMP, HUD and dialogs. The ARM64 APK is built from the
+same patched engine source and verified by signature and binary
+inspection (patched multitouch/TLS strings present); it has not been run
+on a physical Galaxy S24 Ultra.
+
+Engine changes live in one patch file
+(`android/patches/panda3d-android-multitouch.patch`, against Panda3D
+master `ec9ea0a9`) built by `android/build-engine.sh`: stable-ID
+multitouch with correct cancel/no promotion semantics, private-storage
+publication before Python startup, the bionic `getaddrinfo` flags fix
+that otherwise breaks all outgoing connections, RGBA upload for
+luminance/BGRA textures on ES drivers without those internal formats,
+and the exit-teardown detach fix. Freeze-time gaps (DC-imported classes,
+world-data modules, dynamic localizer/direct modules) are generated
+into the staging manifest by `prepare_game.py`; `fixup_aab.py` renames
+CPython extension libraries Android's loader cannot resolve.
+
+Known limitations: some sRGB/compressed textures still render incorrectly
+under the emulator's SwiftShader translator (white terrain, black
+foliage); audio uses Panda's null manager on the `-no-audio` emulator
+(the OpenAL plugin fails to load there); native IME soft-keyboard entry
+is not wired (hardware-key events work, and chat is disabled inside the
+tutorial); the right-edge HUD icons sit partially off-screen at some
+aspect ratios; the mysterious-island decor models are absent from the
+available resource set and are tolerated via dummy geometry. Physical
+device verification, sailing/combat progression beyond Port Royal
+arrival, background/resume, and network-reconnect behaviour remain to
+be tested on hardware.

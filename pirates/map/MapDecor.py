@@ -48,10 +48,16 @@ class Model(Item):
         self._initModel(modelName, scale, modelPath)
 
     def _initModel(self, modelName, scale, modelPath):
-        if modelPath:
-            geom = loader.loadModel(modelPath).find('**/%s' % modelName)
-        else:
-            geom = loader.loadModel(modelName)
+        # A missing decor model (e.g. island worldmap art not present in
+        # this resource set) must not abort world generation; fall through
+        # to the dummy/debug geometry below.
+        try:
+            if modelPath:
+                geom = loader.loadModel(modelPath).find('**/%s' % modelName)
+            else:
+                geom = loader.loadModel(modelName)
+        except OSError:
+            geom = None
         if geom:
             self.geom = geom.instanceTo(self)
         elif __dev__ and base.config.GetBool('map-islands-debug', 1):
@@ -242,17 +248,27 @@ class TextIsland(Island):
         self.text = Text(name + '-text', nodePath, offset, formattedName, stencilId)
         self.text.reparentTo(self.textScaleNode)
         self.text.setBin('background', 2)
+        # getTightBounds() returns None for a dummy/empty geom (missing
+        # decor model, see _initModel); fall back to zero bounds so the
+        # island label still places instead of aborting world generation.
+        def _bounds(node):
+            bounds = node.getTightBounds()
+            if bounds is None:
+                zero = Vec3(0)
+                return zero, zero
+            return bounds
+
         if self.getNetTag('islandUid') == '1160614528.73sdnaik':
             mesh = self.geom
-            (t, T) = self.text.getTightBounds()
-            (i, I) = mesh.getTightBounds()
+            (t, T) = _bounds(self.text)
+            (i, I) = _bounds(mesh)
         else:
             mesh = self.geom.find('**/top_mesh')
-            (t, T) = self.text.getTightBounds()
+            (t, T) = _bounds(self.text)
             if not mesh.isEmpty():
-                (i, I) = mesh.getTightBounds()
+                (i, I) = _bounds(mesh)
             else:
-                (i, I) = self.geom.getTightBounds()
+                (i, I) = _bounds(self.geom)
             i *= self.geom.getScale()[0]
             I *= self.geom.getScale()[0]
         self.textScaleNode.setPos(0, (i[1] - I[1]) / 2 - T[2], 0.001)

@@ -1,5 +1,6 @@
-# Current upstream Android renderer smoke inputs. Update only after rebuilding
-# and revalidating the complete runtime. These are public redistributable tools.
+# Android build inputs. Update only after rebuilding and revalidating.
+# These are public redistributable tools; patched Panda wheels are built
+# locally by android/build-engine.sh and are not committed.
 python-host=3.13.15
 panda3d-host=1.11.0.dev4085+shaderpipeline.388
 panda3d-host-wheel-sha256=5d254d4d9005a41e493c85d765e00e4c25481b1265797d98148b17a5fdb7e10c
@@ -7,6 +8,12 @@ setuptools=84.2.1
 protobuf=7.37.0
 panda3d-android-wheel=https://rdb.name/panda3d-1.11.0-cp313-cp313-android_arm64.whl
 panda3d-android-wheel-sha256=7c72074c16224c1a9f3de8bdca10388ef5d573ae9b8bf368588d4bea1319fc03
+panda3d-android-wheel-x86_64=https://rdb.name/panda3d-1.11.0-cp313-cp313-android_x86_64.whl
+panda3d-android-wheel-x86_64-sha256=98c76ea46bc44284896f4c042f0d1e7fb3b2de1ab2d921629dea3f7b4aa88d0a
+panda3d-source-commit=ec9ea0a93a7de249efea3f41b4fdf878f5e1650b
+panda3d-thirdparty=https://rdb.name/thirdparty-android.tar.gz
+openssl-source=https://www.openssl.org/source/openssl-1.1.1m.tar.gz
+patchelf=https://github.com/NixOS/patchelf/releases/download/0.18.0/patchelf-0.18.0-x86_64.tar.gz
 android-sdk-platform=36
 android-build-tools=36.0.0
 android-ndk=29.0.14206865

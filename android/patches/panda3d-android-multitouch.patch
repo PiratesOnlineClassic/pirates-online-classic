@@ -1,5 +1,43 @@
+diff --git a/panda/src/android/android_main.cxx b/panda/src/android/android_main.cxx
+index 177b9ec43..aae96460e 100644
+--- a/panda/src/android/android_main.cxx
++++ b/panda/src/android/android_main.cxx
+@@ -25,6 +25,7 @@
+ // #define OPENGLES_1 #include "config_androiddisplay.h"
+ 
+ #include <fcntl.h>
++#include <cstdlib>
+ #include <sys/socket.h>
+ #include <arpa/inet.h>
+ 
+@@ -138,6 +139,14 @@ void android_main(struct android_app* app) {
+   const char *data_path = env->GetStringUTFChars(datadir, nullptr);
+ 
+   if (data_path != nullptr) {
++    // Publish the app-private files dir to Python before main()/Py_Initialize
++    // runs, so game bootstrap can set up writable config/log paths before
++    // any graphics window exists. internalDataPath is the same directory.
++    if (activity->internalDataPath != nullptr) {
++      setenv("POC_ANDROID_FILES_DIR", activity->internalDataPath, 1);
++    } else {
++      setenv("POC_ANDROID_FILES_DIR", data_path, 1);
++    }
+     Filename::_internal_data_dir = data_path;
+     android_cat.info() << "Path to data: " << data_path << "\n";
+ 
+@@ -307,5 +316,9 @@ void android_main(struct android_app* app) {
+   }
+ 
+   // Detach the thread before exiting.
+-  activity->vm->DetachCurrentThread();
++  // NOTE: intentionally not detaching the current thread here.  This
++  // code still runs inside the JNI entry point (nativeThreadEntry), and
++  // DetachCurrentThread from within native code aborts the process on
++  // ART ("attempting to detach while still running code") when the app
++  // exits.  The thread terminates immediately after returning to Java.
+ }
 diff --git a/panda/src/androiddisplay/androidGraphicsWindow.cxx b/panda/src/androiddisplay/androidGraphicsWindow.cxx
-index 3d66886..153f1c2 100644
+index 3d66886af..9f406beab 100644
 --- a/panda/src/androiddisplay/androidGraphicsWindow.cxx
 +++ b/panda/src/androiddisplay/androidGraphicsWindow.cxx
 @@ -26,6 +26,9 @@
@@ -12,17 +50,34 @@ index 3d66886..153f1c2 100644
  #include "android_native_app_glue.h"
  #include <android/window.h>
  #include <android/log.h>
-@@ -56,6 +59,9 @@ AndroidGraphicsWindow(GraphicsEngine *engine, GraphicsPipe *pipe,
+@@ -47,6 +50,7 @@ AndroidGraphicsWindow(GraphicsEngine *engine, GraphicsPipe *pipe,
+                       GraphicsOutput *host) :
+   GraphicsWindow(engine, pipe, std::move(name), fb_prop, win_prop, flags, gsg, host),
+   _primary_pointer_down(false),
++  _primary_pointer_id(-1),
+   _mouse_button_state(0)
+ {
+   AndroidGraphicsPipe *android_pipe;
+@@ -56,6 +60,10 @@ AndroidGraphicsWindow(GraphicsEngine *engine, GraphicsPipe *pipe,
    _egl_surface = 0;
  
    _app = panda_android_app;
-+  if (_app->activity != nullptr && _app->activity->internalDataPath != nullptr) {
++  if (_app != nullptr && _app->activity != nullptr &&
++      _app->activity->internalDataPath != nullptr) {
 +    setenv("POC_ANDROID_FILES_DIR", _app->activity->internalDataPath, 1);
 +  }
  
    PT(GraphicsWindowInputDevice) device = GraphicsWindowInputDevice::pointer_and_keyboard(this, "keyboard_mouse");
    add_input_device(device);
-@@ -434,6 +440,7 @@ ns_handle_command(int32_t command) {
+@@ -245,6 +253,7 @@ set_properties_now(WindowProperties &properties) {
+  */
+ void AndroidGraphicsWindow::
+ close_window() {
++  cancel_touches();
+   destroy_surface();
+ 
+   if (_gsg != nullptr) {
+@@ -434,6 +443,7 @@ ns_handle_command(int32_t command) {
        system_changed_properties(properties);
        break;
      case APP_CMD_TERM_WINDOW:
@@ -30,7 +85,7 @@ index 3d66886..153f1c2 100644
        destroy_surface();
        properties.set_minimized(true);
        system_changed_properties(properties);
-@@ -452,14 +459,18 @@ ns_handle_command(int32_t command) {
+@@ -452,14 +462,18 @@ ns_handle_command(int32_t command) {
        system_changed_properties(properties);*/
        break;
      case APP_CMD_GAINED_FOCUS:
@@ -49,7 +104,7 @@ index 3d66886..153f1c2 100644
        close_window();
        properties.set_open(false);
        system_changed_properties(properties);
-@@ -532,12 +543,69 @@ handle_key_event(const AInputEvent *event) {
+@@ -532,115 +546,341 @@ handle_key_event(const AInputEvent *event) {
    return 1;
  }
  
@@ -64,31 +119,103 @@ index 3d66886..153f1c2 100644
 +}
 +
 +/**
-+ * Updates one pointer from an Android MotionEvent and queues its phase.
++ * Moves the synthetic mouse pointer outside the window, so releasing the
++ * primary touch on cancellation / focus loss / surface teardown cannot
++ * click a held DirectGUI button at the finger's last position.  Must run
++ * BEFORE button_up(): Panda (and DirectGui) evaluate the release against
++ * the pointer position current when the event is processed, in queue order.
++ */
++void AndroidGraphicsWindow::
++move_pointer_outside_window() {
++  double width = (_app != nullptr && _app->window != nullptr) ?
++    (double)ANativeWindow_getWidth(_app->window) : 1.0;
++  double height = (_app != nullptr && _app->window != nullptr) ?
++    (double)ANativeWindow_getHeight(_app->window) : 1.0;
++  if (width <= 0.0) width = 1.0;
++  if (height <= 0.0) height = 1.0;
++  _input->set_pointer_in_window(-width, -height);
++}
++
++/**
++ * Releases the touch-emulated mouse1 (if down) and forgets the primary
++ * pointer.  Idempotent, and a no-op for a purely hardware-mouse press (no
++ * touch primary is tracked).
++ *
++ * With outside=true (cancellation, focus loss, surface teardown) the
++ * pointer is moved outside the window BEFORE the release, so the release
++ * cannot click a held DirectGUI button at the finger's last position.
++ * With outside=false (a normal finger lift) the release happens at the
++ * finger's final position: moving the pointer out first would clear the
++ * MouseWatcher's current region before it processes the release, and
++ * PGButton would (correctly, from its point of view) see an outside
++ * release and never click.
++ */
++void AndroidGraphicsWindow::
++release_primary_mouse(bool outside_release) {
++  if (_primary_pointer_id == -1 &&
++      (_mouse_button_state & AMOTION_EVENT_BUTTON_PRIMARY) == 0) {
++    return;
++  }
++  if (outside_release) {
++    move_pointer_outside_window();
++  }
++  if ((_mouse_button_state & AMOTION_EVENT_BUTTON_PRIMARY) != 0) {
++    _input->button_up(MouseButton::one());
++    _mouse_button_state &= ~AMOTION_EVENT_BUTTON_PRIMARY;
++  }
++  _primary_pointer_id = -1;
++  _primary_pointer_down = false;
++}
++
++/**
++ * Updates one tracked pointer from an Android MotionEvent and queues its
++ * phase.  Pointer IDs (not indices) are the identity: an index is only a
++ * slot in this one event and shifts when an earlier finger lifts.
++ * Duplicate "begin" for an already-tracked ID (pointer reuse without an
++ * intervening end, or a re-delivered DOWN) degrades to "move"; move/end/
++ * cancel for an unknown ID are dropped.
 + */
 +void AndroidGraphicsWindow::
 +update_touch_event(const char *phase, const AInputEvent *event, int32_t index) {
++  int32_t pointer_count = AMotionEvent_getPointerCount(event);
++  if (index < 0 || index >= pointer_count) {
++    return;
++  }
 +  int32_t tool = AMotionEvent_getToolType(event, index);
-+  if (tool != AMOTION_EVENT_TOOL_TYPE_FINGER && tool != AMOTION_EVENT_TOOL_TYPE_STYLUS) {
++  if (tool != AMOTION_EVENT_TOOL_TYPE_FINGER &&
++      tool != AMOTION_EVENT_TOOL_TYPE_STYLUS) {
 +    return;
 +  }
 +  int32_t id = AMotionEvent_getPointerId(event, index);
-+  if (strcmp(phase, "end") == 0 && _active_touches.find(id) == _active_touches.end()) {
++  auto it = _active_touches.find(id);
++  bool is_begin = strcmp(phase, "begin") == 0;
++  bool is_end = strcmp(phase, "end") == 0;
++  bool is_cancel = strcmp(phase, "cancel") == 0;
++  if (it == _active_touches.end() && !is_begin) {
 +    return;
 +  }
-+  double x = AMotionEvent_getX(event, index) - _app->contentRect.left;
-+  double y = AMotionEvent_getY(event, index) - _app->contentRect.top;
-+  if (strcmp(phase, "begin") == 0 || strcmp(phase, "move") == 0) {
++  double x = (double)AMotionEvent_getX(event, index) - _app->contentRect.left;
++  double y = (double)AMotionEvent_getY(event, index) - _app->contentRect.top;
++  if (is_begin && it != _active_touches.end()) {
++    emit_touch_event("move", id, x, y);
++    it->second = std::make_pair(x, y);
++    return;
++  }
++  if (is_begin || strcmp(phase, "move") == 0) {
 +    _active_touches[id] = std::make_pair(x, y);
 +  }
 +  emit_touch_event(phase, id, x, y);
-+  if (strcmp(phase, "end") == 0 || strcmp(phase, "cancel") == 0) {
++  if (is_end || is_cancel) {
 +    _active_touches.erase(id);
 +  }
 +}
 +
 +/**
-+ * Cancels every active finger in deterministic ID order.
++ * Cancels every active touch exactly once, in deterministic ID order, using
++ * each finger's last tracked position, then releases the emulated mouse1
++ * outside the window.  Safe to call repeatedly (focus loss + TERM_WINDOW +
++ * close_window commonly race): later calls find nothing tracked and emit
++ * nothing.
 + */
 +void AndroidGraphicsWindow::
 +cancel_touches() {
@@ -96,75 +223,314 @@ index 3d66886..153f1c2 100644
 +    emit_touch_event("cancel", touch.first, touch.second.first, touch.second.second);
 +  }
 +  _active_touches.clear();
-+
-+  // Release the primary touch emulated as mouse1, with the cursor outside the
-+  // window so a focus-loss cancellation cannot click a held DirectGUI button.
-+  if (_primary_pointer_down) {
-+    double width = _app->window != nullptr ? ANativeWindow_getWidth(_app->window) : 1.0;
-+    double height = _app->window != nullptr ? ANativeWindow_getHeight(_app->window) : 1.0;
-+    _input->set_pointer_in_window(-width, -height);
-+    _input->button_up(MouseButton::one());
-+    _mouse_button_state &= ~AMOTION_EVENT_BUTTON_PRIMARY;
-+    _primary_pointer_down = false;
-+  }
++  release_primary_mouse();
 +}
 +
  /**
   * Processes a motion event.
++ *
++ * Touch pointers (finger/stylus, no hardware buttons) take a dedicated path
++ * that never falls through to the stock tail below: that tail recomputes
++ * mouse1 from the transient index-0 pointer and unconditionally calls
++ * set_pointer_in_window(getX(event,0), getY(event,0)), which would (a) move
++ * the emulated mouse to whatever finger now occupies index 0, (b) silently
++ * transfer mouse1 ownership when the primary finger lifts while others
++ * remain, and (c) overwrite the outside-window position set for a cancel,
++ * re-arming a DirectGUI click on release.  Hardware mouse / scroll / hover
++ * / stylus-button events keep the stock path verbatim.
   */
  int32_t AndroidGraphicsWindow::
  handle_motion_event(const AInputEvent *event) {
    int32_t action = AMotionEvent_getAction(event);
-+  bool was_primary_pointer_down = _primary_pointer_down;
    int32_t pointer_index = (action >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
    action &= AMOTION_EVENT_ACTION_MASK;
- 
-@@ -549,6 +617,43 @@ handle_motion_event(const AInputEvent *event) {
-     _primary_pointer_down = false;
+-
+-  if (action == AMOTION_EVENT_ACTION_DOWN) {
+-    _primary_pointer_down = true;
+-  }
+-  else if (action == AMOTION_EVENT_ACTION_UP
+-        || action == AMOTION_EVENT_ACTION_CANCEL) {
+-    _primary_pointer_down = false;
++  int32_t pointer_count = AMotionEvent_getPointerCount(event);
++
++  // ACTION_CANCEL ends the whole touch stream.  Cancel once from tracked
++  // state and suppress the stock tail entirely (no button recompute, no
++  // set_pointer_in_window(event,0) after the outside-window release).
++  if (action == AMOTION_EVENT_ACTION_CANCEL) {
++    cancel_touches();
++    return 1;
    }
  
-+  // Android pointer indices are transient; pointer IDs remain stable for the
-+  // lifetime of each finger. Preserve the native callback order in Panda's
-+  // FIFO event queue, and report coordinates in the render surface's pixels.
-+  int32_t pointer_count = AMotionEvent_getPointerCount(event);
+-  int32_t button_state = AMotionEvent_getButtonState(event);
+-
+-  // Emulate mouse click; as long as the primary pointer is held down,
+-  // and no other mouse button is causing it, the primary mouse button
+-  // is considered depressed.
+-  if (button_state == 0 && _primary_pointer_down &&
+-      action != AMOTION_EVENT_ACTION_BUTTON_RELEASE) {
+-    button_state |= AMOTION_EVENT_BUTTON_PRIMARY;
++  // Is the acting pointer a touch pointer?  For MOVE the acting index is
++  // meaningless (all pointers move), so treat any event while touches are
++  // tracked as a touch event; a mouse MOVE with no touches tracked keeps
++  // the hardware path.
++  int32_t acting_tool = AMOTION_EVENT_TOOL_TYPE_UNKNOWN;
++  if (action == AMOTION_EVENT_ACTION_DOWN ||
++      action == AMOTION_EVENT_ACTION_POINTER_DOWN ||
++      action == AMOTION_EVENT_ACTION_UP ||
++      action == AMOTION_EVENT_ACTION_POINTER_UP) {
++    if (pointer_index >= 0 && pointer_index < pointer_count) {
++      acting_tool = AMotionEvent_getToolType(event, pointer_index);
++    }
++  } else if (pointer_count > 0) {
++    acting_tool = AMotionEvent_getToolType(event, 0);
+   }
+-
+-  int32_t changed = _mouse_button_state ^ button_state;
+-  if (changed != 0) {
+-    if (changed & AMOTION_EVENT_BUTTON_PRIMARY) {
+-      if (button_state & AMOTION_EVENT_BUTTON_PRIMARY) {
+-        _input->button_down(MouseButton::one());
+-      } else {
+-        _input->button_up(MouseButton::one());
++  bool touch_event =
++    acting_tool == AMOTION_EVENT_TOOL_TYPE_FINGER ||
++    acting_tool == AMOTION_EVENT_TOOL_TYPE_STYLUS ||
++    (action == AMOTION_EVENT_ACTION_MOVE && !_active_touches.empty());
++
++  if (!touch_event) {
++    // Hardware mouse / keyboard-adjacent motion: stock Panda behaviour.
++      if (action == AMOTION_EVENT_ACTION_DOWN) {
++        _primary_pointer_down = true;
+       }
+-    }
+-    if (changed & AMOTION_EVENT_BUTTON_SECONDARY) {
+-      if (button_state & AMOTION_EVENT_BUTTON_SECONDARY) {
+-        _input->button_down(MouseButton::three());
+-      } else {
+-        _input->button_up(MouseButton::three());
++      else if (action == AMOTION_EVENT_ACTION_UP
++            || action == AMOTION_EVENT_ACTION_CANCEL) {
++        _primary_pointer_down = false;
+       }
+-    }
+-    if (changed & AMOTION_EVENT_BUTTON_TERTIARY) {
+-      if (button_state & AMOTION_EVENT_BUTTON_TERTIARY) {
+-        _input->button_down(MouseButton::two());
+-      } else {
+-        _input->button_up(MouseButton::two());
++
++      int32_t button_state = AMotionEvent_getButtonState(event);
++
++      // Emulate mouse click; as long as the primary pointer is held down,
++      // and no other mouse button is causing it, the primary mouse button
++      // is considered depressed.
++      if (button_state == 0 && _primary_pointer_down &&
++          action != AMOTION_EVENT_ACTION_BUTTON_RELEASE) {
++        button_state |= AMOTION_EVENT_BUTTON_PRIMARY;
+       }
+-    }
+-    if (changed & AMOTION_EVENT_BUTTON_BACK) {
+-      if (button_state & AMOTION_EVENT_BUTTON_BACK) {
+-        _input->button_down(MouseButton::four());
+-      } else {
+-        _input->button_up(MouseButton::four());
++
++      int32_t changed = _mouse_button_state ^ button_state;
++      if (changed != 0) {
++        if (changed & AMOTION_EVENT_BUTTON_PRIMARY) {
++          if (button_state & AMOTION_EVENT_BUTTON_PRIMARY) {
++            _input->button_down(MouseButton::one());
++          } else {
++            _input->button_up(MouseButton::one());
++          }
++        }
++        if (changed & AMOTION_EVENT_BUTTON_SECONDARY) {
++          if (button_state & AMOTION_EVENT_BUTTON_SECONDARY) {
++            _input->button_down(MouseButton::three());
++          } else {
++            _input->button_up(MouseButton::three());
++          }
++        }
++        if (changed & AMOTION_EVENT_BUTTON_TERTIARY) {
++          if (button_state & AMOTION_EVENT_BUTTON_TERTIARY) {
++            _input->button_down(MouseButton::two());
++          } else {
++            _input->button_up(MouseButton::two());
++          }
++        }
++        if (changed & AMOTION_EVENT_BUTTON_BACK) {
++          if (button_state & AMOTION_EVENT_BUTTON_BACK) {
++            _input->button_down(MouseButton::four());
++          } else {
++            _input->button_up(MouseButton::four());
++          }
++        }
++        if (changed & AMOTION_EVENT_BUTTON_FORWARD) {
++          if (button_state & AMOTION_EVENT_BUTTON_FORWARD) {
++            _input->button_down(MouseButton::five());
++          } else {
++            _input->button_up(MouseButton::five());
++          }
++        }
++        _mouse_button_state = button_state;
+       }
+-    }
+-    if (changed & AMOTION_EVENT_BUTTON_FORWARD) {
+-      if (button_state & AMOTION_EVENT_BUTTON_FORWARD) {
+-        _input->button_down(MouseButton::five());
+-      } else {
+-        _input->button_up(MouseButton::five());
++
++      if (action == AMOTION_EVENT_ACTION_SCROLL) {
++        float v = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_VSCROLL, pointer_index);
++        float h = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_HSCROLL, pointer_index);
++
++        if (v > 0.5) {
++          while (v > 0) {
++            _input->button_down(MouseButton::wheel_up());
++            _input->button_up(MouseButton::wheel_up());
++            v -= 1;
++          }
++        }
++        else if (v < 0.5) {
++          while (v < 0) {
++            _input->button_down(MouseButton::wheel_down());
++            _input->button_up(MouseButton::wheel_down());
++            v += 1;
++          }
++        }
++
++        // In my tests the scroll direction is opposite of what the docs indicate,
++        // ie. a positive value is left, not right.
++        if (h > 0.5) {
++          while (h > 0) {
++            _input->button_down(MouseButton::wheel_left());
++            _input->button_up(MouseButton::wheel_left());
++            h -= 1;
++          }
++        }
++        else if (h < 0.5) {
++          while (h < 0) {
++            _input->button_down(MouseButton::wheel_right());
++            _input->button_up(MouseButton::wheel_right());
++            h += 1;
++          }
++        }
+       }
+-    }
+-    _mouse_button_state = button_state;
+-  }
+ 
+-  if (action == AMOTION_EVENT_ACTION_SCROLL) {
+-    float v = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_VSCROLL, pointer_index);
+-    float h = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_HSCROLL, pointer_index);
++      float x = AMotionEvent_getX(event, 0) - _app->contentRect.left;
++      float y = AMotionEvent_getY(event, 0) - _app->contentRect.top;
+ 
+-    if (v > 0.5) {
+-      while (v > 0) {
+-        _input->button_down(MouseButton::wheel_up());
+-        _input->button_up(MouseButton::wheel_up());
+-        v -= 1;
++      _input->set_pointer_in_window(x, y);
++  return 1;
++  }
++
 +  switch (action) {
 +    case AMOTION_EVENT_ACTION_DOWN:
-+    case AMOTION_EVENT_ACTION_POINTER_DOWN:
++    case AMOTION_EVENT_ACTION_POINTER_DOWN: {
++      if (pointer_index < 0 || pointer_index >= pointer_count) {
++        cancel_touches();
++        return 1;
+       }
+-    }
+-    else if (v < 0.5) {
+-      while (v < 0) {
+-        _input->button_down(MouseButton::wheel_down());
+-        _input->button_up(MouseButton::wheel_down());
+-        v += 1;
++      int32_t id = AMotionEvent_getPointerId(event, pointer_index);
++      bool already_tracked = _active_touches.find(id) != _active_touches.end();
 +      update_touch_event("begin", event, pointer_index);
++      if (!already_tracked && _primary_pointer_id == -1 &&
++          AMotionEvent_getButtonState(event) == 0) {
++        // First finger down owns the emulated mouse.  A stylus/mouse with
++        // real hardware buttons (button_state != 0) must not claim it.
++        _primary_pointer_id = id;
++        _primary_pointer_down = true;
+       }
 +      break;
+     }
+-
+-    // In my tests the scroll direction is opposite of what the docs indicate,
+-    // ie. a positive value is left, not right.
+-    if (h > 0.5) {
+-      while (h > 0) {
+-        _input->button_down(MouseButton::wheel_left());
+-        _input->button_up(MouseButton::wheel_left());
+-        h -= 1;
 +    case AMOTION_EVENT_ACTION_MOVE:
 +      for (int32_t i = 0; i < pointer_count; ++i) {
 +        int32_t id = AMotionEvent_getPointerId(event, i);
 +        if (_active_touches.find(id) != _active_touches.end()) {
 +          update_touch_event("move", event, i);
 +        }
-+      }
+       }
+-    }
+-    else if (h < 0.5) {
+-      while (h < 0) {
+-        _input->button_down(MouseButton::wheel_right());
+-        _input->button_up(MouseButton::wheel_right());
+-        h += 1;
 +      break;
 +    case AMOTION_EVENT_ACTION_UP:
-+    case AMOTION_EVENT_ACTION_POINTER_UP:
++    case AMOTION_EVENT_ACTION_POINTER_UP: {
++      if (pointer_index < 0 || pointer_index >= pointer_count) {
++        cancel_touches();
++        return 1;
+       }
++      int32_t id = AMotionEvent_getPointerId(event, pointer_index);
++      bool was_primary = (id == _primary_pointer_id);
 +      update_touch_event("end", event, pointer_index);
-+      break;
-+    case AMOTION_EVENT_ACTION_CANCEL:
-+      for (int32_t i = 0; i < pointer_count; ++i) {
-+        int32_t id = AMotionEvent_getPointerId(event, i);
-+        if (_active_touches.find(id) != _active_touches.end()) {
-+          update_touch_event("cancel", event, i);
-+        }
++      if (was_primary) {
++        // Primary lifted while secondaries may remain: release mouse1 at
++        // the finger's final position (outside=false) so a tap still
++        // clicks the button under it, and do NOT promote a secondary
++        // finger to mouse ownership (it stays a poc-touch pointer only).
++        // Returning here suppresses the stock index-0 tail that would
++        // otherwise teleport the pointer to the remaining finger and
++        // keep mouse1 down.
++        release_primary_mouse(false);
 +      }
-+      cancel_touches();
-+      if (was_primary_pointer_down) {
-+        double width = _app->window != nullptr ? ANativeWindow_getWidth(_app->window) : 1.0;
-+        double height = _app->window != nullptr ? ANativeWindow_getHeight(_app->window) : 1.0;
-+        _input->set_pointer_in_window(-width, -height);
-+      }
-+      break;
-+  }
-+
-   int32_t button_state = AMotionEvent_getButtonState(event);
++      return 1;
+     }
++    default:
++      // HOVER_*, SCROLL and BUTTON_* from a touch tooltype: nothing to
++      // emulate (scroll/wheel arrives as hardware mouse, handled above).
++      return 1;
+   }
  
-   // Emulate mouse click; as long as the primary pointer is held down,
+-  float x = AMotionEvent_getX(event, 0) - _app->contentRect.left;
+-  float y = AMotionEvent_getY(event, 0) - _app->contentRect.top;
+-
+-  _input->set_pointer_in_window(x, y);
+-
++  // Keep the emulated mouse on the primary finger's tracked position --
++  // never index 0 -- and press mouse1 only after positioning it, so a
++  // press is not delivered at the previous finger's location.
++  auto primary = _active_touches.find(_primary_pointer_id);
++  if (primary != _active_touches.end()) {
++    _input->set_pointer_in_window(primary->second.first, primary->second.second);
++    if ((_mouse_button_state & AMOTION_EVENT_BUTTON_PRIMARY) == 0) {
++      _input->button_down(MouseButton::one());
++      _mouse_button_state |= AMOTION_EVENT_BUTTON_PRIMARY;
++    }
++  }
+   return 1;
+ }
+ 
 diff --git a/panda/src/androiddisplay/androidGraphicsWindow.h b/panda/src/androiddisplay/androidGraphicsWindow.h
-index 0493434..f16d900 100644
+index 049343482..5ae958352 100644
 --- a/panda/src/androiddisplay/androidGraphicsWindow.h
 +++ b/panda/src/androiddisplay/androidGraphicsWindow.h
 @@ -24,6 +24,8 @@
@@ -176,21 +542,180 @@ index 0493434..f16d900 100644
  
  struct android_app;
  
-@@ -62,6 +64,9 @@ private:
+@@ -62,6 +64,11 @@ private:
    void ns_handle_command(int32_t command);
    int32_t handle_key_event(const AInputEvent *event);
    int32_t handle_motion_event(const AInputEvent *event);
 +  void emit_touch_event(const char *phase, int32_t id, double x, double y);
 +  void update_touch_event(const char *phase, const AInputEvent *event, int32_t index);
 +  void cancel_touches();
++  void move_pointer_outside_window();
++  void release_primary_mouse(bool outside_release = true);
  
    ButtonHandle map_button(int32_t keycode);
  
-@@ -73,6 +78,7 @@ private:
+@@ -72,7 +79,9 @@ private:
+   EGLSurface _egl_surface;
  
    bool _primary_pointer_down;
++  int32_t _primary_pointer_id;
    int32_t _mouse_button_state;
 +  std::map<int32_t, std::pair<double, double>> _active_touches;
  
    GraphicsWindowInputDevice *_input;
  
+diff --git a/panda/src/downloader/bioPtr.cxx b/panda/src/downloader/bioPtr.cxx
+index cad4d2a3b..abc496557 100644
+--- a/panda/src/downloader/bioPtr.cxx
++++ b/panda/src/downloader/bioPtr.cxx
+@@ -135,7 +135,15 @@ BioPtr(const URLSpec &url) : _connecting(false) {
+     struct addrinfo hints, *res = nullptr;
+     memset(&hints, 0, sizeof(hints));
+ 
++#ifdef __ANDROID__
++    // Bionic's getaddrinfo rejects AI_V4MAPPED|AI_ADDRCONFIG with
++    // EAI_BADFLAGS ("Invalid value for ai_flags"), which would make every
++    // connection through this path fail on Android.  No flags are needed
++    // for numeric addresses or DNS names on Android.
++    hints.ai_flags = 0;
++#else
+     hints.ai_flags = AI_V4MAPPED | AI_ADDRCONFIG;
++#endif
+     hints.ai_family = support_ipv6 ? AF_UNSPEC : AF_INET;
+     hints.ai_socktype = SOCK_STREAM;
+ 
+diff --git a/panda/src/glstuff/glGraphicsStateGuardian_src.cxx b/panda/src/glstuff/glGraphicsStateGuardian_src.cxx
+index 0c59c4f89..265ee314f 100644
+--- a/panda/src/glstuff/glGraphicsStateGuardian_src.cxx
++++ b/panda/src/glstuff/glGraphicsStateGuardian_src.cxx
+@@ -11044,7 +11044,14 @@ get_external_image_format(Texture *tex) const {
+   case Texture::F_rgbm:
+   case Texture::F_rgba8:
+   case Texture::F_rgba12:
++#ifdef OPENGLES
++    // Some ES drivers advertise EXT_texture_format_BGRA8888 but reject
++    // GL_BGRA in texStorage (emulator gfxstream does); always upload RGBA
++    // on ES -- copy_image() swaps BGRA sources for us.
++    return GL_RGBA;
++#else
+     return _supports_bgr ? GL_BGRA : GL_RGBA;
++#endif
+ 
+   case Texture::F_rgba4:
+   case Texture::F_rgba5:
+@@ -11061,27 +11068,29 @@ get_external_image_format(Texture *tex) const {
+ 
+   case Texture::F_luminance:
+ #ifdef OPENGLES
+-    return GL_LUMINANCE;
++    // GLES2 core has no luminance formats (and many drivers lack the OES
++    // extension); upload as RGBA -- copy_image() converts for us.
++    return GL_RGBA;
+ #else
+     return _supports_luminance_texture ? GL_LUMINANCE : GL_RED;
+ #endif
+   case Texture::F_luminance_alphamask:
+   case Texture::F_luminance_alpha:
+ #ifdef OPENGLES
+-    return GL_LUMINANCE_ALPHA;
++    return GL_RGBA;
+ #else
+     return _supports_luminance_texture ? GL_LUMINANCE_ALPHA : GL_RG;
+ #endif
+ 
+   case Texture::F_sluminance:
+ #ifdef OPENGLES
+-    return GL_LUMINANCE;
++    return GL_RGBA;
+ #else
+     return _supports_luminance_texture ? GL_LUMINANCE : GL_RGB;
+ #endif
+   case Texture::F_sluminance_alpha:
+ #ifdef OPENGLES
+-    return GL_LUMINANCE_ALPHA;
++    return GL_RGBA;
+ #else
+     return _supports_luminance_texture ? GL_LUMINANCE_ALPHA : GL_RGBA;
+ #endif
+@@ -11583,7 +11592,7 @@ get_internal_image_format(Texture *tex, bool force_sized) const {
+ #ifdef OPENGLES
+     {
+       // In OpenGL ES, the internal format must match the external format.
+-      return _supports_bgr ? GL_BGRA : GL_RGBA;
++      return GL_RGBA;
+     }
+ #else
+     if (component_type == Texture::T_unsigned_short) {
+@@ -11602,9 +11611,9 @@ get_internal_image_format(Texture *tex, bool force_sized) const {
+ 
+ #ifdef OPENGLES
+   case Texture::F_rgba8:
+-    return _supports_bgr ? GL_BGRA : GL_RGBA8_OES;
++    return GL_RGBA8_OES;
+   case Texture::F_rgba12:
+-    return _supports_bgr ? GL_BGRA : (force_sized ? GL_RGBA8 : GL_RGBA);
++    return force_sized ? GL_RGBA8 : GL_RGBA;
+ #else
+   case Texture::F_rgba8:
+     if (Texture::is_unsigned(component_type)) {
+@@ -11799,7 +11808,7 @@ get_internal_image_format(Texture *tex, bool force_sized) const {
+ 
+   case Texture::F_luminance:
+ #ifdef OPENGLES
+-    return force_sized ? GL_LUMINANCE8 : GL_LUMINANCE;
++    return GL_RGBA8;
+ #else
+     if (_supports_luminance_texture) {
+       switch (component_type) {
+@@ -11830,7 +11839,7 @@ get_internal_image_format(Texture *tex, bool force_sized) const {
+   case Texture::F_luminance_alpha:
+   case Texture::F_luminance_alphamask:
+ #ifdef OPENGLES
+-    return force_sized ? GL_LUMINANCE8_ALPHA8 : GL_LUMINANCE_ALPHA;
++    return GL_RGBA8;
+ #else
+     if (_supports_luminance_texture) {
+       switch (component_type) {
+diff --git a/pandatool/src/deploy-stub/android_main.cxx b/pandatool/src/deploy-stub/android_main.cxx
+index d0b0e7d3b..3adb6bb9b 100644
+--- a/pandatool/src/deploy-stub/android_main.cxx
++++ b/pandatool/src/deploy-stub/android_main.cxx
+@@ -27,6 +27,9 @@
+ #include <sys/mman.h>
+ #include <android/log.h>
+ 
++#include <cstdlib>
++#include <string>
++#include <thread>
+ // Leave room for future expansion.
+ #define MAX_NUM_POINTERS 24
+ 
+@@ -144,6 +147,15 @@ void android_main(struct android_app *app) {
+   const char *data_path = env->GetStringUTFChars(datadir, nullptr);
+ 
+   if (data_path != nullptr) {
++    // Publish the app-private files dir to Python before the frozen
++    // interpreter starts, so game bootstrap can set up writable
++    // config/log paths before any graphics window exists.
++    if (activity->internalDataPath != nullptr) {
++      setenv("POC_ANDROID_FILES_DIR", activity->internalDataPath, 1);
++    } else {
++      std::string files_path = std::string(data_path) + "/files";
++      setenv("POC_ANDROID_FILES_DIR", files_path.c_str(), 1);
++    }
+     Filename::_internal_data_dir = data_path;
+     android_cat.info() << "Path to data: " << data_path << "\n";
+ 
+@@ -391,7 +403,11 @@ void android_main(struct android_app *app) {
+   }
+ 
+   // Detach the thread before exiting.
+-  activity->vm->DetachCurrentThread();
++  // NOTE: intentionally not detaching the current thread here.  This
++  // code still runs inside the JNI entry point (nativeThreadEntry), and
++  // DetachCurrentThread from within native code aborts the process on
++  // ART ("attempting to detach while still running code") when the app
++  // exits.  The thread terminates immediately after returning to Java.
+ 
+   _exit(0);
+ }

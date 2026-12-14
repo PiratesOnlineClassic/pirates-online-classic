@@ -22,9 +22,21 @@ class MobilePlatformTests(unittest.TestCase):
 
     def test_desktop_linux_is_not_treated_as_android(self):
         with mock.patch.object(sys, 'platform', 'linux'), \
-                mock.patch.object(sys, 'getandroidapilevel', None, create=True):
+                mock.patch.object(sys, 'getandroidapilevel', None, create=True), \
+                mock.patch.dict('os.environ', {}, clear=True):
             self.assertFalse(MobilePlatform.isAndroid())
             self.assertFalse(MobilePlatform.isMobile())
+
+    def test_android_files_dir_env_marks_android(self):
+        # The Android host bridge publishes POC_ANDROID_FILES_DIR before
+        # game startup; that alone identifies Android even when CPython
+        # reports plain linux without getandroidapilevel.
+        with mock.patch.object(sys, 'platform', 'linux'), \
+                mock.patch.object(sys, 'getandroidapilevel', None, create=True), \
+                mock.patch.dict('os.environ',
+                                {'POC_ANDROID_FILES_DIR': '/data/user/0/x/files'}):
+            self.assertTrue(MobilePlatform.isAndroid())
+            self.assertTrue(MobilePlatform.isMobile())
 
 
 if __name__ == '__main__':
