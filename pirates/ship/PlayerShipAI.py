@@ -272,7 +272,25 @@ class PlayerShipAI(DistributedShipAI):
         # player ships are never deleted when they sink, the ship stays in the avatar's
         # inventory with zero hp until it has been repaired by a shipwright...
         self.b_setGameState('Sunk', 0)
-        self.sendCrewToReturnLocation()
+
+        # the crew went down with the ship: defeating them routes them through
+        # the normal death flow, which throws them in the jail of their return
+        # island with the Vitae (groggy) penalty instead of teleporting them
+        # straight to the island...
+        immortals = []
+        for avatarId in list(self.crew):
+            avatar = self.air.doId2do.get(avatarId)
+            if not avatar:
+                continue
+
+            if avatar.getImmortal():
+                immortals.append(avatarId)
+            else:
+                avatar.b_setHp(0)
+
+        if immortals:
+            self.sendCrewToReturnLocation(
+                excludeIds=set(self.crew) - set(immortals))
 
     def sendCrewToReturnLocation(self, excludeIds=()):
         parentObj = self.getParentObj()

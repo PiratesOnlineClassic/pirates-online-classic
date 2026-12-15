@@ -501,6 +501,19 @@ class DeathTests(unittest.TestCase):
         world.avatarDefeated.assert_called_once_with(player)
         fsm.air.targetMgr.clearTarget.assert_called_once_with(player)
 
+    def test_defeat_in_a_treasure_map_clears_the_attackers(self):
+        # a treasure-map defeat is handled by the client leaving the map,
+        # not by the jail flow (sunk-ship crew rely on this branch too)...
+        player = makePlayer(hp=0)
+        fsm = self.makeFSM(player)
+        world = Mock(getType=Mock(return_value=PiratesGlobals.INSTANCE_TM))
+        player.getWorld = Mock(return_value=world)
+        player.getParentObj = Mock()
+        fsm.enterDeath()
+        fsm.air.targetMgr.clearAttacker.assert_called_once_with(player)
+        player.clearSkillEffects.assert_called_once_with()
+        player.getParentObj.assert_not_called()
+
     def test_jail_restores_avatar(self):
         player = makePlayer(stacks={InventoryType.Vitae_Level: 1}, hp=0, mojo=0)
         fsm = self.makeFSM(player)
