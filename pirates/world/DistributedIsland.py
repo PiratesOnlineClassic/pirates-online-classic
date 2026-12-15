@@ -149,6 +149,10 @@ class DistributedIsland(DistributedGameArea.DistributedGameArea, DistributedCart
         self.stopCustomEffects()
 
     def delete(self):
+        if getattr(self, 'nametag', None):
+            self.nametag.dispose()
+            self.nametag = None
+
         self.clearAnims()
         DistributedGameArea.DistributedGameArea.delete(self)
         DistributedCartesianGrid.DistributedCartesianGrid.delete(self)

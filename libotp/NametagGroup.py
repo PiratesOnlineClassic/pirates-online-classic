@@ -63,6 +63,7 @@ class NametagGroup:
         self.m_object_code = 0
         self.m_nametag3d_flag = 0
         self.m_manager = None
+        self.m_disposed = False
 
         self.m_region_seq += 1
 
@@ -269,6 +270,9 @@ class NametagGroup:
         return self.m_manager is not None
 
     def manage(self, manager):
+        if self.m_disposed:
+            return
+
         if not self.m_manager:
             self.m_manager = manager
             for nametag in self.m_nametags:
@@ -279,6 +283,26 @@ class NametagGroup:
             self.m_manager = None
             for nametag in self.m_nametags:
                 nametag.unmanage(manager)
+
+    def dispose(self):
+        # permanent counterpart to unmanage: also sever the native
+        # callbacks (see Nametag.dispose) and unlink the owner, so the
+        # whole group becomes collectible. Safe to call more than once.
+        if self.m_disposed:
+            return
+
+        self.m_disposed = True
+        if self.m_manager:
+            self.unmanage(self.m_manager)
+
+        for nametag in list(self.m_nametags):
+            nametag.dispose()
+            nametag.m_group = None
+
+        self.m_nametags = []
+        self.m_tag2d = None
+        self.m_tag3d = None
+        self.setAvatar(None)
 
     def addNametag(self, nametag):
         if nametag.m_group:
