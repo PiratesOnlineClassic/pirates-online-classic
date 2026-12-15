@@ -280,11 +280,13 @@ class DistributedShipAI(PosHprBroadcasterAI, DistributedMovingObjectAI, Distribu
 
             self.generateChildWithRequired(self.hull, PiratesGlobals.ShipZoneSilhouette)
 
-            # Create the mast objects:
+            # Create the mast objects (mainmasts, then foremast and aftmast):
             mastIndex = -1
             for mastConfigType in [shipConfigAll.get('setMastConfig1', 0),
                                    shipConfigAll.get('setMastConfig2', 0),
-                                   shipConfigAll.get('setMastConfig3', 0)]:
+                                   shipConfigAll.get('setMastConfig3', 0),
+                                   shipConfigAll.get('setForemastConfig', 0),
+                                   shipConfigAll.get('setAftmastConfig', 0)]:
 
                 mastIndex += 1
                 if mastConfigType == 0:
@@ -358,7 +360,9 @@ class DistributedShipAI(PosHprBroadcasterAI, DistributedMovingObjectAI, Distribu
         mastIndex = -1
         for configSailTypeList in [shipConfigAll.get('setSailConfig1', []),
                                    shipConfigAll.get('setSailConfig2', []),
-                                   shipConfigAll.get('setSailConfig3', [])]:
+                                   shipConfigAll.get('setSailConfig3', []),
+                                   shipConfigAll.get('setForesailConfig', []),
+                                   shipConfigAll.get('setAftsailConfig', [])]:
 
             mastIndex += 1
             if len(configSailTypeList) == 0:
@@ -367,6 +371,11 @@ class DistributedShipAI(PosHprBroadcasterAI, DistributedMovingObjectAI, Distribu
             sailIndex = -1
             for configSailType in configSailTypeList:
                 sailIndex += 1
+                if configSailType == 0:
+                    # tier placeholder (e.g. foresails [0, FORE, FORE]):
+                    # no sail object, but the index still counts for posIndex
+                    continue
+
                 sailConfig = ShipGlobals.getSailConfig(self.shipClass, mastIndex, sailIndex)
 
                 sail = DistributedSailAI(self.air)
@@ -377,7 +386,6 @@ class DistributedShipAI(PosHprBroadcasterAI, DistributedMovingObjectAI, Distribu
                 sail.setGeomParentId(0)
 
                 sail.setBaseTeam(shipTeam)
-                sail.setMastType(configSailType)
                 for key, value in list(sailConfig.items()):
                     if not hasattr(sail, key):
                         continue
