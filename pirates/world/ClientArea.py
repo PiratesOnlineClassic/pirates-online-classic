@@ -1063,7 +1063,7 @@ class ClientArea(DirectObject):
                             toLoad[currAddObj] = addObjs[currAddObj]
 
                     del self.toBeLoaded[currZoneToLoad]
-                if self.isGridLod and len(self.toBeLoaded) == 0:
+                if currZoneToLoad == zonesToLoad[-1] and self.isGridLod and len(self.toBeLoaded) == 0:
                     self.parentGridNodes()
 
         self.cr.distributedDistrict.worldCreator.processPostLoadCalls()
@@ -1141,7 +1141,6 @@ class ClientArea(DirectObject):
             for currGrid in self.GridLOD:
                 self.flattenGridNode(currGrid)
                 gridNode = self.GridLOD[currGrid].gridNode
-                gridNode.flattenStrong()
                 gridNode.reparentTo(self.staticGridRoot)
                 firstCollNode = gridNode.find('**/+CollisionNode')
                 if not firstCollNode.isEmpty():
