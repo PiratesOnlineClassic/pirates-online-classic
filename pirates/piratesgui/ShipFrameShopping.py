@@ -17,7 +17,10 @@ class ShipFrameShopping(ShipFrameSelect):
     def enableStatsOV(self, shipOV):
         self.snapShot = ShipSnapshot(self, shipOV, pos = self['snapShotPos'])
         typeStr = PLocalizer.YourShip
-        if shipOV.state not in 'Off':
+        if shipOV.state not in 'Off' and not (
+                self['mode'] == 'repair' and shipOV.state in ('Sunk', 'PutAway', 'Docked')):
+            # in repair mode the server accepts Off/PutAway/Sunk/Docked
+            # (see DistributedShopKeeperAI.requestPurchaseRepair)
             self.button['state'] = DGG.DISABLED
         else:
             self.button['state'] = DGG.NORMAL

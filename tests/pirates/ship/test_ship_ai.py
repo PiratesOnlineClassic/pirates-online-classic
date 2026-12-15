@@ -322,7 +322,7 @@ class DistributedShipAITests(unittest.TestCase):
 
 class PlayerShipAITests(unittest.TestCase):
 
-    def test_sunk_player_ship_is_kept_and_crew_sent_home(self):
+    def test_sunk_player_ship_is_kept_and_crew_sent_to_jail(self):
         teleportMgr = Mock()
         shipManager = ShipManagerAI.__new__(ShipManagerAI)
         shipManager.playerShips = set()
@@ -331,12 +331,12 @@ class PlayerShipAITests(unittest.TestCase):
         shipManager.playerShips.add(ship)
         self.assertTrue(shipManager.hasActiveShip(ship.doId))
 
-        island = SimpleNamespace(getUndockable=lambda: 0, getUniqueId=lambda: 'fallback')
-        builder = SimpleNamespace(getObject=lambda uniqueId: uniqueId == 'home', getIslands=lambda: [island])
-        world = SimpleNamespace(builder=builder)
-        ship.getParentObj = lambda: SimpleNamespace(getParentObj=lambda: world)
-        air.doId2do[42] = SimpleNamespace(doId=42, getReturnLocation=lambda: 'home')
-        air.doId2do[43] = SimpleNamespace(doId=43, getReturnLocation=lambda: 'elsewhere')
+        # crew are defeated (hp 0), which enters the Death state: its jail
+        # branch sends them to their return island's jail, groggy...
+        air.doId2do[42] = SimpleNamespace(
+            doId=42, getImmortal=lambda: False, b_setHp=Mock())
+        air.doId2do[43] = SimpleNamespace(
+            doId=43, getImmortal=lambda: False, b_setHp=Mock())
         ship.requestDelete = Mock()
 
         ship.handleShipSunk()
@@ -344,8 +344,9 @@ class PlayerShipAITests(unittest.TestCase):
         ship.requestDelete.assert_not_called()
         self.assertEqual(ship.gameState[0], 'Sunk')
         self.assertFalse(shipManager.hasActiveShip(ship.doId))
-        teleportMgr.d_initiateTeleport.assert_any_call(air.doId2do[42], locationUid='home', targetWorld=world)
-        teleportMgr.d_initiateTeleport.assert_any_call(air.doId2do[43], locationUid='fallback', targetWorld=world)
+        air.doId2do[42].b_setHp.assert_called_once_with(0)
+        air.doId2do[43].b_setHp.assert_called_once_with(0)
+        teleportMgr.d_initiateTeleport.assert_not_called()
 
     def test_attacked_is_broadcast(self):
         ship = makeShip()
