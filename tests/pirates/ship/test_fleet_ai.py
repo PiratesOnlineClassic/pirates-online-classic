@@ -212,6 +212,39 @@ class FleetSpawnTests(_TaskPatchedTestCase):
 
         self.taskMgr.doMethodLater.assert_called_once()
 
+    def test_spawned_fleet_accepts_a_point3_position(self):
+        # the ~spawnFleet magic word passes the invoker's bow position as an
+        # LPoint3f; _getFleetRoute used to slice it (pos[:2]), which Panda
+        # vectors reject with "sequence index must be integer, not 'slice'"
+        from pirates.ship.ShipManagerAI import ShipManagerAI
+        air = makeAir(dclassesByName=MagicMock())
+        shipManager = ShipManagerAI(air)
+        oceanGrid = _FakeOceanGrid()
+        shipManager.world = SimpleNamespace(oceanGrid=oceanGrid)
+        route = iter([(0, 20000), (20000, 20000), (20000, 0)])
+        shipManager._getValidSpawnPosition = lambda grid, world: next(route)
+
+        spawned = []
+
+        def spawnEnemyShip(shipClass, pos=None, heading=0, joinFleet=None):
+            ship = makeShip(cls=NPCShipAI, doId=1000 + len(spawned), air=air, npcShip=1, shipClass=shipClass)
+            ship.setPosHpr(pos[0], pos[1], 0, heading, 0, 0)
+            ship.gameFSM._getGridPos = lambda obj: obj.getPos()
+            joinFleet(ship)
+            spawned.append(ship)
+            return ship
+
+        shipManager._spawnEnemyShip = spawnEnemyShip
+        with patch.object(DistributedFormationAI, 'startPosHprBroadcast'):
+            formation = shipManager.spawnFleet(
+                FleetGlobals.TREASURE_FLEET, pos=Point3(5000, 6000, 0))
+
+        self.assertIsNotNone(formation)
+        route = formation.leader.gameFSM.setPatrolRoute.call_args[0][0]
+        self.assertEqual(route[0], (5000, 6000))
+        self.assertAlmostEqual(formation.leader.getX(), 5000)
+        self.assertAlmostEqual(formation.leader.getY(), 6000)
+
     def test_ship_manager_keeps_one_of_each_fleet_at_sea(self):
         from pirates.ship.ShipManagerAI import ShipManagerAI
         shipManager = ShipManagerAI(SimpleNamespace())

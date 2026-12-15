@@ -539,7 +539,8 @@ class ShipManagerAI:
         oceanGrid = self.world.oceanGrid
         world = oceanGrid.getParentObj()
         for _ in range(20):
-            start = tuple(pos[:2]) if pos is not None else self._getValidSpawnPosition(oceanGrid, world)
+            # tuple/list/LPoint3f all support [0]/[1]; only the latter rejects slices
+            start = (pos[0], pos[1]) if pos is not None else self._getValidSpawnPosition(oceanGrid, world)
             route = [start] + [self._getValidSpawnPosition(oceanGrid, world)
                 for _ in range(NPC_FLEET_ROUTE_POINTS - 1)]
             heading = -math.degrees(math.atan2(route[1][0] - start[0], route[1][1] - start[1]))
