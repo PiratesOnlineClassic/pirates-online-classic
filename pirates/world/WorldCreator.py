@@ -310,6 +310,8 @@ class WorldCreator(WorldCreatorBase.WorldCreatorBase, DirectObject.DirectObject)
         
         newEventSphereNode.addSolid(newEventSphere)
         newEventSphereNodePath = objParent.collisions.attachNewNode(newEventSphereNode)
+        objParent.buildSpheres.append(
+            (newEventSphereNodePath, newEventSphereName, self.cr.activeWorld, None))
         self.cr.activeWorld.accept('enter' + newEventSphereName, self.cr.activeWorld.enteredSphere, extraArgs = [
             [
                 msgName,
@@ -337,6 +339,8 @@ class WorldCreator(WorldCreatorBase.WorldCreatorBase, DirectObject.DirectObject)
         newSphereNode.setIntoCollideMask(collideType)
         newSphereNode.addSolid(newSphere)
         newSphereNodePath = objParent.collisions.attachNewNode(newSphereNode)
+        objParent.buildSpheres.append(
+            (newSphereNodePath, newSphereName, None, uid))
         objParent.addLocationSphere(uid, objPos, radius, locName)
         return newSphereNodePath
 

@@ -330,6 +330,10 @@ class DistributedGameArea(DistributedNode.DistributedNode):
         blockerColls = geom.findAllMatches('**/blocker_*')
         interior = False
         if not blockerColls.isEmpty():
+            # a new generation of blockers replaces the previous one;
+            # reset only when found, so callers that probe an empty
+            # geom afterwards do not drop the live generation
+            self.blockerColls = []
             if blockerColls[0].getName().find('_i') != -1:
                 interior = True
 

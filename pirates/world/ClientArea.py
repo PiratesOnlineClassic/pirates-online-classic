@@ -136,6 +136,7 @@ class ClientArea(DirectObject):
         self.smallObjectsLow = None
         self.allDetails = self.attachNewNode('allDetails')
         self.collisions = self.attachNewNode('collisions')
+        self.buildSpheres = []
         self.uniqueNum = 0
         self.staticGridRoot = self.attachNewNode('staticGrid')
         self.animNode = self.attachNewNode('animations')
@@ -1119,6 +1120,24 @@ class ClientArea(DirectObject):
         if hasattr(self, 'anims'):
             self.anims.clear()
 
+        # Uncached builds recreate spheres (and their listeners) on
+        # every entry, so sweep this build's here. With the disk cache
+        # on, leave them: restored copies rely on the original build's
+        # registrations, and the next restore replaces the whole
+        # collisions root anyway.
+        if not base.config.GetBool('want-disk-cache', 0):
+            for nodePath, sphereName, owner, uid in getattr(self, 'buildSpheres', []):
+                if owner is not None and uid is None:
+                    owner.ignore('enter' + sphereName)
+                    owner.ignore('exit' + sphereName)
+
+                if nodePath and not nodePath.isEmpty():
+                    nodePath.removeNode()
+
+                if uid is not None and hasattr(self, 'namedAreas'):
+                    self.namedAreas.pop(uid, None)
+
+        self.buildSpheres = []
         if base.config.GetBool('want-model-texture-cleanup', 1):
             ModelPool.garbageCollect()
             TexturePool.garbageCollect()
