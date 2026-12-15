@@ -24,6 +24,21 @@ from pirates.shipparts import MastDNA
 from pirates.uberdog.UberDogGlobals import InventoryType
 from pirates.shipparts import ShipPart
 import copy
+
+# one template per mast prefix, copied per mast (the Loader lookup
+# dominates pool-warm loadModelCopy, see Cannon._copyCannonCollisions)
+_mastCollTemplates = {}
+
+
+def _copyMastCollisions(filePrefix):
+    template = _mastCollTemplates.get(filePrefix)
+    if template is None:
+        template = _mastCollTemplates[filePrefix] = loader.loadModelCopy(
+            filePrefix + 'zero_collisions')
+
+    return NodePath(template.node().copySubgraph())
+
+
 mastNetRiggingAnchor = {
     ShipGlobals.MAINMASTL1: 1,
     ShipGlobals.MAINMASTL2: 2,
@@ -202,7 +217,7 @@ class Mast(DirectObject.DirectObject, NodePath, ShipPart.ShipPart):
         if self.collisions or self.isEmpty():
             return
         filePrefix = self.getPrefix(self.dna.mastType)
-        self.collisions = loader.loadModelCopy(filePrefix + 'zero_collisions')
+        self.collisions = _copyMastCollisions(filePrefix)
         self.collisions.reparentTo(self.propCollisions)
         coll = self.collisions.findAllMatches('**/collision_*')
         for c in coll:
