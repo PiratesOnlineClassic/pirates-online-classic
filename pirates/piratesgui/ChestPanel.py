@@ -53,7 +53,7 @@ class ChestPanel(DirectFrame):
         self.showIval = None
         self.destZ = 0.8
         self.active = False
-        self.currPageIndex = 0
+        self.currPageIndex = None
         self.pages = []
         self.pageTabs = []
         self.accept('page_down', self.__pageChange, [1])
