@@ -117,6 +117,21 @@ class GameStatsUDTests(unittest.TestCase):
         status.update(extra)
         self.air.districtTracker.handleDistrictStatus(channel, status)
 
+    def test_count_accounts_counts_semidbm_keys(self):
+        class NoLenDBM:
+            # like _SemiDBM: usable via keys(), but len() raises TypeError
+            def keys(self):
+                return ['Glare', 'dev']
+
+            def __len__(self):
+                raise TypeError("object of type '_SemiDBM' has no len()")
+
+        self.air.csm = SimpleNamespace(accountDB=SimpleNamespace(dbm=NoLenDBM()))
+        self.assertEqual(self.stats.countAccounts(), 2)
+
+        self.air.csm = SimpleNamespace()
+        self.assertIsNone(self.stats.countAccounts())
+
     def test_aggregates_districts(self):
         self.report(1, 5, districtName='Abassa', holidays=[14, 1], stats={
             'areas': {'Tortuga': 3, 'At Sea': 2}, 'playerShips': 2, 'playerShipsDocked': 1,

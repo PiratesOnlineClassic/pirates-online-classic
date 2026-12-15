@@ -121,7 +121,12 @@ class GameStatsUD:
     def countAccounts(self):
         accountDB = getattr(getattr(self.air, 'csm', None), 'accountDB', None)
         dbm = getattr(accountDB, 'dbm', None)
-        return len(dbm) if dbm is not None else None
+        if dbm is None:
+            return None
+
+        # _SemiDBM has no __len__ (len(dbm) raised TypeError on every refresh,
+        # leaving accountCount unset); count its keys, like GuildDB.getGuildIds.
+        return len(list(dbm.keys()))
 
     def refresh(self):
         values = {}
