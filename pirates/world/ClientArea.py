@@ -1113,6 +1113,12 @@ class ClientArea(DirectObject):
             sfxNode.removeNode()
         
         self.sfxNodes = []
+        # animation bundles are detached with animNode by the caller;
+        # drop the stale cache so the next load re-parents fresh bundles
+        # (reusing a detached bundle would leave animated props static)
+        if hasattr(self, 'anims'):
+            self.anims.clear()
+
         if base.config.GetBool('want-model-texture-cleanup', 1):
             ModelPool.garbageCollect()
             TexturePool.garbageCollect()
@@ -1278,6 +1284,9 @@ class ClientArea(DirectObject):
             anim.find('**/+AnimBundleNode').node().setName(name)
         else:
             (anim, name) = data
+            if not anim.isEmpty() and anim.getParent() != self.animNode:
+                anim.reparentTo(self.animNode)
+
         actor.renamePartBundles('modelRoot', name)
 
     def playAnims(self):
