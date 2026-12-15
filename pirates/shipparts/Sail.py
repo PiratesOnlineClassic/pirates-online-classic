@@ -296,7 +296,9 @@ class Sail(NodePath, ShipPart.ShipPart):
         else:
             fileSuffix = 'sail_' + str(self.dna.posIndex)
         filePrefix = self.currPrefix
-        self.collisions = loader.loadModel(filePrefix + 'zero_coll_' + fileSuffix)
+        # loadModelCopy, not loadModel: the pooled node must not be
+        # reparented, or the next sail steals this sail's collisions
+        self.collisions = loader.loadModelCopy(filePrefix + 'zero_coll_' + fileSuffix)
         self.collisions.reparentTo(self.propCollisions)
         self.coll = self.collisions.findAllMatches('**/collision*')
         for c in self.coll:
