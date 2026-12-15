@@ -44,9 +44,12 @@ class CannonPort(NodePath):
 
         filePrefix = CannonPortDict.get(cannonType)
         self.prop = ShipGlobals.getActor(filePrefix)[1]
-        self.openIval = Sequence(self.prop.actorInterval('Open'))
-        self.closeIval = Sequence(self.prop.actorInterval('Close'))
-        self.fireIval = Sequence(self.prop.actorInterval('Fire'))
+        # intervals are created lazily on first use (see _getOpenIval etc.):
+        # binding three actor intervals per port at ship generation stalled
+        # the main thread every time a ship loaded in at sea
+        self._openIval = None
+        self._closeIval = None
+        self._fireIval = None
         self.geom_Low = NodePath('broadsides')
         self.geom_Medium = self.prop.getLOD('med')
         self.geom_High = self.prop.getLOD('hi')
@@ -70,14 +73,23 @@ class CannonPort(NodePath):
         self.collSphereNodePath.setPos(self.locator.getPos())
         self.collSphereNodePath.setHpr(self.locator.getHpr())
         self.collSphereNodePath.stash()
-        self.openIval.append(Func(self.collSphereNodePath.unstash))
-        self.closeIval.append(Func(self.collSphereNodePath.stash))
+        # the unstash/stash Funcs are appended when the lazy intervals are
+        # created (see _getOpenIval/_getCloseIval)
 
     def delete(self):
-        if self.prop:
-            self.prop.clearPythonData()
+        # stop any lazily created intervals before the actor goes away,
+        # and bar play* from resurrecting them on the removed node...
+        self._isEnabled = 0
+        for attr in ('_openIval', '_closeIval', '_fireIval'):
+            ival = getattr(self, attr, None)
+            if ival is not None:
+                ival.pause()
+                setattr(self, attr, None)
 
-        self.prop.removeNode()
+        prop = getattr(self, 'prop', None)
+        if prop:
+            prop.clearPythonData()
+            prop.removeNode()
         self.removeNode()
         self.__parent = None
         if self.collSphereNodePath:
@@ -86,17 +98,39 @@ class CannonPort(NodePath):
         self.collSphereNodePath = None
         self.ship = None
 
+    def _getOpenIval(self):
+        if self._openIval is None:
+            self._openIval = Sequence(self.prop.actorInterval('Open'))
+            if self.collSphereNodePath:
+                self._openIval.append(Func(self.collSphereNodePath.unstash))
+
+        return self._openIval
+
+    def _getCloseIval(self):
+        if self._closeIval is None:
+            self._closeIval = Sequence(self.prop.actorInterval('Close'))
+            if self.collSphereNodePath:
+                self._closeIval.append(Func(self.collSphereNodePath.stash))
+
+        return self._closeIval
+
+    def _getFireIval(self):
+        if self._fireIval is None:
+            self._fireIval = Sequence(self.prop.actorInterval('Fire'))
+
+        return self._fireIval
+
     def playOpen(self, offset = 0):
-        if self._isEnabled:
-            self.openIval.start(offset, playRate = 2.0)
+        if self._isEnabled and hasattr(self, 'prop'):
+            self._getOpenIval().start(offset, playRate = 2.0)
 
     def playClosed(self, offset = 0):
-        if self._isEnabled:
-            self.closeIval.start(offset)
+        if self._isEnabled and hasattr(self, 'prop'):
+            self._getCloseIval().start(offset)
 
     def playFire(self, offset = 0):
-        if self._isEnabled:
-            self.fireIval.start(offset)
+        if self._isEnabled and hasattr(self, 'prop'):
+            self._getFireIval().start(offset)
 
     def setEnabled(self, state):
         if self._isEnabled != state:
