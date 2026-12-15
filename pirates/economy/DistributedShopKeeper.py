@@ -380,8 +380,22 @@ class DistributedShopKeeper:
             localAvatar.guiMgr.combatTray.tonicButton.getBestTonic()
             localAvatar.guiMgr.weaponPage.updateTonics()
 
+    def finishShipSelection(self):
+        # Leaving a ship submenu returns to the main interaction menu;
+        # Escape still exits entirely (stopInteract -> finishShopping)
+        if self.__invRequest:
+            DistributedInventoryBase.cancelGetInventory(self.__invRequest)
+            self.__invRequest = None
+
+        if self.pickShipGUI:
+            self.pickShipGUI.destroy()
+            self.pickShipGUI = None
+
+        if getattr(self, 'interactGUI', None):
+            self.interactGUI.show()
+
     def startRepair(self, storeType):
-        self.pickShipGUI = ShipShoppingPanel(PLocalizer.ShipRepair, doneCallback = self.confirmRepairShip, mode = 'repair')
+        self.pickShipGUI = ShipShoppingPanel(PLocalizer.ShipRepair, doneCallback = self.finishShipSelection, mode = 'repair')
         for shipId in base.localAvatar.getInventory().getShipDoIdList():
             self.pickShipGUI.addOwnShip(shipId, self.confirmRepairShip)
 
@@ -422,7 +436,7 @@ class DistributedShopKeeper:
             self.confirmDialog = None
 
     def startSellShip(self, storeType):
-        self.pickShipGUI = ShipShoppingPanel(PLocalizer.SellShip, doneCallback = self.confirmSellShip, mode = 'sell')
+        self.pickShipGUI = ShipShoppingPanel(PLocalizer.SellShip, doneCallback = self.finishShipSelection, mode = 'sell')
         
         def inventoryHere(inv):
             self._DistributedShopKeeper__invRequest = None
@@ -508,7 +522,7 @@ class DistributedShopKeeper:
         self.finishShopping()
 
     def startOverhaul(self, storeType):
-        self.pickShipGUI = ShipShoppingPanel(PLocalizer.ShipOverhaul, doneCallback = self.confirmOverhaulShip, mode = 'overhaul')
+        self.pickShipGUI = ShipShoppingPanel(PLocalizer.ShipOverhaul, doneCallback = self.finishShipSelection, mode = 'overhaul')
         for shipId in base.localAvatar.getInventory().getShipDoIdList():
             self.pickShipGUI.addOwnShip(shipId, self.confirmOverhaulShip)
     
