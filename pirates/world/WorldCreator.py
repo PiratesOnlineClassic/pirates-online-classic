@@ -122,12 +122,7 @@ class WorldCreator(WorldCreatorBase.WorldCreatorBase, DirectObject.DirectObject)
             if objParent == None:
                 self.notify.warning('Parent %s not found for %s' % (parentUid, objKey))
 
-        # Determine if this is static geometry. Dynamic lights are PROP_OBJ entries whose
-        # Visual is the editor bulb; they must only be created as lights in the dynamic pass.
-        is_static = False
         objectCat = self.findObjectCategory(objType)
-        if not dynamic and objectCat in ('PROP_OBJ', 'BUILDING_OBJ') and objType != 'Light - Dynamic':
-            is_static = True
 
         if dynamic:
             if objType == 'Jack Sparrow Standin' and base.config.GetBool('want-npcs', 1) is 1:
@@ -165,20 +160,6 @@ class WorldCreator(WorldCreatorBase.WorldCreatorBase, DirectObject.DirectObject)
                 radius = object.get('Scale', VBase3(500))[0]
             elif objType == 'Location Sphere':
                 newObj = self.addLocationSphere(objKey, object, objParent)
-
-        elif is_static and objParent:
-            # Attach static geometry to staticRoot for batching
-            staticRoot = self.getStaticRoot(objParent)
-            newObj = objParent.addChildObj(object, objKey, zoneLevel = zoneLevel, startTime = startTime, altParent = actualParentObj, actualParentObj = actualParentObj)
-            if newObj:
-                base.cr.uidMgr.uid2obj[objKey] = newObj
-                # Reparent to staticRoot for batching
-                if hasattr(newObj, 'getNodePath'):
-                    np = newObj.getNodePath()
-                    if not np.isEmpty():
-                        np.reparentTo(staticRoot)
-                elif hasattr(newObj, 'reparentTo'):
-                    newObj.reparentTo(staticRoot)
 
         elif objType == 'Player Spawn Node':
             if objParent:
@@ -245,9 +226,32 @@ class WorldCreator(WorldCreatorBase.WorldCreatorBase, DirectObject.DirectObject)
         objDict = object.get('Objects')
         if objDict:
             if newObj == None:
-                
-                callback = lambda param0 = 0, param1 = objDict, param2 = objKey, param3 = dynamic, param4 = -1: self.loadObjectDictDelayed(param0, param1, param2, param3, param4)
-                base.cr.uidMgr.addUidCallback(objKey, callback)
+                if not dynamic and object.get('Type') != 'Light - Dynamic' and \
+                        self.findObjectCategory(object.get('Type')) in ('PROP_OBJ', 'BUILDING_OBJ'):
+                    # the static pass skips prop geometry (the dynamic pass
+                    # loads it); still walk nested objects so spawn, boot,
+                    # cutscene and effect nodes parented to props register.
+                    # Nested cutscene origins attach to actualParentObj, so
+                    # pass a temporary node carrying this prop's transform
+                    # to keep their placement identical to the old pass.
+                    tempParent = actualParentObj
+                    tempNode = None
+                    if tempParent is None:
+                        tempParent = parent
+
+                    if hasattr(tempParent, 'attachNewNode'):
+                        tempNode = tempParent.attachNewNode(objKey + '_skippedParent')
+                        tempNode.setPosHprScale(
+                            object.get('Pos', (0, 0, 0)),
+                            object.get('Hpr', (0, 0, 0)),
+                            object.get('Scale', 1))
+                        self.loadObjectDict(objDict, parent, parentUid, dynamic, zoneLevel = zoneLevel, startTime = startTime, actualParentObj = tempNode)
+                        tempNode.removeNode()
+                    else:
+                        self.loadObjectDict(objDict, parent, parentUid, dynamic, zoneLevel = zoneLevel, startTime = startTime, actualParentObj = actualParentObj)
+                else:
+                    callback = lambda param0 = 0, param1 = objDict, param2 = objKey, param3 = dynamic, param4 = -1: self.loadObjectDictDelayed(param0, param1, param2, param3, param4)
+                    base.cr.uidMgr.addUidCallback(objKey, callback)
             else:
                 parentObj = newObj
                 newParentUid = objKey
@@ -418,17 +422,3 @@ class WorldCreator(WorldCreatorBase.WorldCreatorBase, DirectObject.DirectObject)
                 currObj()
         
         self.postLoadCalls = []
-
-    # Add a static root for batching static geometry
-    def getStaticRoot(self, parent):
-        if not hasattr(parent, 'staticRoot') or parent.staticRoot is None:
-            from panda3d.core import NodePath
-            parent.staticRoot = parent.attachNewNode('staticRoot')
-        return parent.staticRoot
-
-    def flattenStaticGeometry(self, parent):
-        if hasattr(parent, 'staticRoot') and parent.staticRoot is not None:
-            parent.staticRoot.flattenStrong()
-            self.notify.debug('Static geometry batched for parent: %s' % str(parent))
-
-
