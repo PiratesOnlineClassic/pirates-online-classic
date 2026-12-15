@@ -906,32 +906,38 @@ class DistributedIsland(DistributedGameArea.DistributedGameArea, DistributedCart
             self.ignore('exit' + self.locationSphereName)
 
     def buildCacheData(self):
-        coreCache = self.getCoreCache()
-        dependencies = self.cr.distributedDistrict.worldCreator.getFilelistByUid(self.uniqueId)
+        # with the disk cache off there is no record to fill: skip the
+        # lookups (and the setData payloads) entirely, not just the stores
+        wantDiskCache = base.config.GetBool('want-disk-cache', 0)
+        coreCache = self.getCoreCache() if wantDiskCache else None
         if self.playerBarrierNP:
             self.playerBarrierNP.detachNode()
 
         if self.geom:
             self.geom.detachNode()
 
-        gridGeomCache = self.getGridCache()
-        largeGeomCache = self.getLargeObjectsCache()
-        animCache = self.getAnimCache()
+        gridGeomCache = self.getGridCache() if wantDiskCache else None
+        largeGeomCache = self.getLargeObjectsCache() if wantDiskCache else None
+        animCache = self.getAnimCache() if wantDiskCache else None
         self.loadZoneObjects(-1)
         self.findAllMatches('**/=Holiday;+s').unstash()
         avatarParent = localAvatar.getParent()
         localAvatar.detachNode()
         largeObjectsLOD = self.largeObjectsHigh.getParent()
-        largeGeomCache.setData(largeObjectsLOD.node(), 0)
-        base.bamCache.store(largeGeomCache)
+        if largeGeomCache is not None:
+            largeGeomCache.setData(largeObjectsLOD.node(), 0)
+            base.bamCache.store(largeGeomCache)
         objectsHighParent = self.largeObjectsHigh.getParent()
         self.largeObjectsHigh.detachNode()
         objectsLowParent = self.largeObjectsLow.getParent()
         self.largeObjectsLow.detachNode()
-        gridGeomCache.setData(self.staticGridRoot.node(), 0)
-        base.bamCache.store(gridGeomCache)
-        animCache.setData(self.animNode.node(), 0)
-        base.bamCache.store(animCache)
+        if gridGeomCache is not None:
+            gridGeomCache.setData(self.staticGridRoot.node(), 0)
+            base.bamCache.store(gridGeomCache)
+
+        if animCache is not None:
+            animCache.setData(self.animNode.node(), 0)
+            base.bamCache.store(animCache)
         allDetailsParent = self.allDetails.getParent()
         self.allDetails.detachNode()
         for sphere in self.zoneSphere:
@@ -950,8 +956,9 @@ class DistributedIsland(DistributedGameArea.DistributedGameArea, DistributedCart
         if not shipDeployer.isEmpty():
             shipDeployer.detachNode()
 
-        coreCache.setData(self.node(), 0)
-        base.bamCache.store(coreCache)
+        if coreCache is not None:
+            coreCache.setData(self.node(), 0)
+            base.bamCache.store(coreCache)
         if not shipDeployer.isEmpty():
             shipDeployer.reparentTo(self)
 
@@ -975,67 +982,75 @@ class DistributedIsland(DistributedGameArea.DistributedGameArea, DistributedCart
             self.playerBarrierNP.reparentTo(self)
 
     def buildIslandTerrain(self):
-        islandGeomCache = self.getIslandCache()
+        islandGeomCache = self.getIslandCache() \
+            if base.config.GetBool('want-disk-cache', 0) else None
         self.loadIslandParts()
         if self.geom:
             flat = self.geom.find('**/island_flat_lod')
             if not flat.isEmpty():
                 flat.removeNode()
 
-            islandGeomCache.setData(self.geom.node(), 0)
-            base.bamCache.store(islandGeomCache)
+            if islandGeomCache is not None:
+                islandGeomCache.setData(self.geom.node(), 0)
+                base.bamCache.store(islandGeomCache)
         else:
             self.geom = NodePath('bad island')
             self.notify.warning('Island %s,%s terrain failed to load!' % (self.doId, self.name))
 
     def retrieveIslandTerrain(self):
-        islandGeomCache = self.getIslandCache()
-        if not islandGeomCache.hasData() or not base.config.GetBool('want-disk-cache', 0):
+        if not base.config.GetBool('want-disk-cache', 0):
             self.buildIslandTerrain()
         else:
-            data = islandGeomCache.getData()
-            newData = data.copySubgraph()
-            self.geom = NodePath(newData)
+            islandGeomCache = self.getIslandCache()
+            if not islandGeomCache.hasData():
+                self.buildIslandTerrain()
+            else:
+                data = islandGeomCache.getData()
+                newData = data.copySubgraph()
+                self.geom = NodePath(newData)
         self.geom.reparentTo(self)
 
     @report(types=['frameCount', 'args'], dConfigParam=['want-island-report'])
     def retrieveCacheData(self):
-        coreCache = self.getCoreCache()
-        if not coreCache.hasData() or not base.config.GetBool('want-disk-cache', 0):
+        if not base.config.GetBool('want-disk-cache', 0):
             self.buildCacheData()
         else:
-            gridGeomCache = self.getGridCache()
-            largeGeomCache = self.getLargeObjectsCache()
-            animCache = self.getAnimCache()
-            if gridGeomCache.hasData() and largeGeomCache.hasData() and animCache.hasData():
-                data = coreCache.getData()
-                newData = data.copySubgraph()
-                self.collisions.removeNode()
-                self.node().stealChildren(newData)
-                self.node().copyTags(newData)
-                self.collisions = self.find('collisions')
-                data = gridGeomCache.getData()
-                newData = data.copySubgraph()
-                self.staticGridRoot.node().stealChildren(newData)
-                self.staticGridRoot.node().copyTags(newData)
-                self.staticGridRoot.setClipPlane(base.farCull)
-                data = largeGeomCache.getData()
-                newData = data.copySubgraph()
-                largeObjects = NodePath(newData)
-                largeObjects.reparentTo(self.allDetails)
-                self.largeObjectsHigh.node().stealChildren(newData.getChild(0))
-                self.largeObjectsHigh.node().copyTags(newData)
-                self.largeObjectsLow.node().stealChildren(newData.getChild(1))
-                self.largeObjectsLow.node().copyTags(newData)
-                for np in self.largeObjectsHigh.findAllMatches('**/+LODNode'):
-                    np.setClipPlane(base.farCull)
-
-                data = animCache.getData()
-                newData = data.copySubgraph()
-                self.animNode.node().stealChildren(newData)
-                self.animNode.node().copyTags(newData)
-            else:
+            coreCache = self.getCoreCache()
+            if not coreCache.hasData():
                 self.buildCacheData()
+            else:
+                gridGeomCache = self.getGridCache()
+                largeGeomCache = self.getLargeObjectsCache()
+                animCache = self.getAnimCache()
+                if gridGeomCache.hasData() and largeGeomCache.hasData() and animCache.hasData():
+                    data = coreCache.getData()
+                    newData = data.copySubgraph()
+                    self.collisions.removeNode()
+                    self.node().stealChildren(newData)
+                    self.node().copyTags(newData)
+                    self.collisions = self.find('collisions')
+                    data = gridGeomCache.getData()
+                    newData = data.copySubgraph()
+                    self.staticGridRoot.node().stealChildren(newData)
+                    self.staticGridRoot.node().copyTags(newData)
+                    self.staticGridRoot.setClipPlane(base.farCull)
+                    data = largeGeomCache.getData()
+                    newData = data.copySubgraph()
+                    largeObjects = NodePath(newData)
+                    largeObjects.reparentTo(self.allDetails)
+                    self.largeObjectsHigh.node().stealChildren(newData.getChild(0))
+                    self.largeObjectsHigh.node().copyTags(newData)
+                    self.largeObjectsLow.node().stealChildren(newData.getChild(1))
+                    self.largeObjectsLow.node().copyTags(newData)
+                    for np in self.largeObjectsHigh.findAllMatches('**/+LODNode'):
+                        np.setClipPlane(base.farCull)
+
+                    data = animCache.getData()
+                    newData = data.copySubgraph()
+                    self.animNode.node().stealChildren(newData)
+                    self.animNode.node().copyTags(newData)
+                else:
+                    self.buildCacheData()
         holidayObjects = self.findAllMatches('**/=Holiday;+s')
         if holidayObjects.getNumPaths():
             self.accept('HolidayStarted', self.unstashHolidayObjects)
