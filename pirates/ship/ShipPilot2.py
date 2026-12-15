@@ -213,6 +213,9 @@ class ShipPilot2(PhysicsWalker):
         self.pusher = PhysicsCollisionHandler()
         self.pusher.setInPattern("enter%in")
         self.pusher.setOutPattern("exit%in")
+        # resolve contacts horizontally: slanted hull plates would
+        # otherwise push the ship downwards, and nothing restores Z
+        self.pusher.setHorizontal(True)
         
         #self.pusher.addCollider(self.cSphereNodePath, self.avatarNodePath)
 
@@ -585,6 +588,20 @@ class ShipPilot2(PhysicsWalker):
             #onScreenDebug.add("airborneHeight", "% 10.4f"%(
             #    self.getAirborneHeight(),))
 
+    def discardVerticalDrift(self, physObject):
+        # the ship node lives at z=0; discard any vertical drift. This
+        # only touches the steering physics object: sinking animates
+        # the ship's root child node, not this object.
+        vel = physObject.getVelocity()
+        if vel.getZ() != 0.0:
+            vel.setZ(0.0)
+            physObject.setVelocity(vel)
+
+        pos = physObject.getPosition()
+        if pos.getZ() != 0.0:
+            pos.setZ(0.0)
+            physObject.setPosition(pos)
+
     def handleAvatarControls(self, task):
         """
         Check on the arrow keys and update the avatar.
@@ -901,6 +918,8 @@ class ShipPilot2(PhysicsWalker):
             speed.normalize()
             speed *= speedLimit
             physObject.setVelocity(speed)
+
+        self.discardVerticalDrift(physObject)
 
         #rotMat=Mat3.rotateMatNormaxis(self.avatarNodePath.getH(), Vec3.up())
         #speed=rotMat.xform(speed)
