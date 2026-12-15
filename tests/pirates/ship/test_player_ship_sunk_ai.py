@@ -49,6 +49,41 @@ class PlayerShipSunkTests(_TaskPatchedTestCase):
         immortal.b_setHp.assert_not_called()
         ship.sendCrewToReturnLocation.assert_called_once_with(excludeIds={42})
 
+    def test_sunk_ship_stays_sunk_when_crew_departs(self):
+        # jail teleport removes the crew from the ship; the empty-crew
+        # PutAway transition must not overwrite the Sunk state, or the
+        # shipwright repair panel (and deploy state) lose track of it
+        from unittest.mock import MagicMock
+        from pirates.pirate.DistributedPlayerPirateAI import DistributedPlayerPirateAI
+
+        avatar = MagicMock(spec=DistributedPlayerPirateAI)
+        avatar.doId = 42
+        avatar.getDeleteEvent.return_value = 'distObjDelete-42'
+        ship = self.makeSunkShip({42: avatar})
+        ship.parentId = 0
+        ship.cr = ship.air
+        ship.gameFSM.getCurrentOrNextState.return_value = 'Sunk'
+        ship.gameState = ['Sunk', 0, 0]
+        ship.b_setGameState = Mock(side_effect=lambda *a: ship.gameState.__setitem__(0, a[0]))
+        ship.b_setDeploy = Mock()
+        ship.b_setLocation = Mock()
+        ship.air.worldGridManager = Mock()
+        ship.clientControllerDoId = 42
+        ship.releaseWheel = Mock()
+
+        ship._playerDeparted(avatar)
+
+        self.assertEqual(ship.gameState[0], 'Sunk')
+        ship.b_setDeploy.assert_not_called()
+        ship.b_setLocation.assert_not_called()
+        # every other departure cleanup still runs for a sunk ship...
+        self.assertNotIn(42, ship.crew)
+        ship.releaseWheel.assert_called_once_with(42)
+        avatar.b_setShipId.assert_called_once_with(0)
+        avatar.b_setActiveShipId.assert_called_once_with(0)
+        avatar.b_setCrewShipId.assert_called_once_with(0)
+        ship.air.worldGridManager.clearAvatarInterest.assert_called_once()
+
     def test_missing_crew_avatar_is_tolerated(self):
         captain = makeAvatar()
         ship = self.makeSunkShip({42: captain})

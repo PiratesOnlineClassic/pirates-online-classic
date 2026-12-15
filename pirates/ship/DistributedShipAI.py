@@ -504,7 +504,12 @@ class DistributedShipAI(PosHprBroadcasterAI, DistributedMovingObjectAI, Distribu
         # The ship must keep a parent: Astron silently drops the AI of an object
         # moved to (0, 0), so the AI would never hear the ship being deleted and
         # would later reuse a stale ship without its cannons, wheel or sails...
-        if len(self.crew) == 0 and self.PutAwayWhenEmpty:
+        if len(self.crew) == 0 and self.PutAwayWhenEmpty and \
+                self.getCurrentGameState() != 'Sunk':
+            # a sunk ship stays Sunk until it is repaired at the shipwright:
+            # overwriting it with PutAway here (the crew leaving for jail is
+            # exactly what empties it) made it indistinguishable from a
+            # bottled ship and broke the repair panel's state check...
             self.b_setGameState('PutAway', 0)
             self.b_setDeploy(0)
             self.b_setLocation(self.parentId, 0)
