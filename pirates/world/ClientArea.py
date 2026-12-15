@@ -23,6 +23,11 @@ from pirates.effects import ObjectEffects
 from pirates.effects import SoundFX
 AREA_CHILD_TYPE_PROP = 1
 
+# existence probes for animated tree tiers: allowInstance returns the
+# pooled model itself instead of a fresh copy that is thrown away
+_treeProbeOptions = LoaderOptions()
+_treeProbeOptions.setFlags(_treeProbeOptions.getFlags() | LoaderOptions.LFAllowInstance)
+
 class GridLODDef:
     
     def __init__(self, area, zoneId):
@@ -758,21 +763,23 @@ class ClientArea(DirectObject):
         if bLODLoaded:
             obj.setLODNode()
         
-        if loader.loadModelCopy(newModelName) != None:
+        # probe only: the result is discarded, so ask for the pooled
+        # instance (allowInstance) instead of paying for a copy
+        if loader.loadModel(newModelName, loaderOptions = _treeProbeOptions, okMissing = True) != None:
             if bLODLoaded:
                 obj.addLOD(1, 200, 0)
             
             obj.loadModel(newModelName, newPartName, '1')
         
         newModelName = re.sub('_hi', '_med', newModelName)
-        if loader.loadModelCopy(newModelName) != None:
+        if loader.loadModel(newModelName, loaderOptions = _treeProbeOptions, okMissing = True) != None:
             if bLODLoaded:
                 obj.addLOD(2, 400, 200)
             
             obj.loadModel(newModelName, newPartName, '2')
         
         newModelName = re.sub('_med', '_low', newModelName)
-        if loader.loadModelCopy(newModelName) != None:
+        if loader.loadModel(newModelName, loaderOptions = _treeProbeOptions, okMissing = True) != None:
             if bLODLoaded:
                 obj.addLOD(3, 1000, 400)
             
