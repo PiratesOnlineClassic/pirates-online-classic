@@ -44,6 +44,19 @@ distFireSfxNames = [
     'dist_cannon_09.mp3',
     'dist_cannon_10.mp3']
 
+# every cannon uses the same collision model; keep one template and copy
+# it per cannon (the Loader lookup dominates pool-warm loadModelCopy)
+_cannonCollTemplate = None
+
+
+def _copyCannonCollisions():
+    global _cannonCollTemplate
+    if _cannonCollTemplate is None:
+        _cannonCollTemplate = loader.loadModelCopy('models/shipparts/cannon_zero_collisions')
+
+    return NodePath(_cannonCollTemplate.node().copySubgraph())
+
+
 class Cannon(ShipPart.ShipPart, NodePath):
     notify = directNotify.newCategory('Cannon')
     localFireSfx = None
@@ -145,7 +158,7 @@ class Cannon(ShipPart.ShipPart, NodePath):
         if config.GetBool('disable-ship-geom', 0):
             return
         
-        self.coll = loader.loadModelCopy('models/shipparts/cannon_zero_collisions')
+        self.coll = _copyCannonCollisions()
         self.coll.reparentTo(self.propCollisions)
 
     def deleteCollisions(self):
