@@ -417,18 +417,12 @@ def wave():
     """
 
     response = '~wave num amplitude wavelength speed'
-    numWaves = patch.getNumWaves()
-    num = 0
-    while numWaves > 0:
+    for num in range(patch.getNumWaves()):
         if patch.isWaveEnabled(num):
-            numWaves -= 1
             if patch.getWaveTarget(num) != SeaPatchRoot.WTZ or patch.getWaveFunc(num) != SeaPatchRoot.WFSin:
                 response = '%s\n%s NON-SINE-WAVE' % (response, num)
             else:
                 response = '%s\n%s amp=%s len=%s spd=%s' % (response, num, patch.getWaveAmplitude(num), patch.getWaveLength(num), patch.getWaveSpeed(num))
-
-        num += 1
-
     return response
 
 @magicWord(category=CATEGORY_SYSTEM_ADMIN, types=[float, float])
