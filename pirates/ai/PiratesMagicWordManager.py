@@ -123,6 +123,8 @@ def pilot():
     from pirates.ship.DistributedShip import DistributedShip
     ships = [ship for ship in ships if isinstance(ship, DistributedShip)]
     print(ships)
+    if not ships:
+        return 'No ships found'
     closestShip = ships[0]
     closestDist = Vec3(closestShip.getPos(localAvatar)).lengthSquared()
     print(closestShip, closestDist)
@@ -308,16 +310,18 @@ def deployShip(shipIndex):
     """
 
     if not localAvatar.getInventory():
-        return
+        return 'No inventory found'
 
-    if not localAvatar.getInventory().getShipDoIdList():
-        return
-
+    ships = localAvatar.getInventory().getShipDoIdList()
+    if not ships:
+        return 'No ships found'
     if localAvatar.getActiveShipId():
         shipId = localAvatar.getActiveShipId()
         localAvatar.d_requestReturnShip(shipId)
     else:
-        shipId = localAvatar.getInventory().getShipDoIdList()[shipIndex]
+        if shipIndex < 0 or shipIndex >= len(ships):
+            return 'Invalid ship index %s' % shipIndex
+        shipId = ships[shipIndex]
         localAvatar.d_requestDeployShip(shipId)
 
 @magicWord(category=CATEGORY_SYSTEM_ADMIN, types=[str])
@@ -372,8 +376,8 @@ def cutscene(csId):
     Plays the requested cutscene id
     """
 
-    if csId >= len(CutsceneData.CutsceneNames):
-        return
+    if csId < 0 or csId >= len(CutsceneData.CutsceneNames):
+        return 'Invalid cutscene id %s' % csId
 
     name = CutsceneData.CutsceneNames[csId]
     cs = PythonUtil.ScratchPad()
