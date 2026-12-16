@@ -148,7 +148,7 @@ def todpanel():
     from pirates.leveleditor import TimeOfDayPanel
     p = TimeOfDayPanel.TimeOfDayPanel(tod)
 
-@magicWord(category=CATEGORY_SYSTEM_ADMIN)
+@magicWord(category=CATEGORY_SYSTEM_ADMIN, types=[float, float, float])
 def fogColor(red, green, blue):
     """
     Sets the local fog's color
@@ -159,7 +159,7 @@ def fogColor(red, green, blue):
 
     return 'Local fog color set to (%s, %s, %s, 1)' % (red, green, blue)
 
-@magicWord(category=CATEGORY_SYSTEM_ADMIN)
+@magicWord(category=CATEGORY_SYSTEM_ADMIN, types=[float])
 def fogDensity(density):
     """
     Sets the local fog's density
