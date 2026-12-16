@@ -16,6 +16,7 @@ from pirates.pirate import DistributedPlayerPirate
 from direct.distributed import DistributedCartesianGrid
 from pirates.piratesbase import PiratesGlobals
 from pirates.piratesgui.RadarUtil import RadarUtil
+from libpirates.SeaPatchRoot import SeaPatchRoot
 from pirates.cutscene import Cutscene, CutsceneData
 from pirates.effects.Fireflies import Fireflies
 from pirates.effects.GroundFog import GroundFog
@@ -416,13 +417,19 @@ def wave():
     Retrieves current SeaPatch wave settings
     """
 
+    world = getattr(base.cr, 'activeWorld', None)
+    water = world.getWater() if world and hasattr(world, 'getWater') else None
+    seaPatch = getattr(water, 'patch', None) if water else None
+    if seaPatch is None:
+        return 'Wave settings require an active SeaPatch ocean'
+
     response = '~wave num amplitude wavelength speed'
-    for num in range(patch.getNumWaves()):
-        if patch.isWaveEnabled(num):
-            if patch.getWaveTarget(num) != SeaPatchRoot.WTZ or patch.getWaveFunc(num) != SeaPatchRoot.WFSin:
+    for num in range(seaPatch.getNumWaves()):
+        if seaPatch.isWaveEnabled(num):
+            if seaPatch.getWaveTarget(num) != SeaPatchRoot.WTZ or seaPatch.getWaveFunc(num) != SeaPatchRoot.WFSin:
                 response = '%s\n%s NON-SINE-WAVE' % (response, num)
             else:
-                response = '%s\n%s amp=%s len=%s spd=%s' % (response, num, patch.getWaveAmplitude(num), patch.getWaveLength(num), patch.getWaveSpeed(num))
+                response = '%s\n%s amp=%s len=%s spd=%s' % (response, num, seaPatch.getWaveAmplitude(num), seaPatch.getWaveLength(num), seaPatch.getWaveSpeed(num))
     return response
 
 @magicWord(category=CATEGORY_SYSTEM_ADMIN, types=[float, float])
