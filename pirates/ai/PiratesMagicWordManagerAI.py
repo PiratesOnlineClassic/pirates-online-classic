@@ -252,6 +252,9 @@ def goto(name):
     if avatar is invoker:
         return 'You cannot teleport to yourself!'
 
+    if avatar.getAdminAccess() > spellbook.getInvokerAccess():
+        return 'Target must have lower or equal access'
+
     if not air.teleportMgr.teleportToAvatar(invoker, avatar):
         return 'Could not teleport to %s!' % avatar.getName()
 
