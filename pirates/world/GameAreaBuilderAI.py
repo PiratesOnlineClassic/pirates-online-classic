@@ -318,7 +318,9 @@ class GameAreaBuilderAI(ClientAreaBuilderAI):
             container.setContainerColor(objectData['Visual'].get('Color', (1.0, 1.0, 1.0, 1.0)))
 
         container.setSearchTime(float(objectData.get('searchTime', '6.0')))
-        container.setSphereScale(float(objectData.get('Aggro Radius', 1.0)))
+        # match the level editor default (5.0) so containers that omit Aggro Radius
+        # still have a reachable interaction sphere on the client...
+        container.setSphereScale(float(objectData.get('Aggro Radius', 5.0)))
 
         zoneId = self.parent.getZoneFromXYZ(container.getPos())
         parent.generateChildWithRequired(container, zoneId)
