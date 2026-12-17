@@ -52,9 +52,38 @@ class WeaponBaseAI(WeaponBaseBase):
         if avatar.getCurrentTarget() != target.doId:
             avatar.b_setCurrentTarget(target.doId)
 
+    def _handleShipSkillRequest(self, avatar, skillId, ammoSkillId, targetId):
+        # the client rolled the ship skill with a new seed, see BattleManager.doAttack...
+        if getattr(avatar, 'battleRandom', None):
+            avatar.battleRandom.advanceAttackSeed()
+
+        from pirates.ship.DistributedShipAI import DistributedShipAI
+        ship = self.air.doId2do.get(targetId)
+        if not isinstance(ship, DistributedShipAI) or not ship.hasCrewMember(avatar.doId):
+            self.notify.debug('Avatar %d cannot use ship skill %d on ship %d they are not crew of!' % (
+                avatar.doId, skillId, targetId))
+
+            return False
+
+        return ship.useShipSkill(avatar, skillId, ammoSkillId)
+
     def requestTargetedSkill(self, skillId, ammoSkillId, clientResult, targetId, areaIdList, timestamp, pos, charge):
         avatar = self.air.doId2do.get(self.air.getAvatarIdFromSender())
         if not avatar:
+            return
+
+        # shout sailing skills (Open Fire, Take Cover) are sent through
+        # LocalAvatarUseTargetedSkill instead of LocalAvatarUseShipSkill
+        # (see CombatTray.trySkill and LocalPirate.composeRequestTargetedSkill)...
+        if WeaponGlobals.getIsShipSkill(skillId):
+            if avatar is not self:
+                return
+
+            if WeaponBaseAI._handleShipSkillRequest(self, avatar, skillId, ammoSkillId, targetId):
+                zeroEffects = [0, 0, 0, 0, 0]
+                self.sendUpdate('useTargetedSkill', [
+                    skillId, ammoSkillId, WeaponGlobals.RESULT_HIT, 0, [],
+                    zeroEffects, zeroEffects, [], timestamp, pos, charge])
             return
 
         # skills used with the avatar's own weapons are validated, and their costs
@@ -92,19 +121,7 @@ class WeaponBaseAI(WeaponBaseBase):
         if not avatar or avatar is not self:
             return
 
-        # the client rolled the ship skill with a new seed, see BattleManager.doAttack...
-        if getattr(avatar, 'battleRandom', None):
-            avatar.battleRandom.advanceAttackSeed()
-
-        from pirates.ship.DistributedShipAI import DistributedShipAI
-        ship = self.air.doId2do.get(targetId)
-        if not isinstance(ship, DistributedShipAI) or not ship.hasCrewMember(avatar.doId):
-            self.notify.debug('Avatar %d cannot use ship skill %d on ship %d they are not crew of!' % (
-                avatar.doId, skillId, targetId))
-
-            return
-
-        ship.useShipSkill(avatar, skillId, ammoSkillId)
+        WeaponBaseAI._handleShipSkillRequest(self, avatar, skillId, ammoSkillId, targetId)
 
     def requestProjectileSkill(self, skillId, ammoSkillId, posHpr, timestamp, power):
         avatar = self.air.doId2do.get(self.air.getAvatarIdFromSender())
