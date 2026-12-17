@@ -310,6 +310,19 @@ class ShipPilot2(PhysicsWalker):
 
     def takedownPhysics(self):
         assert self.debugPrint("takedownPhysics()")
+        if hasattr(self, "cTrav"):
+            self.setCollisionsActive(0)
+        for attr in ("cBowSphereNodePath", "cSternSphereNodePath",
+                "cSphereNodePath", "cHullNodePath"):
+            nodePath = getattr(self, attr, None)
+            if nodePath is not None:
+                nodePath.removeNode()
+                delattr(self, attr)
+        for attr in ("cBowSphere", "cBowSphereNode", "cSternSphere",
+                "cSternSphereNode", "cSphere", "cSphereNode",
+                "cHull", "cHullNode", "pusher"):
+            if hasattr(self, attr):
+                delattr(self, attr)
         if 0:
             if hasattr(self, "phys"):
                 for i in self.nodes:
@@ -379,19 +392,13 @@ class ShipPilot2(PhysicsWalker):
 
     def deleteCollisions(self):
         assert self.debugPrint("deleteCollisions()")
+        self.takedownPhysics()
         del self.cTrav
 
         if self.useHeightRay:
             del self.cRayQueue
             self.cRayNodePath.removeNode()
             del self.cRayNodePath
-
-        if hasattr(self, "cSphere"):
-            del self.cSphere
-            self.cSphereNodePath.removeNode()
-            del self.cSphereNodePath
-
-            del self.pusher
 
         self.getAirborneHeight = None
 
@@ -460,6 +467,8 @@ class ShipPilot2(PhysicsWalker):
 
     def setCollisionsActive(self, active = 1):
         assert self.debugPrint("collisionsActive(active=%s)"%(active,))
+        if active and not hasattr(self, "pusher"):
+            return
         if self.collisionsActive != active:
             self.collisionsActive = active
             if active:
