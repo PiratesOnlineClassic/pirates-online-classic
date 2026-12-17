@@ -85,6 +85,11 @@ class TownfolkInteractTests(unittest.TestCase):
         avatar.b_setHp.assert_called_once_with(75)
         self.assertLess(inventory.gold, 100)
 
+    def test_cancelling_quest_offer_reoffers_npc_options(self):
+        self.npc.handleOfferCancelled(self.avatar)
+        self.npc.sendUpdateToAvatarId.assert_called_once_with(42, 'offerOptions',
+            [townfolk_module.NPC_DIALOG_GREETING])
+
     def test_npcs_can_be_used_by_many_avatars(self):
         self.assertTrue(DistributedNPCTownfolkAI.MULTIUSE)
 
