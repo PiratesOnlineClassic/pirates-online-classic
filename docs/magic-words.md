@@ -17,8 +17,20 @@ pirate.
 Every command has an access level, and your account needs at least that level.
 By default, new accounts get player access (100) and can't use magic words. On
 a local server, set `want-dev-access #t` in `config/dev.prc` to give new
-developer accounts access level 600, which unlocks everything below. Use `~showAccess` to see your level and `~access <level>` to
-change it.
+developer accounts access level 600, which unlocks everything below.
+
+Two different things are both called "access", and they are not the same:
+
+- **Administrative access** (the levels in the table below: 100 player, 200
+  tester, 300 moderation, 400 game master, 500 lead game master, 600 system
+  admin) decides who may use magic words. It is set on the account by the
+  server operator (or by `want-dev-access` above); no magic word changes it.
+  `~showAccess` reports it, but is itself a system-admin-only command, so in
+  practice only a 600 admin can check it this way.
+- **Subscription access** is your Freebooter membership state (0 unpaid,
+  1 velvet rope, 2 full). The `~access` command (also system-admin only)
+  reports and sets *this*; it does not change your administrative access,
+  and running it requires administrative access 600 in the first place.
 
 | Level | Category |
 |---|---|
@@ -95,7 +107,7 @@ This list was generated from the `@magicWord` declarations in the code.
 
 | Command | Arguments | Runs on | What it does |
 |---|---|---|---|
-| `~access` | `access` | server | Interface for manually verifying or changing your ingame access level |
+| `~access` | `access` | server | Reports or sets your Freebooter subscription state (0 unpaid, 1 velvet rope, 2 full) — not your administrative access level, which no magic word changes |
 | `~alight` | `red` `green` `blue` | client | Sets the alight value of the scene |
 | `~analyze` |  | client | Returns a string of analytic scenegraph data |
 | `~areaTeleport` | `locationUid` | server | Teleports the target based off a locations uniqueId |
@@ -184,7 +196,7 @@ This list was generated from the `@magicWord` declarations in the code.
 | `~setFounder` | `state` | server | Sets your founder state |
 | `~setwave` | `num` `amplitude` `wavelength` `speed` | client | Sets the requested SeaPatch wave settings |
 | `~shipModel` | `shipClass` `team` `wantCollisions` | client | Spawns a ship model at the players location |
-| `~showAccess` |  | client | Returns the access of the current localAvatar. |
+| `~showAccess` |  | client | Returns the administrative access level of the current localAvatar (system admin only) |
 | `~showAvIds` |  | client | Show avId in Nametags. |
 | `~showCams` |  | client | Shows all the available live cameras |
 | `~showNames` |  | client | Remove avIds in Nametags. |
