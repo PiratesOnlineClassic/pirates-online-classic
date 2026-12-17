@@ -93,6 +93,9 @@ class Avatar(Actor, ShadowCaster):
             del self.__font
             del self.style
             del self.soundChatBubble
+            if getattr(self, 'nametag', None):
+                self.nametag.dispose()
+
             del self.nametag
             self.nametag3d.removeNode()
             ShadowCaster.delete(self)

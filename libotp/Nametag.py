@@ -126,6 +126,17 @@ class Nametag(ClickablePopup):
         self.updateContents()
         self.deactivate()
 
+    def dispose(self):
+        # permanent: sever the native cull callback so the tag (and
+        # through its group, the owner) can be collected
+        self.stopFlash()
+        self.deactivate()
+        cbNode = getattr(self, 'cbNode', None)
+        if cbNode is not None:
+            cbNode.clearCullCallback()
+
+        self.clearAvatar()
+
     def setContents(self, contents):
         self.m_contents = contents
         self.updateContents()

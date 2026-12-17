@@ -23,6 +23,11 @@ from pirates.effects import ObjectEffects
 from pirates.effects import SoundFX
 AREA_CHILD_TYPE_PROP = 1
 
+# existence probes for animated tree tiers: allowInstance returns the
+# pooled model itself instead of a fresh copy that is thrown away
+_treeProbeOptions = LoaderOptions()
+_treeProbeOptions.setFlags(_treeProbeOptions.getFlags() | LoaderOptions.LFAllowInstance)
+
 class GridLODDef:
     
     def __init__(self, area, zoneId):
@@ -131,6 +136,7 @@ class ClientArea(DirectObject):
         self.smallObjectsLow = None
         self.allDetails = self.attachNewNode('allDetails')
         self.collisions = self.attachNewNode('collisions')
+        self.buildSpheres = []
         self.uniqueNum = 0
         self.staticGridRoot = self.attachNewNode('staticGrid')
         self.animNode = self.attachNewNode('animations')
@@ -758,21 +764,23 @@ class ClientArea(DirectObject):
         if bLODLoaded:
             obj.setLODNode()
         
-        if loader.loadModelCopy(newModelName) != None:
+        # probe only: the result is discarded, so ask for the pooled
+        # instance (allowInstance) instead of paying for a copy
+        if loader.loadModel(newModelName, loaderOptions = _treeProbeOptions, okMissing = True) != None:
             if bLODLoaded:
                 obj.addLOD(1, 200, 0)
             
             obj.loadModel(newModelName, newPartName, '1')
         
         newModelName = re.sub('_hi', '_med', newModelName)
-        if loader.loadModelCopy(newModelName) != None:
+        if loader.loadModel(newModelName, loaderOptions = _treeProbeOptions, okMissing = True) != None:
             if bLODLoaded:
                 obj.addLOD(2, 400, 200)
             
             obj.loadModel(newModelName, newPartName, '2')
         
         newModelName = re.sub('_med', '_low', newModelName)
-        if loader.loadModelCopy(newModelName) != None:
+        if loader.loadModel(newModelName, loaderOptions = _treeProbeOptions, okMissing = True) != None:
             if bLODLoaded:
                 obj.addLOD(3, 1000, 400)
             
@@ -1063,7 +1071,7 @@ class ClientArea(DirectObject):
                             toLoad[currAddObj] = addObjs[currAddObj]
 
                     del self.toBeLoaded[currZoneToLoad]
-                if self.isGridLod and len(self.toBeLoaded) == 0:
+                if currZoneToLoad == zonesToLoad[-1] and self.isGridLod and len(self.toBeLoaded) == 0:
                     self.parentGridNodes()
 
         self.cr.distributedDistrict.worldCreator.processPostLoadCalls()
@@ -1106,6 +1114,30 @@ class ClientArea(DirectObject):
             sfxNode.removeNode()
         
         self.sfxNodes = []
+        # animation bundles are detached with animNode by the caller;
+        # drop the stale cache so the next load re-parents fresh bundles
+        # (reusing a detached bundle would leave animated props static)
+        if hasattr(self, 'anims'):
+            self.anims.clear()
+
+        # Uncached builds recreate spheres (and their listeners) on
+        # every entry, so sweep this build's here. With the disk cache
+        # on, leave them: restored copies rely on the original build's
+        # registrations, and the next restore replaces the whole
+        # collisions root anyway.
+        if not base.config.GetBool('want-disk-cache', 0):
+            for nodePath, sphereName, owner, uid in getattr(self, 'buildSpheres', []):
+                if owner is not None and uid is None:
+                    owner.ignore('enter' + sphereName)
+                    owner.ignore('exit' + sphereName)
+
+                if nodePath and not nodePath.isEmpty():
+                    nodePath.removeNode()
+
+                if uid is not None and hasattr(self, 'namedAreas'):
+                    self.namedAreas.pop(uid, None)
+
+        self.buildSpheres = []
         if base.config.GetBool('want-model-texture-cleanup', 1):
             ModelPool.garbageCollect()
             TexturePool.garbageCollect()
@@ -1141,7 +1173,6 @@ class ClientArea(DirectObject):
             for currGrid in self.GridLOD:
                 self.flattenGridNode(currGrid)
                 gridNode = self.GridLOD[currGrid].gridNode
-                gridNode.flattenStrong()
                 gridNode.reparentTo(self.staticGridRoot)
                 firstCollNode = gridNode.find('**/+CollisionNode')
                 if not firstCollNode.isEmpty():
@@ -1272,6 +1303,9 @@ class ClientArea(DirectObject):
             anim.find('**/+AnimBundleNode').node().setName(name)
         else:
             (anim, name) = data
+            if not anim.isEmpty() and anim.getParent() != self.animNode:
+                anim.reparentTo(self.animNode)
+
         actor.renamePartBundles('modelRoot', name)
 
     def playAnims(self):

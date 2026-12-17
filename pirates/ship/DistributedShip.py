@@ -871,6 +871,10 @@ class DistributedShip(DistributedMovingObject, DistributedCharterableObject, Zon
         self.speedUpdate.destroy()
 
     def delete(self):
+        if getattr(self, 'nametag', None):
+            self.nametag.dispose()
+            self.nametag = None
+
         self.deleteNametag3d()
         if self.iconNodePath:
             self.iconNodePath.removeNode()

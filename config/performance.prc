@@ -3,6 +3,12 @@ pstats-gpu-timing #f
 gl-debug #f
 gl-debug-object-labels #f
 
+# Direct defaults gc-save-all on (DEBUG_SAVEALL), retaining every
+# unreachable cycle in gc.garbage. Off for normal play; opt back in
+# with gc-save-all #t in personal.prc. Client-only file: servers
+# load general/dev/server.prc and are unaffected.
+gc-save-all #f
+
 # Disable V-Sync
 sync-video #f
 
