@@ -1426,6 +1426,68 @@ class FlagshipBoardingTests(_TaskPatchedTestCase):
         self.assertEqual(self.flagship.gameState[0], 'Sinking')
         self.assertEqual(self.attacker.boardableShipId, 0)
 
+    def test_boarding_does_not_put_away_empty_attacker_ship_and_wheel_works_after_return(self):
+        from pirates.pirate.DistributedPlayerPirateAI import DistributedPlayerPirateAI
+        from pirates.shipparts.DistributedSteeringWheelAI import DistributedSteeringWheelAI
+
+        self.cripple()
+        self.attacker.b_setGameState('InBoardingPosition', 0)
+        self.attacker.isInBoardingPosition = 1
+        self.attacker.PutAwayWhenEmpty = True
+        self.attacker.crew = [42]
+        self.attacker.parentId = 900
+        self.attacker.b_setLocation = Mock()
+        self.attacker.air.worldGridManager = Mock()
+
+        captain = DistributedPlayerPirateAI.__new__(DistributedPlayerPirateAI)
+        captain.doId = 42
+        captain.getDeleteEvent = lambda: 'delete-42'
+        captain.b_setShipId = Mock()
+        captain.b_setActiveShipId = Mock()
+        captain.b_setCrewShipId = Mock()
+
+        # Solo captain swings over to the flagship, emptying their own ship:
+        self.attacker._playerDeparted(captain)
+        self.assertEqual(self.attacker.crew, [])
+        self.assertEqual(self.attacker.gameState[0], 'InBoardingPosition')
+        self.assertTrue(self.attacker.isSailable())
+        self.attacker.b_setLocation.assert_not_called()
+
+        # Captain defeats the flagship crew and swings back onto their ship:
+        self.flagship.gameState = ['Boarded', 0, 0]
+        self.flagship.crew = [42]
+        npc = SimpleNamespace(getHp=lambda: [0, 0], isDeleted=lambda: False)
+        self.flagship.deckCrew = [npc]
+        self.attacker.d_setMovie = Mock()
+        self.flagship._NPCShipAI__checkDeckCrew(None)
+
+        self.flagship.crew = []
+        self.attacker.crew = [42]
+        self.flagship._NPCShipAI__defeatedSink(None)
+
+        self.assertEqual(self.attacker.gameState[0], 'Adrift')
+        self.assertTrue(self.attacker.isSailable())
+
+        wheel = DistributedSteeringWheelAI.__new__(DistributedSteeringWheelAI)
+        wheel.ship = self.attacker
+        wheel.userId = 0
+        wheel.air = self.attacker.air
+        self.assertEqual(wheel.handleRequestInteraction(captain, 0, False), wheel.ACCEPT)
+
+    def test_release_boarding_ship_puts_away_empty_attacker_when_crew_never_returns(self):
+        self.cripple()
+        self.attacker.b_setGameState('InBoardingPosition', 0)
+        self.attacker.isInBoardingPosition = 1
+        self.attacker.PutAwayWhenEmpty = True
+        self.attacker.crew = []
+        self.attacker.parentId = 900
+        self.attacker.b_setLocation = Mock()
+        self.flagship.crew = []
+
+        self.flagship.releaseBoardingShip()
+        self.assertEqual(self.attacker.gameState[0], 'PutAway')
+        self.attacker.b_setLocation.assert_called_once_with(900, 0)
+
     def test_boarding_timeout_sinks_the_flagship(self):
         self.cripple()
         self.flagship._NPCShipAI__crippledTimeout(None)
