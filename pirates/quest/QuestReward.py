@@ -550,15 +550,52 @@ class JewelryQuestReward(QuestReward):
 
 class TattooQuestReward(QuestReward):
 
-    def applyTo(self, trade, av):
+    def applyTo(self, trade, av, callback=None):
         doId = av.getDoId()
-        keys = list(TattooGlobals.tattoos.keys())
-        questDrop = TattooGlobals.questDrops.get(self.amount)
-        for drop in questDrop:
-            if drop in keys:
-                base.air.avatarAccessoriesManager.requestTattooAdd(doId, drop, forceAdd = True)
-                av.giveTattooMessage(drop)
-                base.air.writeServerEvent('QUEST_TATTOO_ADDED', doId, 'UID=%s|' % drop)
+        air = getattr(av, 'air', None)
+        if air is None:
+            import builtins
+            baseObj = getattr(builtins, 'base', None)
+            air = getattr(baseObj, 'air', None) if baseObj is not None else None
+
+        accessoriesManager = getattr(air, 'accessoriesManager', None) if air is not None else None
+        if accessoriesManager is None:
+            if callback:
+                callback(False)
+            return
+
+        questDrop = TattooGlobals.questDrops.get(self.amount) or ()
+        drops = [drop for drop in questDrop if drop in TattooGlobals.tattoos]
+        if not drops:
+            if callback:
+                callback(True)
+            return
+
+        def awardNext(index):
+            if index >= len(drops):
+                if callback:
+                    callback(True)
+                return
+
+            drop = drops[index]
+
+            def tattooAdded(success):
+                if not success:
+                    if callback:
+                        callback(False)
+                    return
+
+                doId2do = getattr(air, 'doId2do', None)
+                if doId2do is None or doId2do.get(doId) is av:
+                    if hasattr(av, 'giveTattooMessage'):
+                        av.giveTattooMessage(drop)
+                if hasattr(air, 'writeServerEvent'):
+                    air.writeServerEvent('QUEST_TATTOO_ADDED', doId, 'UID=%s|' % drop)
+                awardNext(index + 1)
+
+            accessoriesManager.addTattoo(doId, drop, callback=tattooAdded)
+
+        awardNext(0)
 
     def getDescriptionText(self):
         return PLocalizer.TattooQuestRewardDesc
