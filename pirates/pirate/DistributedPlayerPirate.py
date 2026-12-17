@@ -1099,7 +1099,7 @@ class DistributedPlayerPirate(DistributedPirateBase, DistributedPlayer, Distribu
             if (b & self.teleportFlags).isZero():
                 self.teleportConfirmCallbacks.pop(b, None)
             elif b in confirmDict:
-                self.teleportConfirmCallbacks[b] = confirmDict[b]
+                self.teleportConfirmCallbacks[BitMask32(b)] = confirmDict[b]
 
             b >>= 1
 
