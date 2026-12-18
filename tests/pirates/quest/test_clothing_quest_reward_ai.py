@@ -7,6 +7,7 @@ builtins.__dev__ = False
 
 from pirates.makeapirate import ClothingGlobals
 from pirates.quest import QuestDB
+from pirates.quest.QuestReward import ClothingQuestReward
 from tests.pirates.quest.test_quest_manager_ai_progression import load_manager
 
 QuestManagerAI = load_manager().QuestManagerAI
@@ -35,7 +36,9 @@ class ClothingQuestRewardAITests(unittest.TestCase):
         avatar = SimpleNamespace(
             doId=42,
             getDoId=lambda: 42,
-            dna=SimpleNamespace(getGender=lambda: gender),
+            # the AI avatar is its own DNA (HumanDNAAI.getGender), it has
+            # no separate dna object like the client-side avatar...
+            getGender=lambda: gender,
             questHistory=[],
             getQuestHistory=lambda: list(avatar.questHistory),
             b_setQuestHistory=lambda history: setattr(avatar, 'questHistory', list(history)),
@@ -191,6 +194,40 @@ class ClothingQuestRewardAITests(unittest.TestCase):
         accessoriesManager.calls[1][4](True)
         self.assertEqual(avatar.questHistory, [30324])
         manager.dropQuest.assert_called_once_with(avatar, quest, completed=True)
+
+    def test_avatar_without_a_gender_fails_without_raising(self):
+        manager, avatar, quest, stub, accessoriesManager, air = self._make_harness(
+            'OQB.deliverLuckyDeckToNathaniel')
+        del avatar.getGender
+
+        manager.completeQuest(avatar, quest)
+
+        self.assertEqual(accessoriesManager.calls, [])
+        avatar.giveClothingMessage.assert_not_called()
+        self.assertEqual(avatar.questHistory, [])
+        stub.handleQuestComplete.assert_not_called()
+        self.assertNotIn(quest.doId, manager.completingQuests)
+
+    def test_legacy_dna_gender_is_still_accepted(self):
+        accessoriesManager = FakeAccessoriesManager()
+        avatar = SimpleNamespace(
+            doId=42,
+            getDoId=lambda: 42,
+            dna=SimpleNamespace(getGender=lambda: 'f'),
+            giveClothingMessage=Mock(),
+        )
+        avatar.air = SimpleNamespace(
+            doId2do={42: avatar}, accessoriesManager=accessoriesManager,
+            writeServerEvent=Mock())
+        results = []
+
+        reward = ClothingQuestReward(ClothingGlobals.BASIC_OUTFIT_PART_A)
+        reward.applyTo(None, avatar, results.append)
+
+        expected = ClothingGlobals.questDrops[ClothingGlobals.BASIC_OUTFIT_PART_A]['f']
+        self.assertEqual(accessoriesManager.calls[0][1], [(expected[0], expected[1])])
+        accessoriesManager.calls[0][4](True)
+        self.assertEqual(results, [True])
 
 
 if __name__ == '__main__':

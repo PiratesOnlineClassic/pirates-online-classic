@@ -580,7 +580,21 @@ class ClothingQuestReward(QuestReward):
                 callback(False)
             return
 
-        gender = av.dna.getGender()
+        # on the AI the avatar is its own DNA (HumanDNAAI.getGender), it
+        # has no separate dna object like the client-side avatar...
+        gender = None
+        getGender = getattr(av, 'getGender', None)
+        if getGender is not None:
+            gender = getGender()
+        elif getattr(av, 'dna', None) is not None:
+            gender = av.dna.getGender()
+        elif getattr(av, 'style', None) is not None:
+            gender = av.style.getGender()
+
+        if gender is None:
+            if callback:
+                callback(False)
+            return
         questDrop = ClothingGlobals.questDrops.get(self.amount) or {}
         dropForGender = questDrop.get(gender)
         if dropForGender is None or dropForGender[0] not in ClothingGlobals.UNIQUE_ID:
