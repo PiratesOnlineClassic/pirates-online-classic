@@ -406,6 +406,8 @@ class LocalPirate(DistributedPlayerPirate, LocalAvatar):
         if base.config.GetBool('osd-anim-blends', 0):
             self.toggleOsdAnimBlends(True)
         self.acceptOnce('generate-%s' % self.getInventoryId(), self.initInventoryGui)
+        self.accept('inventoryAddDoId-%s-%s' % (self.getInventoryId(), InventoryCategory.QUESTS), self._handleInventoryQuestAdded)
+        self.accept('inventoryRemoveDoId-%s-%s' % (self.getInventoryId(), InventoryCategory.QUESTS), self._handleInventoryQuestRemoved)
         self.accept('inventoryQuantity-%s-%s' % (self.getInventoryId(), InventoryType.GoldInPocket), self.setMoney)
         for weaponId in WeaponGlobals.getHumanWeaponTypes():
             self.accept('inventoryQuantity-%s-%s' % (self.getInventoryId(), weaponId), self.refreshInventoryWeapons)
@@ -469,12 +471,22 @@ class LocalPirate(DistributedPlayerPirate, LocalAvatar):
         self.accept('InputState-turnLeft', self.checkInputState)
         self.accept('InputState-turnRight', self.checkInputState)
 
+    def _handleInventoryQuestAdded(self, quest):
+        if getattr(self, 'questStatus', None):
+            self.questStatus.handleInventoryQuestAdded(quest)
+
+    def _handleInventoryQuestRemoved(self, questDoId):
+        if getattr(self, 'questStatus', None):
+            self.questStatus.handleInventoryQuestRemoved(questDoId)
+
     def disable(self):
         self.ignore('generate-%s' % self.getInventoryId())
         self.ignore('inventoryQuantity-%s-%s' % (self.getInventoryId(), InventoryType.GoldInPocket))
         self.ignore('inventoryQuantity-%s-%s' % (self.getInventoryId(), InventoryType.Dinghy))
         self.ignore('inventoryAddDoId-%s-%s' % (self.getInventoryId(), InventoryCategory.SHIPS))
         self.ignore('inventoryRemoveDoId-%s-%s' % (self.getInventoryId(), InventoryCategory.SHIPS))
+        self.ignore('inventoryAddDoId-%s-%s' % (self.getInventoryId(), InventoryCategory.QUESTS))
+        self.ignore('inventoryRemoveDoId-%s-%s' % (self.getInventoryId(), InventoryCategory.QUESTS))
         self.ignore('control-f3')
         self.ignore('shift-f12')
         self.ignore('enterWater')

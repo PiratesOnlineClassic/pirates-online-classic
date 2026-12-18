@@ -1,6 +1,7 @@
 from direct.directnotify import DirectNotifyGlobal
 from pirates.quest import QuestLadderDB
 from pirates.uberdog import DistributedInventoryBase
+from pirates.uberdog.UberDogGlobals import InventoryCategory
 from pirates.piratesbase.PLocalizer import NPCNames
 
 class QuestStatus:
@@ -14,6 +15,8 @@ class QuestStatus:
         self.NPCInteractMode = False
         self.cacheHistoryMode = False
         self.ladderDeleteList = []
+        self.questDoId2QuestId = {}
+        self.pendingPruneLadders = set()
         self.initialized = False
 
     def delete(self):
@@ -28,6 +31,8 @@ class QuestStatus:
 
             self.ladders = {}
             self.ladderDeleteList = []
+            self.questDoId2QuestId = {}
+            self.pendingPruneLadders = set()
             self.av = None
             DistributedInventoryBase.DistributedInventoryBase.cancelGetInventory(self.invRequest)
 
@@ -55,10 +60,30 @@ class QuestStatus:
                 if containerInt in choiceInts:
                     self.choiceContainers[container.getName()] = container
 
+    def _getQuestDoId2QuestId(self):
+        questMap = getattr(self, 'questDoId2QuestId', None)
+        if questMap is None:
+            questMap = {}
+            self.questDoId2QuestId = questMap
+        return questMap
+
+    def _getPendingPruneLadders(self):
+        pending = getattr(self, 'pendingPruneLadders', None)
+        if pending is None:
+            pending = set()
+            self.pendingPruneLadders = pending
+        return pending
+
     def assignQuest(self, quest, populateHistory = False):
         questId = quest.getQuestId()
+        questDoId = getattr(quest, 'doId', None)
+        if questDoId:
+            self._getQuestDoId2QuestId()[questDoId] = questId
+
+        pendingPrune = self._getPendingPruneLadders()
         for (ladderId, ladderDNA) in list(QuestLadderDB.FameQuestLadderDict.items()):
             if ladderDNA.hasQuest(questId):
+                pendingPrune.discard(ladderId)
                 if ladderId not in self.ladders:
                     self.ladders[ladderId] = ladderDNA.constructDynamicCopy(self.av)
 
@@ -72,6 +97,7 @@ class QuestStatus:
 
         for (ladderId, ladderDNA) in list(QuestLadderDB.FortuneQuestLadderDict.items()):
             if ladderDNA.hasQuest(questId):
+                pendingPrune.discard(ladderId)
                 if ladderId not in self.ladders:
                     self.ladders[ladderId] = ladderDNA.constructDynamicCopy(self.av)
 
@@ -87,7 +113,7 @@ class QuestStatus:
             self.writeHistory()
 
     def handleQuestDropped(self, droppedQuest, ladder):
-        quests = self.getCurrentQuests()
+        quests = self.getCurrentQuests() or []
         ladderActive = False
         droppedQuestId = droppedQuest.getQuestId()
         for quest in quests:
@@ -109,6 +135,72 @@ class QuestStatus:
             else:
                 self.notify.warning('%s not in fame or fortune dict!' % ladderName)
 
+    def handleInventoryQuestRemoved(self, questDoId, removedQuest = None):
+        # On the client, confirmed quest removal from inventory does not fire
+        # the AI-only dropped event. Unlink the removed quest and prune only
+        # the affected ladder once all remaining inventory quest doIds have
+        # generated, so late-arriving follow-up quests are not treated as gone.
+        removedQuestId = self._getQuestDoId2QuestId().pop(questDoId, None)
+        if removedQuestId is None and removedQuest is not None:
+            removedQuestId = removedQuest.getQuestId()
+        if removedQuestId is None:
+            cr = getattr(self.av, 'cr', None)
+            if cr is not None:
+                distQuest = cr.doId2do.get(questDoId)
+                if distQuest is not None and hasattr(distQuest, 'getQuestId'):
+                    removedQuest = distQuest
+                    removedQuestId = distQuest.getQuestId()
+
+        if removedQuestId is None:
+            return
+
+        questStub = self.getQuestStub(removedQuestId)
+        if questStub and questStub.quest is not None:
+            if (removedQuest is questStub.quest or
+                    getattr(questStub.quest, 'doId', None) == questDoId):
+                questStub.unlinkQuest(removedQuestId)
+
+        pendingPrune = self._getPendingPruneLadders()
+        for ladderName, ladder in list(self.ladders.items()):
+            if ladder.hasQuest(removedQuestId):
+                pendingPrune.add(ladderName)
+
+        self._prunePendingLadders(excludedDoId = questDoId)
+
+    def handleInventoryQuestAdded(self, quest):
+        if quest is not None:
+            self.assignQuest(quest)
+        if self._getPendingPruneLadders():
+            self._prunePendingLadders()
+
+    def _prunePendingLadders(self, excludedDoId = None):
+        pendingPrune = self._getPendingPruneLadders()
+        if not pendingPrune:
+            return
+
+        inventory = self.av.getInventory()
+        if not inventory:
+            return
+
+        generatedQuests = [q for q in inventory.getQuestList()
+                           if getattr(q, 'doId', None) != excludedDoId]
+        if hasattr(inventory, 'getDoIdListCategory'):
+            remainingDoIds = [doId for doId in inventory.getDoIdListCategory(InventoryCategory.QUESTS)
+                              if doId != excludedDoId]
+            generatedDoIds = {getattr(q, 'doId', None) for q in generatedQuests}
+            if any(doId not in generatedDoIds for doId in remainingDoIds):
+                return
+
+        activeQuestIds = [q.getQuestId() for q in generatedQuests]
+        for ladderName in list(pendingPrune):
+            ladder = self.ladders.get(ladderName)
+            if ladder is None:
+                pendingPrune.discard(ladderName)
+                continue
+            if not any(ladder.hasQuest(questId) for questId in activeQuestIds):
+                self.deleteLadder(ladderName)
+            pendingPrune.discard(ladderName)
+
     def handleLadderComplete(self, ladder):
         ladderName = ladder.getName()
         if ladderName not in self.ladders:
@@ -119,8 +211,16 @@ class QuestStatus:
 
     def deleteLadder(self, ladderName):
         if ladderName in self.ladders:
-            self.ladders[ladderName].destroy()
+            ladder = self.ladders[ladderName]
+            ladderChoiceContainers = []
+            ladder.getChoiceContainers(ladderChoiceContainers)
+            for container in ladderChoiceContainers:
+                name = container.getName()
+                if self.choiceContainers.get(name) is container:
+                    del self.choiceContainers[name]
+            ladder.destroy()
             del self.ladders[ladderName]
+            self._getPendingPruneLadders().discard(ladderName)
         else:
             self.notify.warning('%s not in ladders dict!' % ladderName)
 
