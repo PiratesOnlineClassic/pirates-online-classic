@@ -41,8 +41,17 @@ class CollectionMainTests(unittest.TestCase):
         self.avatar_patch = patch.object(builtins, 'localAvatar', self.avatar, create=True)
         self.avatar_patch.start()
         self.addCleanup(self.avatar_patch.stop)
+        hadLocalAvatar = hasattr(builtins.base, 'localAvatar')
+        previousLocalAvatar = getattr(builtins.base, 'localAvatar', None)
         builtins.base.localAvatar = self.avatar
-        self.addCleanup(setattr, builtins.base, 'localAvatar', None)
+
+        def restoreLocalAvatar():
+            if hadLocalAvatar:
+                builtins.base.localAvatar = previousLocalAvatar
+            elif hasattr(builtins.base, 'localAvatar'):
+                del builtins.base.localAvatar
+
+        self.addCleanup(restoreLocalAvatar)
         cr_patch = patch.object(
             builtins.base, 'cr',
             SimpleNamespace(config=SimpleNamespace(GetBool=lambda *args: False)),
