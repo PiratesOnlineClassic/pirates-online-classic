@@ -87,7 +87,7 @@ class QuestStatus:
             self.writeHistory()
 
     def handleQuestDropped(self, droppedQuest, ladder):
-        quests = self.getCurrentQuests()
+        quests = self.getCurrentQuests() or []
         ladderActive = False
         droppedQuestId = droppedQuest.getQuestId()
         for quest in quests:
@@ -108,6 +108,24 @@ class QuestStatus:
                 self.notify.warning('%s: final quest dropped!' % ladderName)
             else:
                 self.notify.warning('%s not in fame or fortune dict!' % ladderName)
+
+    def pruneInactiveLadders(self, activeQuestIds = None, removedQuest = None):
+        # On the client, dropped or completed quests are removed from inventory
+        # without firing the AI-only dropped event, leaving stale ladders in
+        # self.ladders that block DistributedQuestGiver.hasQuestOffers until relog.
+        if removedQuest is not None:
+            removedQuestId = removedQuest.getQuestId()
+            questStub = self.getQuestStub(removedQuestId)
+            if questStub and questStub.quest is removedQuest:
+                questStub.unlinkQuest(removedQuestId)
+
+        if activeQuestIds is None:
+            quests = self.getCurrentQuests() or []
+            activeQuestIds = [q.getQuestId() for q in quests if q is not removedQuest]
+
+        for ladderName, ladder in list(self.ladders.items()):
+            if not any(ladder.hasQuest(questId) for questId in activeQuestIds):
+                self.deleteLadder(ladderName)
 
     def handleLadderComplete(self, ladder):
         ladderName = ladder.getName()
