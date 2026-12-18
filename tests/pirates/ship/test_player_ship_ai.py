@@ -205,6 +205,7 @@ SKILL_DATA = {
     InventoryType.SailFullSail: dict(flag=WeaponGlobals.C_FULLSAIL, duration=10, recharge=90.0),
     InventoryType.SailRammingSpeed: dict(flag=WeaponGlobals.C_RAM, duration=5, recharge=90.0),
     InventoryType.SailOpenFire: dict(flag=WeaponGlobals.C_OPENFIRE, duration=6, recharge=60.0, free=0),
+    InventoryType.SailTakeCover: dict(flag=WeaponGlobals.C_TAKECOVER, duration=6, recharge=60.0, free=0),
     InventoryType.SailBroadsideLeft: dict(flag=0, duration=0, recharge=15.0),
     InventoryType.SailBroadsideRight: dict(flag=0, duration=0, recharge=15.0),
     InventoryType.SailTaskmaster: dict(flag=0, duration=0, recharge=0.03, track=WeaponGlobals.PASSIVE_SKILL_INDEX),
@@ -237,6 +238,7 @@ class ShipSkillTests(_ClockTestCase):
             InventoryType.SailFullSail: 5,
             InventoryType.SailRammingSpeed: 2,
             InventoryType.SailOpenFire: 2,
+            InventoryType.SailTakeCover: 2,
             InventoryType.SailBroadsideLeft: 2,
             InventoryType.SailTaskmaster: 2}, crewShipId=1000)
         self.sailor = makeAvatar(air, 43, crewShipId=1000)
@@ -244,6 +246,12 @@ class ShipSkillTests(_ClockTestCase):
     def request(self, avatar, skillId):
         self.ship.air.getAvatarIdFromSender.return_value = avatar.doId
         WeaponBaseAI.requestShipSkill(avatar, skillId, 0, 0, self.ship.doId, 0)
+
+    def requestTargeted(self, avatar, skillId, areaIdList=None):
+        self.ship.air.getAvatarIdFromSender.return_value = avatar.doId
+        WeaponBaseAI.requestTargetedSkill(
+            avatar, skillId, 0, WeaponGlobals.RESULT_HIT, self.ship.doId,
+            [] if areaIdList is None else areaIdList, 0, [0, 0, 0], 0)
 
     def test_ship_skill_buff_lasts_longer_with_each_rank(self):
         self.request(self.captain, InventoryType.SailFullSail)
@@ -293,6 +301,37 @@ class ShipSkillTests(_ClockTestCase):
 
         self.ship._removeCrewSkillEffect(WeaponGlobals.C_OPENFIRE, [42, 43])
         self.sailor.removeSkillEffect.assert_called_once_with(WeaponGlobals.C_OPENFIRE)
+
+    def test_shout_ship_skills_work_via_targeted_skill_request(self):
+        self.captain.sendUpdate = Mock()
+        self.captain.battleRandom = Mock()
+
+        self.requestTargeted(self.captain, InventoryType.SailOpenFire, areaIdList=[43])
+        self.assertIn(WeaponGlobals.C_OPENFIRE, self.ship.getSkillEffects())
+        self.captain.addSkillEffect.assert_called_once_with(WeaponGlobals.C_OPENFIRE, 6, 42)
+        self.sailor.addSkillEffect.assert_called_once_with(WeaponGlobals.C_OPENFIRE, 6, 42)
+        self.captain.battleRandom.advanceAttackSeed.assert_called_once_with()
+        self.captain.sendUpdate.assert_called_once_with('useTargetedSkill', [
+            InventoryType.SailOpenFire, 0, WeaponGlobals.RESULT_HIT, 0, [],
+            [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [], 0, [0, 0, 0], 0])
+
+        self.captain.sendUpdate.reset_mock()
+        self.captain.addSkillEffect.reset_mock()
+        self.sailor.addSkillEffect.reset_mock()
+
+        self.requestTargeted(self.captain, InventoryType.SailTakeCover, areaIdList=[43])
+        self.assertIn(WeaponGlobals.C_TAKECOVER, self.ship.getSkillEffects())
+        self.captain.addSkillEffect.assert_called_once_with(WeaponGlobals.C_TAKECOVER, 6, 42)
+        self.sailor.addSkillEffect.assert_called_once_with(WeaponGlobals.C_TAKECOVER, 6, 42)
+        self.captain.sendUpdate.assert_called_once_with('useTargetedSkill', [
+            InventoryType.SailTakeCover, 0, WeaponGlobals.RESULT_HIT, 0, [],
+            [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [], 0, [0, 0, 0], 0])
+
+    def test_rejected_shout_ship_skill_does_not_broadcast(self):
+        self.sailor.sendUpdate = Mock()
+        self.requestTargeted(self.sailor, InventoryType.SailTakeCover)
+        self.assertEqual(self.ship.skillEffects, [])
+        self.sailor.sendUpdate.assert_not_called()
 
     def test_ramming_speed_allows_the_ship_to_ram(self):
         target = makeShip(doId=2000, air=self.ship.air, maxHp=1000, hp=1000)
