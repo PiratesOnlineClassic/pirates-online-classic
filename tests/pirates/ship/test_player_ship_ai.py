@@ -443,10 +443,10 @@ class CannonAmmoTests(_ClockTestCase):
 
 class CargoTests(_ClockTestCase):
 
-    def makeShip(self, crew=(42, 43), cargo=()):
+    def makeShip(self, crew=(42, 43), cargo=(), siegeTeam=0):
         air = makeAir()
         ship = makeShip(air=air, ownerId=42, captainId=42, crew=list(crew), cargo=list(cargo),
-            maxCargo=5)
+            maxCargo=5, siegeTeam=siegeTeam)
         trackGameState(ship)
         self.avatars = [makeAvatar(air, avatarId) for avatarId in crew]
         return ship
@@ -488,8 +488,8 @@ class CargoTests(_ClockTestCase):
         ship.handleShipSinking()
         self.assertEqual(ship.cargo, [])
 
-    def test_ship_under_attack_cannot_dock(self):
-        ship = self.makeShip()
+    def test_siege_ship_under_attack_cannot_dock(self):
+        ship = self.makeShip(siegeTeam=1)
         ship.lastAttacked = self.time
         self.assertFalse(ship.canDock())
         self.time += 29
@@ -500,6 +500,26 @@ class CargoTests(_ClockTestCase):
         ship.handleDockedAtPort = Mock()
         ship.dropAnchor(5000)
         ship.handleDockedAtPort.assert_not_called()
+
+    def test_ordinary_ship_can_dock_after_an_attack(self):
+        # the client only holds the anchor button for a siege ship under
+        # fire (see PlayerShip.checkAbleDropAnchor), so an ordinary ship
+        # reaching port sells its cargo on the first anchor attempt
+        # instead of having the dock silently rejected until the timer
+        # runs out...
+        ship = self.makeShip(cargo=[ItemId.CARGO_CRATE])
+        ship.lastAttacked = self.time
+        self.assertTrue(ship.canDock())
+
+        goods = [ItemId.RUM]
+        with patch.object(ship, 'unpackCargo', return_value=goods):
+            ship.handleDockedAtPort(None)
+
+        self.assertEqual(ship.cargo, [])
+        captainGold = EconomyGlobals.getCargoValue(ItemId.RUM)
+        captainGold += int(captainGold * EconomyGlobals.CAPTAIN_LOOT_MULTIPLIER) \
+            if len(self.avatars) > 1 else 0
+        self.assertEqual(self.avatars[0].inventory.gold, captainGold)
 
     def test_deploying_starts_a_new_voyage(self):
         ship = self.makeShip()
