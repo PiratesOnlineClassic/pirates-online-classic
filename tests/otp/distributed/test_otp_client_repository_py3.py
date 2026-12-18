@@ -207,5 +207,38 @@ class OrphanGenerateTests(unittest.TestCase):
         self.assertEqual(self.generated, [(self.ShipId, 'ship')])
 
 
+@unittest.skipIf(OTPClientRepository is None, 'OTPClientRepository needs libotp')
+class RemoveAIInterestTests(unittest.TestCase):
+    # GuildManager.handleLogout closes its AI interest on StopVisibilityEvent.
+    # Astron requires a uint32 context before the uint16 handle in
+    # CLIENT_REMOVE_INTEREST; omitting it makes the client agent eject with 109.
+
+    def test_send_remove_ai_interest_includes_context_and_ai_bit(self):
+        from direct.distributed.PyDatagramIterator import PyDatagramIterator
+        from otp.ai import AIInterestHandles
+        from otp.distributed.MsgTypes import CLIENT_REMOVE_INTEREST
+
+        cr = OTPClientRepository.__new__(OTPClientRepository)
+        sent = []
+        cr.send = sent.append
+
+        cr.removeAIInterest(AIInterestHandles.PIRATES_GUILD)
+
+        self.assertEqual(len(sent), 1)
+        di = PyDatagramIterator(sent[0])
+        self.assertEqual(di.getUint16(), CLIENT_REMOVE_INTEREST)
+        self.assertGreater(di.getUint32(), 0)
+        self.assertEqual(di.getUint16(), (1 << 15) + AIInterestHandles.PIRATES_GUILD)
+        self.assertEqual(di.getRemainingSize(), 0)
+
+    def test_guild_manager_logout_does_not_remove_unopened_ai_interest(self):
+        from otp.friends.GuildManager import GuildManager
+
+        gm = GuildManager.__new__(GuildManager)
+        gm.cr = Mock()
+        gm.handleLogout()
+        gm.cr.removeAIInterest.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -176,6 +176,18 @@ class WorldGridManagerTests(unittest.TestCase):
         self.assertEqual(len(self.air.clientRemoveInterest.call_args_list),
             len(self.air.clientAddInterest.call_args_list))
 
+    def test_clear_avatar_interests_uses_account_channel_when_available(self):
+        island = FakeGrid(self.air, 1000)
+        self.avatar.getDISLid = lambda: 42
+        self.avatar.GetAccountConnectionChannel = lambda accountId: (3 << 32) | accountId
+        self.manager.handleLocationChanged(island, self.avatar, 610)
+
+        self.manager.clearAvatarInterests(self.avatar)
+        self.assertTrue(self.air.clientRemoveInterest.call_args_list)
+        expectedChannel = (3 << 32) | 42
+        self.assertTrue(all(call[0][0] == expectedChannel
+            for call in self.air.clientRemoveInterest.call_args_list))
+
 
 def makeIsland(air, doId=1000, uniqueId=LocationIds.PORT_ROYAL_ISLAND, world=None):
     island = DistributedIslandAI(air)

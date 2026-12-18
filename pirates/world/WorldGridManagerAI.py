@@ -102,6 +102,21 @@ class GridInterestHandler(object):
         self.air.clientAddInterest(clientChannel, interestHandle.context, self.parentObj.doId, interestHandle.zoneId, False)
         return interestHandle
 
+    def _getRemoveClientChannel(self):
+        # On logout UnloadAvatarFSM closes the avatar's puppet channel before
+        # DistributedPlayerPirateAI.delete() clears grid interests; the account
+        # channel remains open on the client agent during character select.
+        accountId = getattr(self.avatar, 'DISLid', 0)
+        if not accountId and hasattr(self.avatar, 'getDISLid'):
+            try:
+                accountId = self.avatar.getDISLid()
+            except AttributeError:
+                accountId = 0
+        if accountId and hasattr(self.avatar, 'GetAccountConnectionChannel'):
+            return self.avatar.GetAccountConnectionChannel(accountId)
+
+        return self.avatar.GetPuppetConnectionChannel(self.avatar.doId)
+
     def removeInterestHandle(self, interestHandle):
         """
         Removes a client agent specific interest handle via the CLIENTAGENT_REMOVE_INTEREST message
@@ -110,7 +125,7 @@ class GridInterestHandler(object):
         if interestHandle not in self.interestHandles:
             return
 
-        clientChannel = self.avatar.GetPuppetConnectionChannel(self.avatar.doId)
+        clientChannel = self._getRemoveClientChannel()
         self.air.clientRemoveInterest(clientChannel, interestHandle.context, False)
         self.interestHandles.remove(interestHandle)
         self.contextAllocator.free(interestHandle.context)

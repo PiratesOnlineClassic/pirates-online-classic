@@ -710,6 +710,16 @@ class PiratesClientRepository(OTPClientRepository):
     def _deleteLocalAv(self):
         self.sendSetAvatarIdMsg(0)
         self._removeAllOV()
+        # AI-opened grid interests are closed asynchronously by the AI after
+        # sendSetAvatarIdMsg(0), so disable any remaining shard objects while
+        # localAvatar is still present and the object cache is turned off.
+        for doId, obj in list(self.doId2do.items()):
+            if (obj is localAvatar or
+                    isinstance(obj, DistributedDistrict.DistributedDistrict) or
+                    obj.getNeverDisable() or
+                    getattr(obj, 'parentId', 0) in (0, self.GameGlobalsId)):
+                continue
+            self.disableDoId(doId)
         self.disableDoId(localAvatar.doId)
         self.cache.turnOn()
         self.loginFSM.request(self._closeShardLoginState)

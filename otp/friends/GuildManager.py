@@ -391,5 +391,8 @@ class GuildManager(DistributedObjectGlobal):
 
     @report(types=['args'], dConfigParam='want-guildmgr-report')
     def handleLogout(self, *args, **kw):
-        self.cr.removeAIInterest(AIInterestHandles.PIRATES_GUILD)
+        # GuildManagerUD sends guild updates directly to avatar channels and
+        # does not open AIInterestHandles.PIRATES_GUILD; asking Astron to
+        # remove a non-existing interest ejects the client (code 1).
+        pass
 

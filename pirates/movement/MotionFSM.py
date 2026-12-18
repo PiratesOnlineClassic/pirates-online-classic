@@ -67,7 +67,7 @@ class MotionAnimFSM(FSM):
         scale = None
         if hasattr(self.av, 'walkAnimScale'):
             scale = self.av.walkAnimScale
-        if self.av is not localAvatar and style or scale:
+        if self.av is not getattr(base, 'localAvatar', None) and style or scale:
             if scale:
                 newScale = moveSpeed * scale
             else:

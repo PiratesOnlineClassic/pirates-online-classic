@@ -1768,6 +1768,16 @@ class OTPClientRepository(ClientRepositoryBase):
             else:
                 currentGameStateName = 'None'
 
+    def _sendRemoveAIInterest(self, handle):
+        # Astron's CLIENT_REMOVE_INTEREST expects a uint32 context before the
+        # uint16 handle, whereas Panda3D's DoInterestManager._sendRemoveAIInterest
+        # packs the legacy OTP format without a context and gets ejected (109).
+        datagram = PyDatagram()
+        datagram.addUint16(CLIENT_REMOVE_INTEREST)
+        datagram.addUint32(self._getNextContextId())
+        datagram.addUint16((1 << 15) + handle)
+        self.send(datagram)
+
     def gotInterestDoneMessage(self, di):
         if self.deferredGenerates:
             dg = Datagram(di.getDatagram())
