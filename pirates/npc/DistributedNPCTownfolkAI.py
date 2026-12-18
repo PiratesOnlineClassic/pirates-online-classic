@@ -167,9 +167,6 @@ class DistributedNPCTownfolkAI(DistributedBattleNPCAI, DistributedShopKeeperAI):
         offers = self.air.questMgr.getQuestOffers(avatar, self.getUniqueId())
         self.d_setQuestOffer(avatar.doId, offers)
 
-    def handleOfferCancelled(self, avatar):
-        self.d_offerOptions(avatar.doId, [self.getDialogFlag(avatar)])
-
     def handleOfferResponse(self, avatar, offer, ladder):
         self.air.questMgr.acceptQuestOffer(avatar, self, offer, offer.isLadder())
 

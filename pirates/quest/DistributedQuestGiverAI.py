@@ -36,7 +36,6 @@ class DistributedQuestGiverAI(DistributedObjectAI):
             return
 
         if index == QuestConstants.CANCEL_QUEST:
-            self.handleOfferCancelled(avatar)
             return
 
         if index < 0 or index >= len(offers):
@@ -46,9 +45,6 @@ class DistributedQuestGiverAI(DistributedObjectAI):
             return
 
         self.handleOfferResponse(avatar, offers[index], ladder)
-
-    def handleOfferCancelled(self, avatar):
-        pass
 
     def handleOfferResponse(self, avatar, offer, ladder):
         questId = offer.getQuestId()

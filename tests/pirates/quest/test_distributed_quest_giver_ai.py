@@ -37,11 +37,9 @@ class QuestGiverTests(unittest.TestCase):
         self.assertIsNone(self.giver.getOffers(100))
 
     def test_cancelled_offer_creates_nothing(self):
-        self.giver.handleOfferCancelled = Mock()
         self.giver.d_setQuestLadderOffer(100, self.offers, 1)
         self.giver.setOfferResponse(-1, 1)
         self.giver.air.questMgr.createQuest.assert_not_called()
-        self.giver.handleOfferCancelled.assert_called_once_with(self.avatar)
 
     def test_unsolicited_or_invalid_response_is_rejected(self):
         self.giver.setOfferResponse(0, 0)
