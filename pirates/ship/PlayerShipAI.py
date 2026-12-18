@@ -156,8 +156,13 @@ class PlayerShipAI(DistributedShipAI):
         self.lastAttacked = 0
 
     def canDock(self):
-        # a ship that is under attack cannot dock until it's dock timer runs out,
-        # see DistributedPlayerPirate.startTimer (SHIP_DOCK_TIMER)...
+        # a siege ship that is under attack cannot dock until it's dock timer
+        # runs out, see DistributedPlayerPirate.startTimer (SHIP_DOCK_TIMER);
+        # the client only holds the anchor button for a siege ship, so an
+        # ordinary ship docks as soon as it reaches port...
+        if not self.getSiegeTeam():
+            return True
+
         if not self.lastAttacked:
             return True
 
