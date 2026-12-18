@@ -15,11 +15,21 @@ QuestManagerAI = load_manager().QuestManagerAI
 
 class FakeAccessoriesManager:
 
-    def __init__(self):
+    def __init__(self, owned=None):
         self.calls = []
+        self.owned = list(owned or [])
+
+    def getTattoos(self, avatarId, callback, useCache=False):
+        callback(list(self.owned))
 
     def addTattoo(self, avatarId, tattooId, cost=0, location=0, callback=None):
-        self.calls.append((avatarId, tattooId, cost, location, callback))
+        def wrappedCallback(success):
+            if success and tattooId not in self.owned:
+                self.owned.append(tattooId)
+            if callback:
+                callback(success)
+
+        self.calls.append((avatarId, tattooId, cost, location, wrappedCallback))
 
 
 class TattooQuestRewardAITests(unittest.TestCase):
@@ -140,6 +150,44 @@ class TattooQuestRewardAITests(unittest.TestCase):
         accessoriesManager.calls[1][4](True)
         self.assertEqual(avatar.questHistory, [24418])
         avatar.giveTattooMessage.assert_called_once_with(18)
+
+    def test_ll2_visitLala_partial_failure_retry_does_not_duplicate_first_tattoo(self):
+        manager, avatar, quest, stub, accessoriesManager, air = self._make_harness('ll2.visitLala')
+
+        # First attempt: first tattoo saves, second tattoo write fails.
+        manager.completeQuest(avatar, quest)
+        self.assertEqual(len(accessoriesManager.calls), 1)
+        self.assertEqual(accessoriesManager.calls[0][1], 10036)
+        accessoriesManager.calls[0][4](True)
+
+        self.assertEqual(accessoriesManager.owned, [10036])
+        self.assertEqual(len(accessoriesManager.calls), 2)
+        self.assertEqual(accessoriesManager.calls[1][1], 20036)
+        accessoriesManager.calls[1][4](False)
+
+        # Quest remains retryable and not yet completed.
+        self.assertEqual(avatar.questHistory, [])
+        stub.handleQuestComplete.assert_not_called()
+        self.assertNotIn(quest.doId, manager.completingQuests)
+
+        # Retry: first tattoo is already owned, so only the second tattoo is
+        # saved, toasted, and audited.
+        manager.completeQuest(avatar, quest)
+        self.assertEqual(len(accessoriesManager.calls), 3)
+        self.assertEqual(accessoriesManager.calls[2][1], 20036)
+        accessoriesManager.calls[2][4](True)
+
+        self.assertEqual(accessoriesManager.owned, [10036, 20036])
+        self.assertEqual(
+            [c.args[0] for c in avatar.giveTattooMessage.call_args_list],
+            [10036, 20036],
+        )
+        self.assertEqual(
+            [c.args for c in air.writeServerEvent.call_args_list],
+            [('QUEST_TATTOO_ADDED', 42, 'UID=10036|'), ('QUEST_TATTOO_ADDED', 42, 'UID=20036|')],
+        )
+        self.assertEqual(avatar.questHistory, [25015])
+        stub.handleQuestComplete.assert_called_once()
 
     def test_tattoo_reward_fails_cleanly_without_accessories_manager(self):
         reward = TattooQuestReward(TattooGlobals.LALA_LOVEL_QUEST_A)

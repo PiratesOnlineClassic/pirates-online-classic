@@ -720,9 +720,9 @@ class QuestManagerAI(DirectObject):
 
         self.completingQuests.add(quest.doId)
         rewards = quest.getRewards()
-        asyncRewards = [reward for reward in rewards if isinstance(reward, (TreasureMapReward, TattooQuestReward))]
+        asyncRewards = [reward for reward in rewards if isinstance(reward, (TreasureMapReward, ClothingQuestReward, TattooQuestReward))]
         mapRewards = [reward for reward in asyncRewards if isinstance(reward, TreasureMapReward)]
-        otherRewards = ([reward for reward in rewards if not isinstance(reward, (TreasureMapReward, TattooQuestReward))]
+        otherRewards = ([reward for reward in rewards if not isinstance(reward, (TreasureMapReward, ClothingQuestReward, TattooQuestReward))]
                         if asyncRewards else rewards)
 
         def finish(success):
@@ -782,17 +782,17 @@ class QuestManagerAI(DirectObject):
 
         questDNA = quest.getQuestDNA()
         rewards = [reward for reward in quest.getRewards() if not isinstance(reward, TreasureMapReward)]
-        tattooRewards = [reward for reward in rewards if isinstance(reward, TattooQuestReward)]
-        otherRewards = ([reward for reward in rewards if not isinstance(reward, TattooQuestReward)]
-                        if tattooRewards else rewards)
+        asyncRewards = [reward for reward in rewards if isinstance(reward, (ClothingQuestReward, TattooQuestReward))]
+        otherRewards = ([reward for reward in rewards if not isinstance(reward, (ClothingQuestReward, TattooQuestReward))]
+                        if asyncRewards else rewards)
         self.completingQuests.add(quest.doId)
 
         def finish(success):
             try:
                 if not success:
                     return
-                if tattooRewards and (self.air.doId2do.get(avatar.doId) is not avatar or
-                                      self.getQuest(avatar, questDoId=quest.doId) is not quest):
+                if asyncRewards and (self.air.doId2do.get(avatar.doId) is not avatar or
+                                     self.getQuest(avatar, questDoId=quest.doId) is not quest):
                     return
                 if not self._giveRewards(avatar, otherRewards):
                     return
@@ -806,22 +806,22 @@ class QuestManagerAI(DirectObject):
             finally:
                 self.completingQuests.discard(quest.doId)
 
-        if not tattooRewards:
+        if not asyncRewards:
             finish(True)
             return
 
-        def applyNextTattoo(index):
-            if index >= len(tattooRewards):
+        def applyNextAsync(index):
+            if index >= len(asyncRewards):
                 finish(True)
                 return
             try:
-                tattooRewards[index].applyTo(None, avatar,
-                    lambda success: applyNextTattoo(index + 1) if success else finish(False))
+                asyncRewards[index].applyTo(None, avatar,
+                    lambda success: applyNextAsync(index + 1) if success else finish(False))
             except Exception:
                 self.completingQuests.discard(quest.doId)
                 raise
 
-        applyNextTattoo(0)
+        applyNextAsync(0)
 
     def handleChoiceQuestComplete(self, avatar, quest, questStub):
         # quests handed out by a quest choice are completed one at a time,

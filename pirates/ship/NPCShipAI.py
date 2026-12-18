@@ -498,6 +498,8 @@ class NPCShipAI(DistributedShipAI):
             attackerShip.b_setBoardableShipId(0)
             if attackerShip.getCurrentGameState() == 'InBoardingPosition':
                 attackerShip.b_setGameState('Adrift', 0)
+            if not self.crew and hasattr(attackerShip, '_putAwayIfEmpty'):
+                attackerShip._putAwayIfEmpty()
 
         self.__stopBoardingTasks()
         self.deleteDeckCrew()

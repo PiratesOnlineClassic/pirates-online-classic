@@ -571,31 +571,55 @@ class TattooQuestReward(QuestReward):
                 callback(True)
             return
 
-        def awardNext(index):
-            if index >= len(drops):
+        def startAwards(ownedTattoos):
+            doId2do = getattr(air, 'doId2do', None)
+            if doId2do is not None and doId2do.get(doId) is not av:
+                if callback:
+                    callback(False)
+                return
+
+            owned = set(ownedTattoos or ())
+            pendingDrops = []
+            for drop in drops:
+                if drop not in owned and drop not in pendingDrops:
+                    pendingDrops.append(drop)
+
+            if not pendingDrops:
                 if callback:
                     callback(True)
                 return
 
-            drop = drops[index]
-
-            def tattooAdded(success):
-                if not success:
+            def awardNext(index):
+                if index >= len(pendingDrops):
                     if callback:
-                        callback(False)
+                        callback(True)
                     return
 
-                doId2do = getattr(air, 'doId2do', None)
-                if doId2do is None or doId2do.get(doId) is av:
-                    if hasattr(av, 'giveTattooMessage'):
-                        av.giveTattooMessage(drop)
-                if hasattr(air, 'writeServerEvent'):
-                    air.writeServerEvent('QUEST_TATTOO_ADDED', doId, 'UID=%s|' % drop)
-                awardNext(index + 1)
+                drop = pendingDrops[index]
 
-            accessoriesManager.addTattoo(doId, drop, callback=tattooAdded)
+                def tattooAdded(success):
+                    if not success:
+                        if callback:
+                            callback(False)
+                        return
 
-        awardNext(0)
+                    doId2do = getattr(air, 'doId2do', None)
+                    if doId2do is None or doId2do.get(doId) is av:
+                        if hasattr(av, 'giveTattooMessage'):
+                            av.giveTattooMessage(drop)
+                    if hasattr(air, 'writeServerEvent'):
+                        air.writeServerEvent('QUEST_TATTOO_ADDED', doId, 'UID=%s|' % drop)
+                    awardNext(index + 1)
+
+                accessoriesManager.addTattoo(doId, drop, callback=tattooAdded)
+
+            awardNext(0)
+
+        getTattoos = getattr(accessoriesManager, 'getTattoos', None)
+        if getTattoos is not None:
+            getTattoos(doId, startAwards)
+        else:
+            startAwards(())
 
     def getDescriptionText(self):
         return PLocalizer.TattooQuestRewardDesc
@@ -603,24 +627,61 @@ class TattooQuestReward(QuestReward):
 
 class ClothingQuestReward(QuestReward):
 
-    def applyTo(self, trade, av):
+    def applyTo(self, trade, av, callback=None):
         doId = av.getDoId()
-        gender = av.dna.getGender()
-        keys = list(ClothingGlobals.UNIQUE_ID.keys())
-        questDrop = ClothingGlobals.questDrops.get(self.amount)
-        if questDrop is None:
-            return None
+        air = getattr(av, 'air', None)
+        if air is None:
+            import builtins
+            baseObj = getattr(builtins, 'base', None)
+            air = getattr(baseObj, 'air', None) if baseObj is not None else None
 
+        accessoriesManager = getattr(air, 'accessoriesManager', None) if air is not None else None
+        if accessoriesManager is None:
+            if callback:
+                callback(False)
+            return
+
+        # on the AI the avatar is its own DNA (HumanDNAAI.getGender), it
+        # has no separate dna object like the client-side avatar...
+        gender = None
+        getGender = getattr(av, 'getGender', None)
+        if getGender is not None:
+            gender = getGender()
+        elif getattr(av, 'dna', None) is not None:
+            gender = av.dna.getGender()
+        elif getattr(av, 'style', None) is not None:
+            gender = av.style.getGender()
+
+        if gender is None:
+            if callback:
+                callback(False)
+            return
+        questDrop = ClothingGlobals.questDrops.get(self.amount) or {}
         dropForGender = questDrop.get(gender)
-        if dropForGender is None:
-            return None
+        if dropForGender is None or dropForGender[0] not in ClothingGlobals.UNIQUE_ID:
+            if callback:
+                callback(True)
+            return
 
         dropId = dropForGender[0]
         colorId = dropForGender[1]
-        if dropId in keys:
-            base.air.avatarAccessoriesManager.requestClothingAdd(doId, dropId, colorId, forceAdd = True)
-            av.giveClothingMessage(dropId, colorId)
-            base.air.writeServerEvent('QUEST_CLOTHING_ADDED', doId, 'UID=%s|' % dropId)
+
+        def clothingAdded(success):
+            if not success:
+                if callback:
+                    callback(False)
+                return
+
+            doId2do = getattr(air, 'doId2do', None)
+            if doId2do is None or doId2do.get(doId) is av:
+                if hasattr(av, 'giveClothingMessage'):
+                    av.giveClothingMessage(dropId, colorId)
+            if hasattr(air, 'writeServerEvent'):
+                air.writeServerEvent('QUEST_CLOTHING_ADDED', doId, 'UID=%s|' % dropId)
+            if callback:
+                callback(True)
+
+        accessoriesManager.addClothing(doId, [(dropId, colorId)], callback=clothingAdded)
 
     def getDescriptionText(self):
         return PLocalizer.ClothingQuestRewardDesc

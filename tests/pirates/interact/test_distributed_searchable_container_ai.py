@@ -1,4 +1,6 @@
 import builtins
+import sys
+import types
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -75,6 +77,59 @@ class DistributedSearchableContainerAITests(unittest.TestCase):
         self.assertEqual(self.container.handleRequestExit(self.avatar), self.container.ACCEPT)
         self.assertEqual(self.taskMgr.tasks, {})
         self.questMgr.containerSearched.assert_not_called()
+
+
+class SearchableContainerBuilderTests(unittest.TestCase):
+
+    def _build_container(self, objKey, objectData):
+        stubObjectList = types.ModuleType('pirates.leveleditor.ObjectList')
+        stubClientBuilder = types.ModuleType('pirates.world.ClientAreaBuilderAI')
+        stubClientBuilder.ClientAreaBuilderAI = type('ClientAreaBuilderAI', (), {})
+        with patch.dict(sys.modules, {
+            'pirates.leveleditor.ObjectList': stubObjectList,
+            'pirates.world.ClientAreaBuilderAI': stubClientBuilder,
+        }):
+            sys.modules.pop('pirates.world.GameAreaBuilderAI', None)
+            from pirates.world.GameAreaBuilderAI import GameAreaBuilderAI
+            sys.modules.pop('pirates.world.GameAreaBuilderAI', None)
+        builder = GameAreaBuilderAI.__new__(GameAreaBuilderAI)
+        worldCreator = SimpleNamespace(
+            getObjectAreaPosHpr=Mock(return_value=((0, 0, 0), (0, 0, 0))))
+        builder.air = SimpleNamespace(
+            worldCreator=worldCreator,
+            dclassesByName={'DistributedSearchableContainerAI': Mock()},
+        )
+        builder.parent = SimpleNamespace(getZoneFromXYZ=Mock(return_value=2500))
+        builder.parentObjectToCell = Mock()
+        builder.addObject = Mock()
+        parent = SimpleNamespace(generateChildWithRequired=Mock())
+        return builder.createSearchableContainer(parent, 'interior-uid', objKey, objectData)
+
+    def test_missing_aggro_radius_uses_editor_default_sphere_scale(self):
+        # T_EITC_DESK in tortuga_building_int_14 omits Aggro Radius.
+        container = self._build_container('1186512896.0dxschafe', {
+            'Type': 'Searchable Container',
+            'Pos': (-0.58, -4.736, 0.0),
+            'Hpr': (0.0, 0.0, 0.0),
+            'Scale': (1.0, 1.0, 1.0),
+            'searchTime': '6.2',
+            'type': 'Desk',
+        })
+        self.assertEqual(container.getSphereScale(), 5.0)
+        self.assertEqual(container.getType(), 'Desk')
+        self.assertEqual(container.getSearchTime(), 6.2)
+
+    def test_explicit_aggro_radius_is_preserved(self):
+        container = self._build_container('1187057664.0dxschafe', {
+            'Type': 'Searchable Container',
+            'Aggro Radius': 7.5,
+            'Pos': (-1.206, -5.335, 0.0),
+            'Hpr': (-1.815, 0.0, 0.0),
+            'Scale': (1.0, 1.0, 1.0),
+            'searchTime': '6.2',
+            'type': 'Desk',
+        })
+        self.assertEqual(container.getSphereScale(), 7.5)
 
 
 if __name__ == '__main__':

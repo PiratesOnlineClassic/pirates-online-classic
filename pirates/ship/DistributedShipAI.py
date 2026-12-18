@@ -507,17 +507,18 @@ class DistributedShipAI(PosHprBroadcasterAI, DistributedMovingObjectAI, Distribu
         avatar.b_setActiveShipId(0)
         avatar.b_setCrewShipId(0)
         self.air.worldGridManager.clearAvatarInterest(self.getParentObj(), avatar)
+        self._putAwayIfEmpty()
 
+    def _putAwayIfEmpty(self):
         # properly handle disabling the ship when no players remain on it.
         # The ship must keep a parent: Astron silently drops the AI of an object
         # moved to (0, 0), so the AI would never hear the ship being deleted and
         # would later reuse a stale ship without its cannons, wheel or sails...
+        # a sunk ship stays Sunk until it is repaired at the shipwright, and a
+        # ship in boarding position stays deployed while its crew fights on the
+        # grappled flagship (releaseBoardingShip calls us again if nobody returns)...
         if len(self.crew) == 0 and self.PutAwayWhenEmpty and \
-                self.getCurrentGameState() != 'Sunk':
-            # a sunk ship stays Sunk until it is repaired at the shipwright:
-            # overwriting it with PutAway here (the crew leaving for jail is
-            # exactly what empties it) made it indistinguishable from a
-            # bottled ship and broke the repair panel's state check...
+                self.getCurrentGameState() not in ('Sunk', 'InBoardingPosition'):
             self.b_setGameState('PutAway', 0)
             self.b_setDeploy(0)
             self.b_setLocation(self.parentId, 0)
