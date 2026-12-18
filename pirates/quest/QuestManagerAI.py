@@ -720,16 +720,17 @@ class QuestManagerAI(DirectObject):
 
         self.completingQuests.add(quest.doId)
         rewards = quest.getRewards()
-        mapRewards = [reward for reward in rewards if isinstance(reward, TreasureMapReward)]
-        otherRewards = ([reward for reward in rewards if not isinstance(reward, TreasureMapReward)]
-                        if mapRewards else rewards)
+        asyncRewards = [reward for reward in rewards if isinstance(reward, (TreasureMapReward, ClothingQuestReward))]
+        mapRewards = [reward for reward in asyncRewards if isinstance(reward, TreasureMapReward)]
+        otherRewards = ([reward for reward in rewards if not isinstance(reward, (TreasureMapReward, ClothingQuestReward))]
+                        if asyncRewards else rewards)
 
         def finish(success):
             try:
                 if not success:
                     return
-                if mapRewards and (self.air.doId2do.get(avatar.doId) is not avatar or
-                                   self.getQuest(avatar, questDoId=quest.doId) is not quest):
+                if asyncRewards and (self.air.doId2do.get(avatar.doId) is not avatar or
+                                     self.getQuest(avatar, questDoId=quest.doId) is not quest):
                     return
                 if not self._giveRewards(avatar, otherRewards):
                     return
@@ -748,22 +749,32 @@ class QuestManagerAI(DirectObject):
             finally:
                 self.completingQuests.discard(quest.doId)
 
-        if not mapRewards:
+        if not asyncRewards:
             finish(True)
             return
-        if len(mapRewards) != 1:
+        if len(mapRewards) > 1:
             self.notify.warning('Cannot award multiple treasure maps for quest %s' % quest.getQuestId())
             finish(False)
             return
-        trade = self.air.tradeMgr.createTrade(avatar.doId)
-        if not trade:
-            finish(False)
-            return
-        try:
-            mapRewards[0].applyTo(trade, avatar, finish)
-        except Exception:
-            self.completingQuests.discard(quest.doId)
-            raise
+        trade = None
+        if mapRewards:
+            trade = self.air.tradeMgr.createTrade(avatar.doId)
+            if not trade:
+                finish(False)
+                return
+
+        def applyNextAsync(index):
+            if index >= len(asyncRewards):
+                finish(True)
+                return
+            try:
+                asyncRewards[index].applyTo(trade, avatar,
+                    lambda success: applyNextAsync(index + 1) if success else finish(False))
+            except Exception:
+                self.completingQuests.discard(quest.doId)
+                raise
+
+        applyNextAsync(0)
 
     def completeSingleQuest(self, avatar, quest):
         if quest.doId in self.completingQuests:
@@ -771,19 +782,46 @@ class QuestManagerAI(DirectObject):
 
         questDNA = quest.getQuestDNA()
         rewards = [reward for reward in quest.getRewards() if not isinstance(reward, TreasureMapReward)]
+        clothingRewards = [reward for reward in rewards if isinstance(reward, ClothingQuestReward)]
+        otherRewards = ([reward for reward in rewards if not isinstance(reward, ClothingQuestReward)]
+                        if clothingRewards else rewards)
         self.completingQuests.add(quest.doId)
-        try:
-            if not self._giveRewards(avatar, rewards):
+
+        def finish(success):
+            try:
+                if not success:
+                    return
+                if clothingRewards and (self.air.doId2do.get(avatar.doId) is not avatar or
+                                        self.getQuest(avatar, questDoId=quest.doId) is not quest):
+                    return
+                if not self._giveRewards(avatar, otherRewards):
+                    return
+
+                questHistory = avatar.getQuestHistory()
+                if questDNA.getQuestInt() not in questHistory:
+                    avatar.b_setQuestHistory(questHistory + [questDNA.getQuestInt()])
+
+                messenger.send(quest.getCompleteEventString())
+                self.dropQuest(avatar, quest, completed=True)
+            finally:
+                self.completingQuests.discard(quest.doId)
+
+        if not clothingRewards:
+            finish(True)
+            return
+
+        def applyNextClothing(index):
+            if index >= len(clothingRewards):
+                finish(True)
                 return
+            try:
+                clothingRewards[index].applyTo(None, avatar,
+                    lambda success: applyNextClothing(index + 1) if success else finish(False))
+            except Exception:
+                self.completingQuests.discard(quest.doId)
+                raise
 
-            questHistory = avatar.getQuestHistory()
-            if questDNA.getQuestInt() not in questHistory:
-                avatar.b_setQuestHistory(questHistory + [questDNA.getQuestInt()])
-
-            messenger.send(quest.getCompleteEventString())
-            self.dropQuest(avatar, quest, completed=True)
-        finally:
-            self.completingQuests.discard(quest.doId)
+        applyNextClothing(0)
 
     def handleChoiceQuestComplete(self, avatar, quest, questStub):
         # quests handed out by a quest choice are completed one at a time,

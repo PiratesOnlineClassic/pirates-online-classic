@@ -566,24 +566,47 @@ class TattooQuestReward(QuestReward):
 
 class ClothingQuestReward(QuestReward):
 
-    def applyTo(self, trade, av):
+    def applyTo(self, trade, av, callback=None):
         doId = av.getDoId()
-        gender = av.dna.getGender()
-        keys = list(ClothingGlobals.UNIQUE_ID.keys())
-        questDrop = ClothingGlobals.questDrops.get(self.amount)
-        if questDrop is None:
-            return None
+        air = getattr(av, 'air', None)
+        if air is None:
+            import builtins
+            baseObj = getattr(builtins, 'base', None)
+            air = getattr(baseObj, 'air', None) if baseObj is not None else None
 
+        accessoriesManager = getattr(air, 'accessoriesManager', None) if air is not None else None
+        if accessoriesManager is None:
+            if callback:
+                callback(False)
+            return
+
+        gender = av.dna.getGender()
+        questDrop = ClothingGlobals.questDrops.get(self.amount) or {}
         dropForGender = questDrop.get(gender)
-        if dropForGender is None:
-            return None
+        if dropForGender is None or dropForGender[0] not in ClothingGlobals.UNIQUE_ID:
+            if callback:
+                callback(True)
+            return
 
         dropId = dropForGender[0]
         colorId = dropForGender[1]
-        if dropId in keys:
-            base.air.avatarAccessoriesManager.requestClothingAdd(doId, dropId, colorId, forceAdd = True)
-            av.giveClothingMessage(dropId, colorId)
-            base.air.writeServerEvent('QUEST_CLOTHING_ADDED', doId, 'UID=%s|' % dropId)
+
+        def clothingAdded(success):
+            if not success:
+                if callback:
+                    callback(False)
+                return
+
+            doId2do = getattr(air, 'doId2do', None)
+            if doId2do is None or doId2do.get(doId) is av:
+                if hasattr(av, 'giveClothingMessage'):
+                    av.giveClothingMessage(dropId, colorId)
+            if hasattr(air, 'writeServerEvent'):
+                air.writeServerEvent('QUEST_CLOTHING_ADDED', doId, 'UID=%s|' % dropId)
+            if callback:
+                callback(True)
+
+        accessoriesManager.addClothing(doId, [(dropId, colorId)], callback=clothingAdded)
 
     def getDescriptionText(self):
         return PLocalizer.ClothingQuestRewardDesc
