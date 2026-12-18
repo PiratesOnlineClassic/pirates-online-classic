@@ -95,7 +95,6 @@ class DistributedNPCTownfolk(DistributedBattleNPC.DistributedBattleNPC, Distribu
         self.accept('localAvatarQuestComplete', self.questStateChanged)
         self.accept('localAvatarQuestUpdate', self.questStateChanged)
         self.accept('localAvatarQuestItemUpdate', self.questStateChanged)
-        self.accept('localAvatarQuestDeleted', self.questStateChanged)
         self.accept('inventoryAddDoId-%s-%s' % (localAvatar.getInventoryId(), InventoryCategory.QUESTS), self.questStateChanged)
         self.accept('inventoryRemoveDoId-%s-%s' % (localAvatar.getInventoryId(), InventoryCategory.QUESTS), self.questStateChanged)
         if self.getHelpId():

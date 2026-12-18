@@ -73,8 +73,6 @@ class DistributedQuest(DistributedObject.DistributedObject, QuestBase.QuestBase,
                 self.popupDialog.setYesCommand(closeTutorialWindow)
 
     def delete(self):
-        if hasattr(base, 'localAvatar') and getattr(base.localAvatar, 'questStatus', None):
-            base.localAvatar.questStatus.pruneInactiveLadders(removedQuest = self)
         messenger.send('localAvatarQuestDeleted', [self])
         DistributedObject.DistributedObject.delete(self)
         Quest.Quest.destroy(self)

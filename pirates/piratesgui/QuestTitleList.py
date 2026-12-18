@@ -131,10 +131,6 @@ class QuestTitleList(DirectScrolledFrame):
                     container = localAvatar.getQuestById(quest.questId)
                 
                 container.viewedInGUI = False
-            else:
-                localAvatar.questStatus.pruneInactiveLadders(questIdList, removedQuest = quest)
-        elif not newQuest:
-            localAvatar.questStatus.pruneInactiveLadders(questIdList)
 
         for button in self.buttons:
             button.destroy()
