@@ -3575,9 +3575,8 @@ class PirateMale(DirectObject.DirectObject):
                     geomNode.setGeomState(j, geomState.removeAttrib(TextureAttrib.getClassType()))
 
         geomSet = flattenMe.findAllMatches('**/+GeomNode')
-        for i in range(geomSet.getNumPaths()):
-            geomSet.reparentTo(self.pirate.getLOD(lod).getChild(0))
-            geomSet.stash()
+        geomSet.reparentTo(self.pirate.getLOD(lod).getChild(0))
+        geomSet.stash()
         
         return geomSet
 

@@ -6991,7 +6991,7 @@ def getShipTeam(shipClass):
 
 shipGeoms = {}
 
-def preprocessHull(name):
+def preprocessHull(name, buildFallbackLods = True):
     geom = loader.loadModel('models/shipparts/%s-geometry_High' % name)
     geom.flattenStrong()
     allPanels = geom.findAllMatches('**/panel_High_*')
@@ -7027,28 +7027,24 @@ def preprocessHull(name):
     for panel in highPanels:
         panel.reparentTo(highGeom)
 
-    medGeom = geom.copyTo(hidden)
-    medGeom.detachNode()
-    medPanels = medGeom.findAllMatches('**/panel_High_*')
-    flashPanelsMed = []
-    projections = []
-    for panel in medPanels:
-        ps = ProjectionScreen()
-        ps.setTexcoordName('uvHole')
-        psnp = medGeom.attachNewNode(ps)
-        panel.reparentTo(psnp)
-
-    lowGeom = geom.copyTo(hidden)
-    lowGeom.detachNode()
-    geomStatic.copyTo(lowGeom)
     shipGeoms['models/shipparts/%s-geometry_High' % name] = [
         highGeom,
         geomStatic]
-    shipGeoms['models/shipparts/%s-geometry_Medium' % name] = [
-        medGeom,
-        geomStatic]
-    shipGeoms['models/shipparts/%s-geometry_Low' % name] = [
-        lowGeom]
+    if buildFallbackLods:
+        medGeom = geom.copyTo(hidden)
+        medGeom.detachNode()
+        medPanels = medGeom.findAllMatches('**/panel_High_*')
+        for panel in medPanels:
+            ps = ProjectionScreen()
+            ps.setTexcoordName('uvHole')
+            psnp = medGeom.attachNewNode(ps)
+            panel.reparentTo(psnp)
+
+        lowGeom = geom.copyTo(hidden)
+        lowGeom.detachNode()
+        geomStatic.copyTo(lowGeom)
+        shipGeoms['models/shipparts/%s-geometry_Medium' % name] = [medGeom, geomStatic]
+        shipGeoms['models/shipparts/%s-geometry_Low' % name] = [lowGeom]
 
 
 def preprocessHullMed(name):
@@ -7123,51 +7119,51 @@ def preprocessHullLow(name, inFix = '', isSkelShip = False):
 
 
 def preprocessHulls():
-    preprocessHull('warshipL1')
+    preprocessHull('warshipL1', buildFallbackLods = False)
     preprocessHullMed('warshipL1')
-    preprocessHull('warshipL2')
+    preprocessHull('warshipL2', buildFallbackLods = False)
     preprocessHullMed('warshipL2')
-    preprocessHull('warshipL3')
+    preprocessHull('warshipL3', buildFallbackLods = False)
     preprocessHullMed('warshipL3')
     preprocessHullLow('warship')
-    preprocessHull('warCabinAL1')
+    preprocessHull('warCabinAL1', buildFallbackLods = False)
     preprocessHullMed('warCabinAL1')
-    preprocessHull('warCabinAL2')
+    preprocessHull('warCabinAL2', buildFallbackLods = False)
     preprocessHullMed('warCabinAL2')
-    preprocessHull('warCabinAL3')
+    preprocessHull('warCabinAL3', buildFallbackLods = False)
     preprocessHullMed('warCabinAL3')
     preprocessHullLow('warCabin', inFix = 'A')
-    preprocessHull('skeletonWarshipL3')
+    preprocessHull('skeletonWarshipL3', buildFallbackLods = False)
     preprocessHullMed('skeletonWarshipL3')
     preprocessHullLow('skeletonWarshipL3', isSkelShip = True)
-    preprocessHull('skeletonWarCabinAL3')
+    preprocessHull('skeletonWarCabinAL3', buildFallbackLods = False)
     preprocessHullMed('skeletonWarCabinAL3')
     preprocessHullLow('skeletonWarCabinAL3', inFix = '', isSkelShip = True)
-    preprocessHull('merchantL1')
+    preprocessHull('merchantL1', buildFallbackLods = False)
     preprocessHullMed('merchantL1')
-    preprocessHull('merchantL2')
+    preprocessHull('merchantL2', buildFallbackLods = False)
     preprocessHullMed('merchantL2')
-    preprocessHull('merchantL3')
+    preprocessHull('merchantL3', buildFallbackLods = False)
     preprocessHullMed('merchantL3')
     preprocessHullLow('merchant')
-    preprocessHull('merchantCabinAL1')
+    preprocessHull('merchantCabinAL1', buildFallbackLods = False)
     preprocessHullMed('merchantCabinAL1')
-    preprocessHull('merchantCabinAL2')
+    preprocessHull('merchantCabinAL2', buildFallbackLods = False)
     preprocessHullMed('merchantCabinAL2')
-    preprocessHull('merchantCabinAL3')
+    preprocessHull('merchantCabinAL3', buildFallbackLods = False)
     preprocessHullMed('merchantCabinAL3')
     preprocessHullLow('merchantCabin', inFix = 'A')
-    preprocessHull('interceptorL1')
+    preprocessHull('interceptorL1', buildFallbackLods = False)
     preprocessHullMed('interceptorL1')
-    preprocessHull('interceptorL2')
+    preprocessHull('interceptorL2', buildFallbackLods = False)
     preprocessHullMed('interceptorL2')
-    preprocessHull('interceptorL3')
+    preprocessHull('interceptorL3', buildFallbackLods = False)
     preprocessHullMed('interceptorL3')
     preprocessHullLow('interceptor')
 
 
 def preprocessPhase5Ships(task = 0):
-    preprocessHull('skeletonInterceptorL3')
+    preprocessHull('skeletonInterceptorL3', buildFallbackLods = False)
     preprocessHullMed('skeletonInterceptorL3')
     preprocessHullLow('skeletonInterceptorL3', isSkelShip = True)
     for i in range(5):

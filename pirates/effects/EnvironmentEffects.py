@@ -87,9 +87,13 @@ class EnvironmentEffects(DirectObject):
         self.grass = None
         self.holidayLocators = {}
         self.holidayEffects = {}
+        self._locatorMatches = self._scanLocatorTree()
         self.loadAnimParts()
         self.loadEffects()
         self.loadSounds()
+        # Locators are used only during setup; don't retain NodePaths for the
+        # lifetime of the island/interior.
+        self._locatorMatches = {}
         self.loadGrass()
         self.accept('HolidayStarted', self.loadHolidayEffects)
         self.accept('HolidayEnded', self.stopHolidayEffects)
@@ -128,6 +132,21 @@ class EnvironmentEffects(DirectObject):
             self.grass.destroy()
             self.grass = None
 
+    def _scanLocatorTree(self):
+        """Collect all effect, sound, and animation locators in one tree walk."""
+        matches = {}
+        if not self.parent:
+            return matches
+        prefixes = set(self.effectDict) | set(self.soundDict) | set(self.animPartsDict)
+        for node in self.parent.findAllMatches('**/*;+s'):
+            if node.isEmpty():
+                continue
+            name = node.getName()
+            for prefix in prefixes:
+                if name.startswith(prefix):
+                    matches.setdefault(prefix, []).append(node)
+        return matches
+
     def loadSingleEffect(self, nodePath):
         for effect in self.effectDict:
             locators = nodePath.findAllMatches('**/' + effect + '*;+s')
@@ -150,7 +169,7 @@ class EnvironmentEffects(DirectObject):
         else:
             effectSetting = 2
         for effectEntry in self.effectDict:
-            locators = self.parent.findAllMatches('**/' + effectEntry + '*;+s')
+            locators = self._locatorMatches.get(effectEntry, ())
             for locator in locators:
                 if not locator.isEmpty() and locator.getTag('Holiday') != '':
                     if effectEntry not in self.holidayLocators:
@@ -246,7 +265,9 @@ class EnvironmentEffects(DirectObject):
     def loadSounds(self):
         if self.parent:
             for effect in self.soundDict:
-                locators = self.parent.findAllMatches('**/' + effect + '*;+s')
+                locators = self._locatorMatches.get(effect, ())
+                if not locators:
+                    continue
                 sfx = loader.loadSfx(self.soundDict.get(effect))
                 for locator in locators:
                     if not locator.isEmpty():
@@ -266,7 +287,7 @@ class EnvironmentEffects(DirectObject):
     def loadAnimParts(self):
         if self.parent:
             for part in self.animPartsDict:
-                foundParts = self.parent.findAllMatches('**/' + part + '*;+s')
+                foundParts = self._locatorMatches.get(part, ())
                 for myPart in foundParts:
                     if not myPart.isEmpty():
                         effects = self.animPartsDict.get(part)

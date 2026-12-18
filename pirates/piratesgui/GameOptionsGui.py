@@ -287,10 +287,12 @@ class GameOptionsGui(DirectFrame):
                 PLocalizer.GameOptionsHigh], 0.8, self.textureDetailRadiosCB)
         y += oy
         y2 = y
-        text = PLocalizer.GameOptionsTextureCompressed + ' *'
-        self.create_label(x, y, text, parent, sl)
-        self.compressedTextureCheck = CheckButton(parent = parent, relief = None, scale = sc, pos = (x + 0.42, 0, y + 0.015), command = self.compressedTextureCheckCB)
-        y += oy
+        # Compressed Texture option disabled: CPU-side OpenGL driver compression
+        # adds multi-second main-thread stalls on island loads.
+        # text = PLocalizer.GameOptionsTextureCompressed + ' *'
+        # self.create_label(x, y, text, parent, sl)
+        # self.compressedTextureCheck = CheckButton(parent = parent, relief = None, scale = sc, pos = (x + 0.42, 0, y + 0.015), command = self.compressedTextureCheckCB)
+        # y += oy
         if self.gameOptions is not None and self.gameOptions.shader_support:
             text = PLocalizer.GameOptionsShaderLevel + ' ' + self.gameOptions.shader_model.__repr__() + ' *'
             self.create_label(x, y, text, parent, sl)
@@ -605,7 +607,7 @@ class GameOptionsGui(DirectFrame):
         elif self.gameOptions.options.texture in self.textureOptionList:
             self.textureDetailRadios[self.textureOptionList.index(self.gameOptions.options.texture)].check()
 
-        self.compressedTextureCheck.setQuiet(self.gameOptions.options.textureCompression)
+        # self.compressedTextureCheck.setQuiet(self.gameOptions.options.textureCompression)
         self.characterDetailRadios[self.gameOptions.options.reflection].check()
         self.terrainDetailRadios[self.gameOptions.options.terrain_detail_level].check()
         self.aggressiveMemoryCheck['value'] = self.gameOptions.options.memory
@@ -918,7 +920,7 @@ class GameOptionsGui(DirectFrame):
             if config.GetBool('want-anti-aliasing-opt', False):
                 self.antialiasingCheck['value'] = False
 
-            self.compressedTextureCheck['value'] = True
+            # self.compressedTextureCheck['value'] = True
             if self.shaderLevelCheck:
                 self.shaderLevelCheck['value'] = False
 
@@ -934,7 +936,7 @@ class GameOptionsGui(DirectFrame):
             if config.GetBool('want-anti-aliasing-opt', False):
                 self.antialiasingCheck['value'] = True
 
-            self.compressedTextureCheck['value'] = True
+            # self.compressedTextureCheck['value'] = True
             if self.shaderLevelCheck:
                 self.shaderLevelCheck['value'] = True
 
@@ -950,7 +952,7 @@ class GameOptionsGui(DirectFrame):
             if config.GetBool('want-anti-aliasing-opt', False):
                 self.antialiasingCheck['value'] = True
 
-            self.compressedTextureCheck['value'] = True
+            # self.compressedTextureCheck['value'] = True
             if self.shaderLevelCheck:
                 self.shaderLevelCheck['value'] = True
 

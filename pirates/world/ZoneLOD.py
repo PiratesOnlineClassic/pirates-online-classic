@@ -140,23 +140,25 @@ class ZoneLOD(DirectObject):
         if self.levelForced:
             return
         
+        self._zoneLevelTransitionTarget = level
         if self.lastZoneLevel == None:
+            self.lastZoneLevel = level
             self.loadZoneLevel(level)
         elif self.lastZoneLevel > level:
             for i in range(self.lastZoneLevel - 1, level - 1, -1):
-                self.loadZoneLevel(i)
                 self.lastZoneLevel = i
+                self.loadZoneLevel(i)
             
         elif self.lastZoneLevel < level:
             for i in range(self.lastZoneLevel, level):
+                self.lastZoneLevel = i + 1
                 self.unloadZoneLevel(i)
                 if i == self.numSpheres:
                     self.allEnabled = False
-                
-                self.lastZoneLevel = i
 
         self.setCollLevel(level)
         self.lastZoneLevel = level
+        self._zoneLevelTransitionTarget = None
 
     def setInitialZone(self, pos):
         avDist = pos.length()

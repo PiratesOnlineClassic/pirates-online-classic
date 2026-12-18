@@ -229,6 +229,7 @@ class LoadingScreen(DirectObject.DirectObject):
         
         self.model = None
         self.snapshot = None
+        self.title_art = []
         if self.snapshotFrame:
             self.snapshotFrame.destroy()
         
@@ -325,7 +326,6 @@ class LoadingScreen(DirectObject.DirectObject):
     def update(self, task = None):
         self.currentTime += 10
         self.wheel.setR(-(self.currentTime))
-        base.graphicsEngine.renderFrame()
         return Task.cont
 
     def hide(self):
@@ -346,6 +346,7 @@ class LoadingScreen(DirectObject.DirectObject):
         
         self.model = None
         self.snapshot = None
+        self.title_art = []
         if self.snapshotFrame:
             self.snapshotFrame.destroy()
         
