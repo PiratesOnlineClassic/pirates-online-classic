@@ -12,6 +12,16 @@ class GridInterestHandle(object):
         self.zoneId = zoneId
 
 
+def _getAvatarAccountId(avatar):
+    accountId = getattr(avatar, 'DISLid', 0)
+    if not accountId and hasattr(avatar, 'getDISLid'):
+        try:
+            accountId = avatar.getDISLid()
+        except AttributeError:
+            accountId = 0
+    return accountId
+
+
 class GridInterestContextAllocator(object):
     """
     Hands out the interest contexts we open on the behalf of a single client, the client's own
@@ -102,6 +112,16 @@ class GridInterestHandler(object):
         self.air.clientAddInterest(clientChannel, interestHandle.context, self.parentObj.doId, interestHandle.zoneId, False)
         return interestHandle
 
+    def _getRemoveClientChannel(self):
+        # On logout UnloadAvatarFSM closes the avatar's puppet channel before
+        # DistributedPlayerPirateAI.delete() clears grid interests; the account
+        # channel remains open on the client agent during character select.
+        accountId = _getAvatarAccountId(self.avatar)
+        if accountId and hasattr(self.avatar, 'GetAccountConnectionChannel'):
+            return self.avatar.GetAccountConnectionChannel(accountId)
+
+        return self.avatar.GetPuppetConnectionChannel(self.avatar.doId)
+
     def removeInterestHandle(self, interestHandle):
         """
         Removes a client agent specific interest handle via the CLIENTAGENT_REMOVE_INTEREST message
@@ -110,7 +130,7 @@ class GridInterestHandler(object):
         if interestHandle not in self.interestHandles:
             return
 
-        clientChannel = self.avatar.GetPuppetConnectionChannel(self.avatar.doId)
+        clientChannel = self._getRemoveClientChannel()
         self.air.clientRemoveInterest(clientChannel, interestHandle.context, False)
         self.interestHandles.remove(interestHandle)
         self.contextAllocator.free(interestHandle.context)
@@ -344,6 +364,13 @@ class WorldGridManagerAI(object):
 
         gridInterestHandler.removeInterestHandleByZoneId(zoneId)
 
+    def _getAllocatorKey(self, avatar):
+        accountId = _getAvatarAccountId(avatar)
+        if accountId:
+            return ('account', accountId)
+
+        return ('avatar', avatar.doId)
+
     def handleLocationChanged(self, parentObj, avatar, zoneId, callback=None):
         """
         Updates the avatar's interest sets for a particular parent cartesian object
@@ -365,7 +392,7 @@ class WorldGridManagerAI(object):
         gridInterests = self.gridInterestHandlers.setdefault(avatar.doId, {})
         gridInterestHandler = gridInterests.get(parentObj.doId)
         if not gridInterestHandler:
-            contextAllocator = self.contextAllocators.setdefault(avatar.doId,
+            contextAllocator = self.contextAllocators.setdefault(self._getAllocatorKey(avatar),
                 GridInterestContextAllocator())
 
             gridInterestHandler = GridInterestHandler(self.air, parentObj, avatar, contextAllocator)
@@ -393,7 +420,7 @@ class WorldGridManagerAI(object):
         gridInterests = self.gridInterestHandlers.setdefault(avatar.doId, {})
         gridInterestHandler = gridInterests.get(areaWorld.doId)
         if not gridInterestHandler:
-            contextAllocator = self.contextAllocators.setdefault(avatar.doId,
+            contextAllocator = self.contextAllocators.setdefault(self._getAllocatorKey(avatar),
                 GridInterestContextAllocator())
 
             gridInterestHandler = GridInterestHandler(self.air, areaWorld, avatar, contextAllocator)
@@ -453,7 +480,9 @@ class WorldGridManagerAI(object):
         assert(avatar is not None)
 
         gridInterests = self.gridInterestHandlers.pop(avatar.doId, None)
-        self.contextAllocators.pop(avatar.doId, None)
+        allocatorKey = self._getAllocatorKey(avatar)
+        if allocatorKey[0] == 'avatar':
+            self.contextAllocators.pop(allocatorKey, None)
         if not gridInterests:
             return
 

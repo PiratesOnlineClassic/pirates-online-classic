@@ -207,5 +207,20 @@ class OrphanGenerateTests(unittest.TestCase):
         self.assertEqual(self.generated, [(self.ShipId, 'ship')])
 
 
+@unittest.skipIf(OTPClientRepository is None, 'OTPClientRepository needs libotp')
+class GuildLogoutTests(unittest.TestCase):
+    # GuildManagerUD sends guild updates directly to avatar channels and never
+    # opens AIInterestHandles.PIRATES_GUILD; asking Astron to remove it on
+    # logout ejects the client.
+
+    def test_guild_manager_logout_does_not_remove_unopened_ai_interest(self):
+        from otp.friends.GuildManager import GuildManager
+
+        gm = GuildManager.__new__(GuildManager)
+        gm.cr = Mock()
+        gm.handleLogout()
+        gm.cr.removeAIInterest.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()

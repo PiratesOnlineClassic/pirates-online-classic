@@ -176,6 +176,44 @@ class WorldGridManagerTests(unittest.TestCase):
         self.assertEqual(len(self.air.clientRemoveInterest.call_args_list),
             len(self.air.clientAddInterest.call_args_list))
 
+    def test_clear_avatar_interests_uses_account_channel_when_available(self):
+        island = FakeGrid(self.air, 1000)
+        self.avatar.getDISLid = lambda: 42
+        self.avatar.GetAccountConnectionChannel = lambda accountId: (3 << 32) | accountId
+        self.manager.handleLocationChanged(island, self.avatar, 610)
+
+        self.manager.clearAvatarInterests(self.avatar)
+        self.assertTrue(self.air.clientRemoveInterest.call_args_list)
+        expectedChannel = (3 << 32) | 42
+        self.assertTrue(all(call[0][0] == expectedChannel
+            for call in self.air.clientRemoveInterest.call_args_list))
+
+    def test_late_logout_cleanup_does_not_remove_new_pirates_interests(self):
+        island = FakeGrid(self.air, 1000)
+        pirateA = makeAvatar(self.air, doId=101)
+        pirateB = makeAvatar(self.air, doId=102)
+        for pirate in (pirateA, pirateB):
+            pirate.getDISLid = lambda: 77
+            pirate.GetAccountConnectionChannel = lambda accountId: (3 << 32) | accountId
+
+        # Pirate A opens grid interests, then Pirate B logs in on the same
+        # account before Pirate A's delete() runs clearAvatarInterests.
+        self.manager.handleLocationChanged(island, pirateA, 610)
+        pirateAContexts = set(addedContexts(self.air, island.doId))
+
+        self.air.clientAddInterest.reset_mock()
+        self.manager.handleLocationChanged(island, pirateB, 610)
+        pirateBContexts = set(addedContexts(self.air, island.doId))
+
+        self.assertTrue(pirateAContexts and pirateBContexts)
+        self.assertFalse(pirateAContexts & pirateBContexts)
+
+        self.manager.clearAvatarInterests(pirateA)
+        removedContexts = {call[0][1] for call in self.air.clientRemoveInterest.call_args_list}
+        self.assertEqual(removedContexts, pirateAContexts)
+        self.assertFalse(removedContexts & pirateBContexts)
+        self.assertTrue(self.manager.hasInterestHandleByZoneId(island, pirateB, 610))
+
 
 def makeIsland(air, doId=1000, uniqueId=LocationIds.PORT_ROYAL_ISLAND, world=None):
     island = DistributedIslandAI(air)

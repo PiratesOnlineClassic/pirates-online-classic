@@ -1784,11 +1784,12 @@ class DistributedBattleAvatar(DistributedReputationAvatar, WeaponBase, Teamable)
 
     def hideHpMeter(self, delay = 6.0):
         DistributedReputationAvatar.hideHpMeter(self, delay = delay)
-        if base.localAvatar.guiMgr.targetStatusTray.doId == self.getDoId():
+        av = getattr(base, 'localAvatar', None)
+        if av and av.guiMgr and av.guiMgr.targetStatusTray.doId == self.getDoId():
             if self.getTotalHp() <= 0:
-                localAvatar.guiMgr.targetStatusTray.updateHp(0, self.maxHp)
+                av.guiMgr.targetStatusTray.updateHp(0, self.maxHp)
             
-            localAvatar.guiMgr.targetStatusTray.fadeOut(delay = delay)
+            av.guiMgr.targetStatusTray.fadeOut(delay = delay)
 
     def getLandRoamIdleAnimInfo(self):
         return ('idle', 1.0)
