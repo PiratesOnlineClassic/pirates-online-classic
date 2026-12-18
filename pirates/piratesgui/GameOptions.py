@@ -281,7 +281,7 @@ class Options(OptionSpace):
             self.shader = self.validate(int, 'shader', 0)
             self.shadow = self.validate(int, 'shadow', 0)
             self.texture = self.validate(int, 'texture', -1, [-1, 256, 512, 1024])
-            self.textureCompression = self.validate(int, 'texture_compression', 1)
+            self.textureCompression = 0
             self.sound = self.validate(int, 'sound', 1)
             self.sound_volume = self.validate(float, 'sound_volume', 1.0)
             self.music = self.validate(int, 'music', 1)
@@ -376,7 +376,7 @@ class Options(OptionSpace):
         self.shader = base.config.GetBool('want-shaders', 1)
         self.shadow = base.config.GetBool('want-avatar-shadows', 0)
         self.texture = base.config.GetInt('max-texture-dimension', Options.default_max_texture_dimension)
-        self.textureCompression = base.config.GetInt('compressed-textures', 0)
+        self.textureCompression = 0
         self.texture_scale = base.config.GetFloat('texture-scale', 1.0)
         self.sound = base.config.GetBool('audio-sfx-active', 1)
         self.sound_volume = base.config.GetFloat('audio-sfx-volume', 1.0)
@@ -419,7 +419,7 @@ class Options(OptionSpace):
         config_variable = ConfigVariableBool('want-avatar-shadows', 0)
         config_variable.setValue(self.shadow)
         config_variable = ConfigVariableBool('compressed-textures', 0)
-        config_variable.setValue(self.textureCompressionRuntime)
+        config_variable.setValue(0)
 
     def getWidth(self):
         if self.fullscreen_runtime:
@@ -449,10 +449,7 @@ class Options(OptionSpace):
         string = ''
         string = string + 'win-size ' + self.getWidth().__repr__() + ' ' + self.getHeight().__repr__() + '\n'
         string = string + 'fullscreen ' + self.getFullscreen().__repr__() + '\n'
-        if self.textureCompressionRuntime:
-            string = string + 'compressed-textures 1\n'
-        else:
-            string = string + 'compressed-textures 0\n'
+        string = string + 'compressed-textures 0\n'
         if self.debug:
             print(string)
 
@@ -559,11 +556,12 @@ class Options(OptionSpace):
         self.runtime()
 
     def runtime(self):
+        self.textureCompression = 0
         self.fullscreen_runtime = self.fullscreen
         self.widescreen_runtime = self.widescreen
         self.shader_runtime = self.shader
         self.texture_runtime = self.texture
-        self.textureCompressionRuntime = self.textureCompression
+        self.textureCompressionRuntime = 0
 
     def totalDisplayResolutions(self, pipe):
         total = 0
@@ -2972,7 +2970,7 @@ class Options(OptionSpace):
             if test_size > 0:
                 size = test_size * mb
 
-            self.textureCompression = 1
+            self.textureCompression = 0
             self.texture = Options.texture_maximum
             if size <= 0:
                 self.texture = Options.texture_low
@@ -3151,14 +3149,14 @@ class Options(OptionSpace):
                         self.shader = int(options_from_data[3:4])
                         self.shadow = int(options_from_data[5:6])
                         self.texture_scale = 1.0 / int(options_from_data[7:8])
-                        self.textureCompression = int(options_from_data[9:10])
+                        self.textureCompression = 0
                         self.special_effects = int(options_from_data[11:12])
                         self.character_detail_level = int(options_from_data[13:14])
                         self.terrain_detail_level = int(options_from_data[15:16])
                         self.memory = int(options_from_data[17:18])
 
         else:
-            self.textureCompression = 1
+            self.textureCompression = 0
             self.texture = Options.texture_medium
         if not realtime:
             self.runtime()
@@ -3681,12 +3679,7 @@ class GameOptions(BorderFrame):
             y += y_increment
             self.texture_maximum_button = button
 
-        text = PLocalizer.GameOptionsCompressed
-        button = GuiButton(parent = parent, command = self.texture_compression_button_function)
-        self.set_button_settings(button, x, y, text)
-        x += x_increment
-        y += y_increment
-        self.texture_compression_button = button
+        # Compressed Texture is disabled and omitted from the Game Options UI.
         x = 0.1
         y = y_section_increment * 1 + y_section_increment2 * 4 + y_section_offset - 0.0
         text = PLocalizer.GameOptionsRestartRequired
@@ -4590,21 +4583,11 @@ class GameOptions(BorderFrame):
             self.options.texture = Options.texture_scale_maximum
 
     def texture_compression_button_function(self):
-        self.display_restart_dialog()
-        if self.options.textureCompression:
-            self.options.textureCompression = 0
-        else:
-            self.options.textureCompression = 1
-        if self.options.textureCompression:
-            self.highlight_button(self.texture_compression_button)
-        else:
-            self.fade_button(self.texture_compression_button)
+        self.options.textureCompression = 0
+        self.options.runtime()
 
     def texture_compression_button_display(self):
-        if self.options.textureCompression:
-            self.highlight_button(self.texture_compression_button)
-        else:
-            self.fade_button(self.texture_compression_button)
+        self.options.textureCompression = 0
 
     def character_low_button_function(self):
         self.highlight_button(self.character_low_button)
@@ -4864,7 +4847,6 @@ class GameOptions(BorderFrame):
             if self.options.texture == Options.texture_maximum or self.options.texture > Options.texture_high:
                 self.texture_maximum_button_function()
 
-        self.texture_compression_button_display()
         if self.options.character_detail_level == Options.option_low:
             self.character_low_button_function()
 

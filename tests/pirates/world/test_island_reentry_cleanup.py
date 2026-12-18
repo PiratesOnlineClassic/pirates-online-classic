@@ -55,6 +55,36 @@ def makeArea():
 
 class AnimCycleTests(unittest.TestCase):
 
+    def test_island_teleport_through_level_three_skips_low_lod_load(self):
+        island = DistributedIsland.__new__(DistributedIsland)
+        island._zoneLevelTransitionTarget = 0
+        island.allEnabled = True
+        island.loadIslandLowLod = Mock()
+        island.showName = Mock()
+        island.updateCustomEffects = Mock()
+
+        DistributedIsland.loadZoneLevel(island, 3)
+
+        self.assertFalse(island.allEnabled)
+        island.loadIslandLowLod.assert_not_called()
+        island.showName.assert_called_once_with()
+
+    def test_outer_teleport_cleans_terrain_without_loading_low_lod(self):
+        island = DistributedIsland.__new__(DistributedIsland)
+        island.outerSphere = 3
+        island._zoneLevelTransitionTarget = 4
+        for method in ('showName', 'removeFromOceanSeapatch',
+                       'setIslandWaterParameters', 'cleanupTerrain',
+                       'loadIslandLowLod', 'updateCustomEffects'):
+            setattr(island, method, Mock())
+
+        DistributedIsland.unloadZoneLevel(island, 2)
+
+        island.removeFromOceanSeapatch.assert_called_once_with()
+        island.setIslandWaterParameters.assert_called_once_with(False)
+        island.cleanupTerrain.assert_called_once_with()
+        island.loadIslandLowLod.assert_not_called()
+
     def test_unload_clears_anims_so_reentry_reloads_bundles(self):
         area = makeArea()
         fakeLoader = Mock()

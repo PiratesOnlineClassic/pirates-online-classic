@@ -98,6 +98,55 @@ class IslandBamCacheTests(unittest.TestCase):
         island, caches, bamCache = self.runBuilds(False)
         island.worldCreator.getFilelistByUid.assert_not_called()
 
+    def test_cache_disabled_does_not_isolate_scene_nodes(self):
+        island, _, _ = self.runBuilds(False)
+        self.assertEqual(island.getParent(), NodePath())
+        for name in ('largeObjectsHigh', 'largeObjectsLow', 'animNode',
+                     'staticGridRoot', 'allDetails', 'nametag3d', 'geom'):
+            self.assertEqual(getattr(island, name).getParent(), island)
+
+    def test_repeat_lookup_reuses_warm_record_for_same_bam_cache(self):
+        island, _ = makeIsland()
+        del island.getCoreCache
+        island.name = 'Cache Test Island'
+        fakeCache = Mock()
+        record = Mock()
+        record.hasData.return_value = True
+        fakeCache.lookup.return_value = record
+        fakeBase = SimpleNamespace(
+            bamCache=fakeCache,
+            launcher=SimpleNamespace(ServerVersion='test-version'),
+            gridDetail='high')
+
+        with patch.object(islandModule, 'base', fakeBase, create=True):
+            first = island.getCoreCache()
+            second = island.getCoreCache()
+
+        self.assertIs(first, record)
+        self.assertIs(second, record)
+        fakeCache.lookup.assert_called_once()
+
+    def test_repeat_cold_miss_does_not_retain_empty_record(self):
+        island, _ = makeIsland()
+        del island.getCoreCache
+        island.name = 'Cold Cache Test Island'
+        fakeCache = Mock()
+        record = Mock()
+        record.hasData.return_value = False
+        fakeCache.lookup.return_value = record
+        fakeBase = SimpleNamespace(
+            bamCache=fakeCache,
+            launcher=SimpleNamespace(ServerVersion='test-version'),
+            gridDetail='high')
+
+        with patch.object(islandModule, 'base', fakeBase, create=True):
+            first = island.getCoreCache()
+            second = island.getCoreCache()
+
+        self.assertIs(first, record)
+        self.assertIs(second, record)
+        self.assertEqual(fakeCache.lookup.call_count, 2)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -3583,7 +3583,8 @@ class PirateFemale(DirectObject.DirectObject):
                             nc = data[j]
                             nc.copyTo(flattenNode)
                         
-                        flattenNode.flattenStrong()
+                        if flattenNode.getNumChildren() > 0:
+                            flattenNode.flattenStrong()
                         geomSet = flattenNode.findAllMatches('**/+GeomNode')
                         geomSet.reparentTo(self.pirate.getLOD(lod).getChild(0))
                         geomSet.stash()
@@ -3742,7 +3743,8 @@ class PirateFemale(DirectObject.DirectObject):
                             nc = data[i][j]
                             nc.copyTo(flattenNode)
                         
-                        flattenNode.flattenStrong()
+                        if flattenNode.getNumChildren() > 0:
+                            flattenNode.flattenStrong()
                         geomSet = flattenNode.findAllMatches('**/+GeomNode')
                         geomSet.reparentTo(self.pirate.getLOD(lod).getChild(0))
                         self.stripTexture(geomSet)
@@ -3856,7 +3858,7 @@ class PirateFemale(DirectObject.DirectObject):
         for i in range(geomData.getNumPaths()):
             geomData[i].copyTo(flattenMe)
         
-        if flattenStrong:
+        if flattenStrong and flattenMe.getNumChildren() > 0:
             flattenMe.flattenStrong()
         
         if lod == '500':

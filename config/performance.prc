@@ -16,6 +16,9 @@ sync-video #f
 state-cache #t
 transform-cache #t
 
+# Enable pre-flattened island BAM disk cache (proven ~11x warm / ~293x hot on Port Royal)
+want-disk-cache #t
+
 # Set text settings
 text-minfilter linear
 text-magfilter linear
@@ -61,8 +64,9 @@ uniquify-attribs #f
 garbage-collect-states #t
 garbage-collect-states-rate 0.2
 
-## Compress textures on the drivers?
-driver-compress-textures #t
+## Avoid CPU-side OpenGL driver texture compression stalls on upload
+driver-compress-textures #f
+compressed-textures #f
 
 ## Faster animations? (Have to test)
 matrix-palette #t

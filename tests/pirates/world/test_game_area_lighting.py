@@ -39,6 +39,7 @@ class GameAreaLightingTests(unittest.TestCase):
     def makeArea(self):
         area = interiorModule.DistributedGAInterior.__new__(interiorModule.DistributedGAInterior)
         NodePath.__init__(area, 'area')
+        area.reparentTo(self.scene)
         area.doId = 100
         area.cr = SimpleNamespace(timeOfDayManager=self.tod, distributedDistrict=Mock())
         area.modelPath = 'models/buildings/tavern_interior'
@@ -119,6 +120,26 @@ class GameAreaLightingTests(unittest.TestCase):
         self.assertEqual(area._findDoorLocator(2), doorLeft)
         locator = area.attachNewNode('door_locator_3')
         self.assertEqual(area._findDoorLocator(2), locator)
+
+    def test_announce_generate_enables_floors_after_loading_zone_objects_once(self):
+        area = self.makeArea()
+        self.generateArea(area)
+        area.enableFloors.assert_called_once_with()
+        area.loadZoneObjects.assert_called_once_with(-1)
+
+    def test_turn_off_disables_both_game_area_components(self):
+        area = self.makeArea()
+        with patch.object(areaModule.DistributedGameArea, 'turnOff') as gameAreaOff, \
+                patch.object(interiorModule.DistributedCartesianGrid.DistributedCartesianGrid,
+                    'turnOff') as gridOff, \
+                patch.object(areaModule.DistributedGameArea, 'turnOn') as gameAreaOn, \
+                patch.object(interiorModule.DistributedCartesianGrid.DistributedCartesianGrid,
+                    'turnOn') as gridOn:
+            area.turnOff()
+        gameAreaOff.assert_called_once_with(area)
+        gridOff.assert_called_once_with(area)
+        gameAreaOn.assert_not_called()
+        gridOn.assert_not_called()
 
 
 if __name__ == '__main__':

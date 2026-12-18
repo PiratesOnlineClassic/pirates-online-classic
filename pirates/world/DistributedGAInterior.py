@@ -34,7 +34,6 @@ class DistributedGAInterior(DistributedGameArea.DistributedGameArea, Distributed
 
         self.loadModel()
         self.setupLODs()
-        self.enableFloors()
         self.startProcessVisibility(base.localAvatar)
         self.cr.distributedDistrict.worldCreator.loadObjectsByUid(self, self.uniqueId, dynamic = 0)
         self.loadZoneObjects(-1)
@@ -346,8 +345,8 @@ class DistributedGAInterior(DistributedGameArea.DistributedGameArea, Distributed
         DistributedCartesianGrid.DistributedCartesianGrid.turnOn(self, av = None)
     
     def turnOff(self):
-        DistributedGameArea.DistributedGameArea.turnOn(self)
-        DistributedCartesianGrid.DistributedCartesianGrid.turnOn(self)
+        DistributedGameArea.DistributedGameArea.turnOff(self)
+        DistributedCartesianGrid.DistributedCartesianGrid.turnOff(self)
         self.stash()
     
     def getLevel(self):

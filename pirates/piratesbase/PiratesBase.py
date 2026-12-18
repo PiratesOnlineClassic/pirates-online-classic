@@ -28,6 +28,10 @@ from pirates.piratesgui import PDialog
 from libotp import *
 from . import PiratesGlobals
 import builtins
+from direct.showbase.Loader import Loader as PandaLoader
+from .LoaderFileTypes import cachePythonFileTypesScan
+
+cachePythonFileTypesScan(PandaLoader)
 
 try:
     import embedded

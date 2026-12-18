@@ -1,5 +1,6 @@
 import random
 import re
+from collections import OrderedDict
 from panda3d.core import *
 from direct.actor import *
 from direct.distributed import DistributedCartesianGrid
@@ -31,6 +32,32 @@ from pirates.pvp import PVPGlobals
 from direct.gui import DirectGuiGlobals
 from pirates.battle.Teamable import Teamable
 from libotp import *
+
+
+# BamCache deserializes the same island record from disk on every lookup.
+# Keep a bounded set of warm records in memory for repeat teleports; restores
+# still copySubgraph() before mutating the scene graph.
+_islandBamCacheRecords = OrderedDict()
+_islandBamCacheRecordsMax = 32
+
+
+def _lookupIslandBamCache(key):
+    cache = base.bamCache
+    cacheKey = (id(cache), str(key))
+    record = _islandBamCacheRecords.get(cacheKey)
+    if record is not None:
+        _islandBamCacheRecords.move_to_end(cacheKey)
+        return record
+
+    record = cache.lookup(key, '')
+    # Only retain warm records loaded from disk; empty miss records get
+    # populated with live island nodes by setData() during buildCacheData().
+    if record is not None and record.hasData():
+        _islandBamCacheRecords[cacheKey] = record
+        _islandBamCacheRecords.move_to_end(cacheKey)
+        while len(_islandBamCacheRecords) > _islandBamCacheRecordsMax:
+            _islandBamCacheRecords.popitem(last=False)
+    return record
 
 class DistributedIsland(DistributedGameArea.DistributedGameArea, DistributedCartesianGrid.DistributedCartesianGrid, ZoneLOD.ZoneLOD, ClientArea.ClientArea, Teamable):
 
@@ -287,7 +314,8 @@ class DistributedIsland(DistributedGameArea.DistributedGameArea, DistributedCart
             self.addToOceanSeapatch()
         elif level == 3:
             self.allEnabled = False
-            self.loadIslandLowLod()
+            if getattr(self, '_zoneLevelTransitionTarget', None) != 0:
+                self.loadIslandLowLod()
             self.showName()
         elif level == 4:
             pass
@@ -316,7 +344,8 @@ class DistributedIsland(DistributedGameArea.DistributedGameArea, DistributedCart
             self.removeFromOceanSeapatch()
             self.setIslandWaterParameters(False)
             self.cleanupTerrain()
-            self.loadIslandLowLod()
+            if getattr(self, '_zoneLevelTransitionTarget', None) != self.outerSphere + 1:
+                self.loadIslandLowLod()
         elif level == 3:
             self.unloadIslandLowLod()
             self.hideName()
@@ -914,16 +943,19 @@ class DistributedIsland(DistributedGameArea.DistributedGameArea, DistributedCart
         # lookups (and the setData payloads) entirely, not just the stores
         wantDiskCache = base.config.GetBool('want-disk-cache', 0)
         coreCache = self.getCoreCache() if wantDiskCache else None
+        gridGeomCache = self.getGridCache() if wantDiskCache else None
+        largeGeomCache = self.getLargeObjectsCache() if wantDiskCache else None
+        animCache = self.getAnimCache() if wantDiskCache else None
+        self.loadZoneObjects(-1)
+        if not wantDiskCache:
+            return
+
         if self.playerBarrierNP:
             self.playerBarrierNP.detachNode()
 
         if self.geom:
             self.geom.detachNode()
 
-        gridGeomCache = self.getGridCache() if wantDiskCache else None
-        largeGeomCache = self.getLargeObjectsCache() if wantDiskCache else None
-        animCache = self.getAnimCache() if wantDiskCache else None
-        self.loadZoneObjects(-1)
         self.findAllMatches('**/=Holiday;+s').unstash()
         avatarParent = localAvatar.getParent()
         localAvatar.detachNode()
@@ -1010,6 +1042,9 @@ class DistributedIsland(DistributedGameArea.DistributedGameArea, DistributedCart
                 self.buildIslandTerrain()
             else:
                 data = islandGeomCache.getData()
+                # BamCache records can be shared by later lookups. Copy
+                # before attaching/mutating the graph so the cached node is
+                # never modified by scene cleanup or setup.
                 newData = data.copySubgraph()
                 self.geom = NodePath(newData)
         self.geom.reparentTo(self)
@@ -1028,6 +1063,9 @@ class DistributedIsland(DistributedGameArea.DistributedGameArea, DistributedCart
                 animCache = self.getAnimCache()
                 if gridGeomCache.hasData() and largeGeomCache.hasData() and animCache.hasData():
                     data = coreCache.getData()
+                    # getData() exposes the cached PandaNode; all restored
+                    # graphs below are stolen from or modified after lookup.
+                    # Keep each cache record isolated with a subgraph copy.
                     newData = data.copySubgraph()
                     self.collisions.removeNode()
                     self.node().stealChildren(newData)
@@ -1084,19 +1122,19 @@ class DistributedIsland(DistributedGameArea.DistributedGameArea, DistributedCart
         self.geom = None
 
     def getCoreCache(self):
-        return base.bamCache.lookup(Filename('/%s_%s_core_%s_%s' % (self.name, self.uniqueId, base.launcher.ServerVersion, base.gridDetail)), '')
+        return _lookupIslandBamCache(Filename('/%s_%s_core_%s_%s' % (self.name, self.uniqueId, base.launcher.ServerVersion, base.gridDetail)))
 
     def getGridCache(self):
-        return base.bamCache.lookup(Filename('/%s_%s_grid_%s' % (self.name, self.uniqueId, base.gridDetail)), '')
+        return _lookupIslandBamCache(Filename('/%s_%s_grid_%s' % (self.name, self.uniqueId, base.gridDetail)))
 
     def getAnimCache(self):
-        return base.bamCache.lookup(Filename('/%s_%s_anims_%s' % (self.name, self.uniqueId, base.gridDetail)), '')
+        return _lookupIslandBamCache(Filename('/%s_%s_anims_%s' % (self.name, self.uniqueId, base.gridDetail)))
 
     def getLargeObjectsCache(self):
-        return base.bamCache.lookup(Filename('/%s_large_%s' % (self.name, base.gridDetail)), '')
+        return _lookupIslandBamCache(Filename('/%s_large_%s' % (self.name, base.gridDetail)))
 
     def getIslandCache(self):
-        return base.bamCache.lookup(Filename('/%s_%s_island_%s_%s' % (self.name, self.uniqueId, base.launcher.ServerVersion, base.gridDetail)), '')
+        return _lookupIslandBamCache(Filename('/%s_%s_island_%s_%s' % (self.name, self.uniqueId, base.launcher.ServerVersion, base.gridDetail)))
 
     def getSiegeTeam(self):
         return base.cr.distributedDistrict.worldCreator.getPvpIslandTeam(self.uniqueId)
