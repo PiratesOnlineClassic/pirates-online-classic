@@ -103,7 +103,7 @@ class CollectionMain(InventoryPage.InventoryPage):
                 pass
             else:
                 rowSpot = loopItr % 4
-                colSpot = 1 + loopItr / 4
+                colSpot = 1 + loopItr // 4
                 localHeight = PiratesGuiGlobals.InventoryPanelHeight - 0.2
                 pic_name = CollectionMap.Assets[setKey]
                 tex = self.card.find('**/%s*' % pic_name)
