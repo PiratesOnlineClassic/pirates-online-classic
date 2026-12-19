@@ -12111,7 +12111,7 @@ objectStruct = {
                             'Respawns': True,
                             'Scale': VBase3(1.0, 1.0, 1.0),
                             'Start State': 'Walk',
-                            'Team': 'Player'
+                            'Team': 'Villager'
                         },
                         '1146635159.56jubutler': {
                             'Type': 'Townsperson',
@@ -12122,7 +12122,7 @@ objectStruct = {
                             'Respawns': True,
                             'Scale': VBase3(1.0, 1.0, 1.0),
                             'Start State': 'Walk',
-                            'Team': 'Player'
+                            'Team': 'Villager'
                         },
                         '1146635785.65jubutler': {
                             'Type': 'Townsperson',
@@ -12133,7 +12133,7 @@ objectStruct = {
                             'Respawns': True,
                             'Scale': VBase3(1.0, 1.0, 1.0),
                             'Start State': 'Walk',
-                            'Team': 'Player'
+                            'Team': 'Villager'
                         },
                         '1146635812.53jubutler': {
                             'Type': 'Movement Node',
@@ -13450,7 +13450,7 @@ objectStruct = {
                             'Respawns': True,
                             'Scale': VBase3(1.0, 1.0, 1.0),
                             'Start State': 'Idle',
-                            'Team': 'Player'
+                            'Team': 'Villager'
                         },
                         '1138647705.76dxschafe': {
                             'Type':
@@ -13768,7 +13768,7 @@ objectStruct = {
                             'Respawns': True,
                             'Scale': VBase3(1.0, 1.0, 1.0),
                             'Start State': 'Walk',
-                            'Team': 'Player'
+                            'Team': 'Villager'
                         }
                     },
                     'Pos': Point3(0.0, 0.0, 0.0),
