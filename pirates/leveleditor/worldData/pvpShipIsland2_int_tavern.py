@@ -59,7 +59,7 @@ objectStruct = {
                     'ShopID': 'PORT_ROYAL_DEFAULTS',
                     'Start State': 'Idle',
                     'StartFrame': '0',
-                    'Team': 'Player',
+                    'Team': 'Villager',
                     'TrailFX': 'None'
                 },
                 '1208548525.28akelts': {
@@ -78,7 +78,7 @@ objectStruct = {
                     'ShopID': 'PORT_ROYAL_DEFAULTS',
                     'Start State': 'Idle',
                     'StartFrame': '0',
-                    'Team': 'Player',
+                    'Team': 'Villager',
                     'TrailFX': 'None'
                 },
                 '1208548943.97akelts': {
@@ -97,7 +97,7 @@ objectStruct = {
                     'ShopID': 'PORT_ROYAL_DEFAULTS',
                     'Start State': 'Idle',
                     'StartFrame': '0',
-                    'Team': 'Player',
+                    'Team': 'Villager',
                     'TrailFX': 'None'
                 },
                 '1208549359.09akelts': {
@@ -116,7 +116,7 @@ objectStruct = {
                     'ShopID': 'PORT_ROYAL_DEFAULTS',
                     'Start State': 'Walk',
                     'StartFrame': '0',
-                    'Team': 'Player',
+                    'Team': 'Villager',
                     'TrailFX': 'None'
                 },
                 '1208549853.83akelts': {
@@ -147,7 +147,7 @@ objectStruct = {
                     'ShopID': 'PORT_ROYAL_DEFAULTS',
                     'Start State': 'Idle',
                     'StartFrame': '0',
-                    'Team': 'Player',
+                    'Team': 'Villager',
                     'TrailFX': 'None'
                 }
             },
