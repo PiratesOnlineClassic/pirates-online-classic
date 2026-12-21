@@ -1,7 +1,21 @@
+import builtins
+from types import SimpleNamespace
 import unittest
 
+from direct.directnotify.DirectNotifyGlobal import directNotify
 from panda3d.core import (BitMask32, CollisionNode, CollisionSegment,
-                          CollisionTraverser, NodePath, Point3)
+                          CollisionTraverser, NodePath, Point3, loadPrcFileData)
+
+if not hasattr(builtins, 'render'):
+    builtins.render = NodePath('render')
+if not hasattr(builtins, 'loader'):
+    builtins.loader = SimpleNamespace(
+        loadSfx=lambda *a, **k: None,
+        loadModel=lambda *a, **k: None,
+        loadFont=lambda *a, **k: None,
+    )
+if not hasattr(builtins, 'directNotify'):
+    builtins.directNotify = directNotify
 
 from pirates.battle.DistributedShipBroadsideAI import _BroadsideShot
 
@@ -42,16 +56,21 @@ class BroadsideTemplateTest(unittest.TestCase):
 
     def test_real_bam_hull_when_resources_exist(self):
         import os
-        from pirates.shipparts.HullDNA import HullDict
         from pirates.ship import ShipGlobals
         from pirates.battle.DistributedShipBroadsideAI import _loadShipModel
-        model_class = next(iter(HullDict), None)
-        if not model_class or not os.path.isdir('../resources'):
+        if not os.path.isdir('../resources'):
             self.skipTest('BAM resources are unavailable')
-        model = _loadShipModel(model_class, 'collision')
-        if model is None:
-            self.skipTest('BAM hull is unavailable')
-        self.assertIsNotNone(_BroadsideShot._collisionTemplate(model, ShipGlobals.SeaLevel))
+        from panda3d.core import loadPrcFile
+        for prc in ('config/general.prc', 'config/dev.prc'):
+            if os.path.isfile(prc):
+                loadPrcFile(prc)
+        model_class = ShipGlobals.getModelClass(ShipGlobals.INTERCEPTORL1)
+        model = _loadShipModel(model_class, 'collisions')
+        self.assertIsNotNone(model)
+        template = _BroadsideShot._collisionTemplate(
+            model, ShipGlobals.WaterlineOffsets[model_class])
+        self.assertFalse(template.isEmpty())
+        self.assertTrue(_BroadsideShot.hasHullCollisions(template))
 
 
 if __name__ == '__main__':
