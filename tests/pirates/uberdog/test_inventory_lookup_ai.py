@@ -113,3 +113,51 @@ def test_duplicate_id_protection_and_identity_aware_removal():
 
     mgr.removeInventory(inv1)
     assert mgr.getInventory(1002) is inv2
+
+
+def test_none_owner_registration_assignment_and_deletion_leave_no_stale_bucket():
+    from pirates.uberdog.DistributedInventoryManagerAI import DistributedInventoryManagerAI
+    from pirates.uberdog.DistributedInventoryAI import DistributedInventoryAI
+    from types import SimpleNamespace
+
+    air = SimpleNamespace(doId2do={}, dclassesByName={'DistributedInventoryManagerAI': None})
+    mgr = DistributedInventoryManagerAI(air)
+
+    class _AIInv(DistributedInventoryAI):
+        def __init__(self, doId, ownerId):
+            self.air = air
+            self.doId = doId
+            self.ownerId = ownerId
+        def requestDelete(self):
+            pass
+
+    air.inventoryManager = mgr
+
+    # Registered before ownership is assigned, then assigned a real owner.
+    inv_assign = _AIInv(600, None)
+    mgr.addInventory(inv_assign)
+    assert None not in mgr.inventoriesByOwner
+    assert mgr.getInventory(None) is inv_assign
+
+    inv_assign.setOwnerId(2001)
+    assert None not in mgr.inventoriesByOwner
+    assert mgr.getInventory(2001) is inv_assign
+    assert mgr.getInventory(None) is None
+
+    # Registered before ownership is assigned, then deleted without ever getting an owner.
+    inv_delete = _AIInv(601, None)
+    mgr.addInventory(inv_delete)
+    assert None not in mgr.inventoriesByOwner
+    mgr.removeInventory(inv_delete)
+    assert None not in mgr.inventoriesByOwner
+    assert 601 not in mgr.inventoryOwnerIds
+    assert mgr.getInventory(None) is None
+
+    # Reassigned back to None and then deleted leaves no stale entries.
+    inv_assign.setOwnerId(None)
+    assert 2001 not in mgr.inventoriesByOwner
+    assert None not in mgr.inventoriesByOwner
+    assert mgr.getInventory(None) is inv_assign
+    mgr.removeInventory(inv_assign)
+    assert None not in mgr.inventoriesByOwner
+    assert mgr.getInventory(None) is None

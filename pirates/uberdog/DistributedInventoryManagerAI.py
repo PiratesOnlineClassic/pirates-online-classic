@@ -8,6 +8,8 @@ from otp.ai.MagicWordGlobal import *
 from pirates.uberdog.UberDogGlobals import InventoryId, InventoryType, InventoryCategory
 from pirates.uberdog.DistributedInventoryBase import DistributedInventoryBase
 
+_NO_OWNER = object()
+
 
 class InventoryOperationFSM(FSM):
     """
@@ -245,13 +247,17 @@ class DistributedInventoryManagerAI(DistributedObjectGlobalAI):
             self.notify.debug('Tried to add an already existing inventory %d!' % inventory.doId)
             return
         self.inventories[inventory.doId] = inventory
-        ownerId = inventory.getOwnerId()
-        self.inventoryOwnerIds[inventory.doId] = ownerId
-        self.inventoriesByOwner.setdefault(ownerId, []).append(inventory.doId)
+        try:
+            ownerId = inventory.getOwnerId()
+        except Exception:
+            ownerId = None
+        if ownerId is not None:
+            self.inventoryOwnerIds[inventory.doId] = ownerId
+            self.inventoriesByOwner.setdefault(ownerId, []).append(inventory.doId)
 
     def _unindexInventory(self, inventoryId):
-        ownerId = self.inventoryOwnerIds.pop(inventoryId, None)
-        if ownerId is not None:
+        ownerId = self.inventoryOwnerIds.pop(inventoryId, _NO_OWNER)
+        if ownerId is not _NO_OWNER:
             ids = self.inventoriesByOwner.get(ownerId, [])
             if inventoryId in ids:
                 ids.remove(inventoryId)
@@ -272,8 +278,8 @@ class DistributedInventoryManagerAI(DistributedObjectGlobalAI):
         ids = self.inventoriesByOwner.setdefault(ownerId, [])
         ids.append(inventory.doId)
         if len(ids) > 1:
-            order = {doId: idx for idx, doId in enumerate(self.inventories)}
-            ids.sort(key=lambda doId: order.get(doId, len(order)))
+            order = {doId: i for i, doId in enumerate(self.inventories)}
+            ids.sort(key=order.get)
 
     def removeInventory(self, inventory):
         if inventory is None:
@@ -289,29 +295,44 @@ class DistributedInventoryManagerAI(DistributedObjectGlobalAI):
         self._unindexInventory(inventory.doId)
 
     def getInventory(self, avatarId):
+        if avatarId is None:
+            for inventory in list(self.inventories.values()):
+                try:
+                    if inventory.getOwnerId() is None:
+                        return inventory
+                except Exception:
+                    continue
+            return None
         ids = self.inventoriesByOwner.get(avatarId)
-        if not ids:
+        if ids is None:
             return None
         for doId in list(ids):
             inventory = self.inventories.get(doId)
-            if inventory is None:
-                ids.remove(doId)
-                continue
             try:
-                if inventory.getOwnerId() == avatarId:
-                    return inventory
+                valid = inventory is not None and inventory.getOwnerId() == avatarId
             except Exception:
-                pass
-            ids.remove(doId)
+                valid = False
+            if valid:
+                return inventory
+            if doId in ids:
+                ids.remove(doId)
+            if self.inventoryOwnerIds.get(doId, _NO_OWNER) == avatarId:
+                self.inventoryOwnerIds.pop(doId, None)
         if not ids:
             self.inventoriesByOwner.pop(avatarId, None)
         return None
 
     def getInventoryById(self, inventoryId, ownerId=None):
         inventory = self.inventories.get(inventoryId)
-        if inventory and (ownerId is None or inventory.getOwnerId() == ownerId):
-            return inventory
-        return self.getInventory(ownerId) if ownerId is not None else None
+        if inventory is not None:
+            try:
+                if ownerId is None or inventory.getOwnerId() == ownerId:
+                    return inventory
+            except Exception:
+                pass
+        if ownerId is not None:
+            return self.getInventory(ownerId)
+        return None
 
     def sendGetInventory(self, avatarId, callback):
         self.air.netMessenger.send('getInventoryResponse', [callback, self.getInventory(avatarId)])
