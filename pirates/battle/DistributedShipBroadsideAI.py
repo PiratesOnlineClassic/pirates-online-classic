@@ -1,5 +1,6 @@
 import math
 import random
+from collections import OrderedDict
 
 from direct.directnotify import DirectNotifyGlobal
 from direct.distributed.ClockDelta import *
@@ -34,10 +35,33 @@ def _loadShipModel(modelClass, suffix):
 
 
 class _BroadsideShot:
+    _broadsideCollisionTemplates = OrderedDict()
+    _BroadsideTemplateLimit = 32
     CollisionMask = BitMask32.bit(1)
     SeaCollisionZ = -3.0
     TargetPatterns = ('**/collision_panel_*', '**/collision_cannoncoll',
         '**/collision_walls', '**/collision_floors/*')
+
+    @classmethod
+    def _collisionTemplate(cls, collisionModel, waterline):
+        key = (collisionModel, waterline, cls.CollisionMask, cls.TargetPatterns)
+        template = cls._broadsideCollisionTemplates.get(key)
+        if template is not None:
+            cls._broadsideCollisionTemplates.move_to_end(key)
+            return template
+
+        template = collisionModel.copyTo(NodePath('broadside-hull-template'))
+        template.setH(180)
+        template.setZ(waterline)
+        template.setCollideMask(BitMask32.allOff())
+        for pattern in cls.TargetPatterns:
+            for node in template.findAllMatches(pattern):
+                node.setCollideMask(cls.CollisionMask)
+        cls._broadsideCollisionTemplates[key] = template
+        cls._broadsideCollisionTemplates.move_to_end(key)
+        while len(cls._broadsideCollisionTemplates) > cls._BroadsideTemplateLimit:
+            cls._broadsideCollisionTemplates.popitem(last=False)
+        return template
 
     @classmethod
     def hasHullCollisions(cls, model):
@@ -53,14 +77,8 @@ class _BroadsideShot:
         self.target = target
         self.grid = grid
         self.root = NodePath('broadside-shot-collisions')
-        hull = collisionModel.copyTo(self.root)
-        # DistributedShip places the hull under its rotated, offset waterline node.
-        hull.setH(180)
-        hull.setZ(ShipGlobals.WaterlineOffsets[ShipGlobals.getModelClass(target.shipClass)])
-        hull.setCollideMask(BitMask32.allOff())
-        for pattern in self.TargetPatterns:
-            for node in hull.findAllMatches(pattern):
-                node.setCollideMask(self.CollisionMask)
+        waterline = ShipGlobals.WaterlineOffsets[ShipGlobals.getModelClass(target.shipClass)]
+        self._collisionTemplate(collisionModel, waterline).instanceTo(self.root)
 
         node = CollisionNode('broadside-shot')
         node.setFromCollideMask(self.CollisionMask)
