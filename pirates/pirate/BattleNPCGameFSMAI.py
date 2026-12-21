@@ -789,6 +789,9 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         pass
 
     def enterBattle(self):
+        manager = getattr(self.air, 'npcFactionBattleMgr', None)
+        if manager is not None:
+            manager.addFightingNPC(self.avatar)
         self.rememberPatrolOrigin()
         if not self.avatar.isTargetValid(self.avatar.currentTarget):
             if not self.findNewAttackTarget():
@@ -815,6 +818,9 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         self.callForHelp()
 
     def exitBattle(self):
+        manager = getattr(self.air, 'npcFactionBattleMgr', None)
+        if manager is not None:
+            manager.removeFightingNPC(self.avatar)
         if self.__updateBattleStateTask:
             taskMgr.remove(self.__updateBattleStateTask)
             self.__updateBattleStateTask = None
@@ -845,6 +851,9 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         self.attunedTargetIds = []
 
     def enterAttackChase(self, *args, **kwargs):
+        manager = getattr(self.air, 'npcFactionBattleMgr', None)
+        if manager is not None:
+            manager.addFightingNPC(self.avatar)
         self.rememberPatrolOrigin()
         assert(self.avatar.currentTarget is not None)
         self.avatar.startLookAt()
@@ -864,6 +873,9 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
         self.__updateBattleStateTask = taskMgr.add(self.__updateBattleState, self.getUpdateBattleStateTaskName())
 
     def exitAttackChase(self):
+        manager = getattr(self.air, 'npcFactionBattleMgr', None)
+        if manager is not None:
+            manager.removeFightingNPC(self.avatar)
         if self.__chaseTargetTask:
             taskMgr.remove(self.__chaseTargetTask)
             self.__chaseTargetTask = None

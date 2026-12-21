@@ -65,6 +65,8 @@ class NPCFactionBattleMgrAI:
         self.npcs = {}
         self.npcsByParent = {}
         self.npcParents = {}
+        self.fightingNpcs = {}
+        self._trackFighting = False
         self.__scanTask = None
 
     def startup(self):
@@ -81,37 +83,47 @@ class NPCFactionBattleMgrAI:
         self.npcs = {}
         self.npcsByParent = {}
         self.npcParents = {}
+        self.fightingNpcs = {}
+        self._trackFighting = False
 
     def addNPC(self, npc):
-        self.removeNPC(npc)
         self.npcs[npc.doId] = npc
-        self.npcsByParent.setdefault(npc.parentId, {})[npc.doId] = npc
-        self.npcParents[npc.doId] = npc.parentId
+        self.updateNPCParent(npc)
+
+    def updateNPCParent(self, npc):
+        doId = npc.doId
+        if doId not in self.npcs:
+            return
+        oldParent = self.npcParents.get(doId)
+        if oldParent is not None:
+            bucket = self.npcsByParent.get(oldParent)
+            if bucket is not None:
+                bucket.pop(doId, None)
+                if not bucket:
+                    self.npcsByParent.pop(oldParent, None)
+        parentId = getattr(npc, 'parentId', None)
+        if parentId is not None:
+            self.npcsByParent.setdefault(parentId, {})[doId] = npc
+            self.npcParents[doId] = parentId
+        else:
+            self.npcParents.pop(doId, None)
+
+    def addFightingNPC(self, npc):
+        self._trackFighting = True
+        if npc.doId in self.npcs:
+            self.fightingNpcs[npc.doId] = npc
+
+    def removeFightingNPC(self, npc):
+        self.fightingNpcs.pop(npc.doId, None)
 
     def removeNPC(self, npc):
         self.npcs.pop(npc.doId, None)
+        self.fightingNpcs.pop(npc.doId, None)
         parentId = self.npcParents.pop(npc.doId, None)
-        if parentId is not None:
-            parentNpcs = self.npcsByParent.get(parentId)
-            if parentNpcs is not None:
-                parentNpcs.pop(npc.doId, None)
-                if not parentNpcs:
-                    self.npcsByParent.pop(parentId, None)
-
-    def updateNPCParent(self, npc):
-        if npc.doId not in self.npcs:
-            return
-        parentId = npc.parentId
-        oldParentId = self.npcParents.get(npc.doId)
-        if oldParentId == parentId:
-            return
-        if oldParentId is not None:
-            oldNpcs = self.npcsByParent.get(oldParentId, {})
-            oldNpcs.pop(npc.doId, None)
-            if not oldNpcs:
-                self.npcsByParent.pop(oldParentId, None)
-        self.npcsByParent.setdefault(parentId, {})[npc.doId] = npc
-        self.npcParents[npc.doId] = parentId
+        if parentId in self.npcsByParent:
+            self.npcsByParent[parentId].pop(npc.doId, None)
+            if not self.npcsByParent[parentId]:
+                self.npcsByParent.pop(parentId, None)
 
     def getFaction(self, npc):
         team = npc.getTeam()
@@ -274,9 +286,8 @@ class NPCFactionBattleMgrAI:
         return EnemyGlobals.GANGUP_LIMIT
 
     def countGang(self, target):
-        parentId = getattr(target, 'parentId', None)
-        npcs = self.npcsByParent.get(parentId, {}).values() if parentId not in (None, 0) else self.npcs.values()
-        return sum(1 for npc in list(npcs)
+        source = self.fightingNpcs.values() if self._trackFighting else self.npcs.values()
+        return sum(1 for npc in list(source)
             if npc.currentTarget is target and npc.gameFSM.getCurrentOrNextState() in self.FightingStates)
 
     def isSameKind(self, npc, other):

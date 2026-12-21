@@ -253,28 +253,30 @@ class GameFSMShipAI(FSM.FSM):
     def _findNearestEnemy(self):
         nearest = None
         nearestDist = None
+        registered = self.air.shipManager.getPlayerShips()
         parent = self.ship.getParentObj()
-        if parent and all(hasattr(parent, name) for name in ('getZoneFromXYZ', 'gridSize', 'cellWidth', 'startingZone')) and hasattr(self.air, 'getDoList'):
+        if (len(registered) > 32 and hasattr(parent, 'getZoneFromXYZ')
+                and hasattr(parent, 'gridSize') and hasattr(parent, 'cellWidth')
+                and hasattr(parent, 'startingZone') and hasattr(self.air, 'getDoList')):
             pos = self.ship.getPos(parent)
-            radius = EnemyGlobals.SHIP_SEARCH_RADIUS
+            radius = EnemyGlobals.SHIP_SEARCH_RADIUS + parent.cellWidth
             dx = parent.cellWidth * parent.gridSize * 0.5
             minCol = max(0, int((pos[0] - radius + dx) // parent.cellWidth))
             maxCol = min(parent.gridSize - 1, int((pos[0] + radius + dx) // parent.cellWidth))
             minRow = max(0, int((pos[1] - radius + dx) // parent.cellWidth))
             maxRow = min(parent.gridSize - 1, int((pos[1] + radius + dx) // parent.cellWidth))
-            targets = []
+            candidateIds = set()
             for row in range(minRow, maxRow + 1):
                 for col in range(minCol, maxCol + 1):
-                    zoneId = int(parent.startingZone + row * parent.gridSize + col)
-                    targets.extend(self.air.getDoList(parent.doId, zoneId))
+                    for obj in self.air.getDoList(
+                            parent.doId, int(parent.startingZone + row * parent.gridSize + col)):
+                        if obj is not None:
+                            candidateIds.add(obj.doId)
+            candidates = [ship for ship in registered if ship.doId in candidateIds]
         else:
-            targets = self.air.shipManager.getPlayerShips()
-        for target in targets:
-            if target is None:
-                continue
-            getBaseTeam = getattr(target, 'getBaseTeam', None)
-            if not callable(getBaseTeam) or getBaseTeam() != ShipGlobals.PLAYER_TEAM:
-                continue
+            candidates = registered
+
+        for target in candidates:
             if not self._isValidTarget(target):
                 continue
 
