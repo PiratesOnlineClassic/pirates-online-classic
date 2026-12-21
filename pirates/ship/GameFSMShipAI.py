@@ -253,7 +253,28 @@ class GameFSMShipAI(FSM.FSM):
     def _findNearestEnemy(self):
         nearest = None
         nearestDist = None
-        for target in self.air.shipManager.getPlayerShips():
+        parent = self.ship.getParentObj()
+        if parent and all(hasattr(parent, name) for name in ('getZoneFromXYZ', 'gridSize', 'cellWidth', 'startingZone')) and hasattr(self.air, 'getDoList'):
+            pos = self.ship.getPos(parent)
+            radius = EnemyGlobals.SHIP_SEARCH_RADIUS
+            dx = parent.cellWidth * parent.gridSize * 0.5
+            minCol = max(0, int((pos[0] - radius + dx) // parent.cellWidth))
+            maxCol = min(parent.gridSize - 1, int((pos[0] + radius + dx) // parent.cellWidth))
+            minRow = max(0, int((pos[1] - radius + dx) // parent.cellWidth))
+            maxRow = min(parent.gridSize - 1, int((pos[1] + radius + dx) // parent.cellWidth))
+            targets = []
+            for row in range(minRow, maxRow + 1):
+                for col in range(minCol, maxCol + 1):
+                    zoneId = int(parent.startingZone + row * parent.gridSize + col)
+                    targets.extend(self.air.getDoList(parent.doId, zoneId))
+        else:
+            targets = self.air.shipManager.getPlayerShips()
+        for target in targets:
+            if target is None:
+                continue
+            getBaseTeam = getattr(target, 'getBaseTeam', None)
+            if not callable(getBaseTeam) or getBaseTeam() != ShipGlobals.PLAYER_TEAM:
+                continue
             if not self._isValidTarget(target):
                 continue
 
