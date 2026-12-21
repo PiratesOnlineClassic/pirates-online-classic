@@ -43,6 +43,7 @@ from pirates.battle import BattleManager
 from pirates.battle import DistributedBattleNPC
 from pirates.battle import CombatAnimations
 from pirates.ship import DistributedShip
+from pirates.ship.ShipFlat import ShipFlatCache
 from pirates.band import DistributedBandMember
 from pirates.cutscene import Cutscene
 from . import PlayGame
@@ -161,7 +162,14 @@ class PiratesClientRepository(OTPClientRepository):
         self.defaultShard = 0
         # set by the district's TargetManager once it has generated
         self.targetMgr = None
+        self.shipFlatCache = ShipFlatCache()
         self.accept('avatarZoneChanged', self.handleAvatarZoneChanged)
+        self.accept('localAvatar-setLocation', self._handleShipFlatZoneChange)
+
+    def _handleShipFlatZoneChange(self, parentId, zoneId):
+        av = getattr(base, 'localAvatar', None)
+        if av and av.getLocation() != (parentId, zoneId):
+            self.shipFlatCache.cancelTemplateBuild()
 
     def handleAvatarZoneChanged(self, av, gridId, zoneId):
         # Panda's DistributedCartesianGrid only announces grid zone changes
@@ -199,6 +207,7 @@ class PiratesClientRepository(OTPClientRepository):
     @report(types=['frameCount', 'args'], dConfigParam='want-connector-report')
     def setActiveWorld(self, world):
         if self.activeWorld != world:
+            self.shipFlatCache.cancelTemplateBuild()
             self.oldWorld = self.activeWorld
         self.activeWorld = world
 
@@ -409,6 +418,7 @@ class PiratesClientRepository(OTPClientRepository):
     @report(types=['deltaStamp', 'module'], prefix='------', dConfigParam='want-teleport-report')
     def enterPlayingGame(self):
         OTPClientRepository.enterPlayingGame(self)
+        self.shipFlatCache.startWarmup()
         if __dev__ and config.GetDouble('want-dev-hotkeys', 0):
 
             def toggleKraken():
@@ -450,6 +460,7 @@ class PiratesClientRepository(OTPClientRepository):
 
     def exitPlayingGame(self):
         self.notify.info('exitPlayingGame')
+        self.shipFlatCache.clear()
         self.loadingScreen.destroy()
         ivalMgr.interrupt()
         self.notify.info('sending clientLogout')

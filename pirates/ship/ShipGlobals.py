@@ -8,6 +8,7 @@ from direct.task import Task
 import random
 import copy
 import math
+from functools import lru_cache
 AI_RAM_LATENCY_BUFFER = 500
 BROADSIDE_MAX_AUTOAIM_DIST = 2000
 BROADSIDE_LEFT = 0
@@ -7184,6 +7185,32 @@ def preprocessGoliath(task = 0):
     return Task.done
 
 
+def findShipAnimations(name, animations):
+    vfs = VirtualFileSystem.getGlobalPtr()
+    modelPath = getModelPath().getValue()
+    extension = ConfigVariableString('default-model-extension').getValue() or '.bam'
+    found = {}
+    for anim, suffix in animations:
+        path = name + suffix
+        if vfs.resolveFilename(Filename(path + extension), modelPath):
+            found[anim] = path
+    return found
+
+
+@lru_cache(maxsize=None)
+def getShipAnimBundle(path):
+    # Keep the authored animation data, not its bound controls. Every copied
+    # mast/cannon still binds independent controls to its own joints.
+    anim = loader.loadModel(path, loaderOptions=Actor.Actor.animLoaderOptions, okMissing=True)
+    if anim and (isinstance(anim.node(), AnimBundleNode) or anim.find('**/+AnimBundleNode')):
+        return anim
+    return path
+
+
+def prepareShipAnimations(anims):
+    return {name: getShipAnimBundle(path) for name, path in anims.items()}
+
+
 def preprocessCannon(name):
     cannon = Actor.Actor()
     cannon.setLODNode()
@@ -7193,8 +7220,13 @@ def preprocessCannon(name):
     cannon.loadModel('%s%s' % (name, '_hi'), lodName = 'hi')
     cannon.loadModel('%s%s' % (name, '_med'), lodName = 'med')
     cannon.loadModel('%s%s' % (name, '_low'), lodName = 'low')
-    cannon.loadAnims({
-        'zero': '%s%s' % (name, '_zero') }, lodName = 'all')
+    # Resolve the optional idle once. In particular, some asset sets have
+    # GP_cannon geometry but no GP_cannon_zero animation.
+    anims = findShipAnimations(name, (('zero', '_zero'),))
+    if anims:
+        # Store the animation bundle on the template so copied actors bind
+        # their own joints without resolving the same file for each cannon.
+        cannon.loadAnims(prepareShipAnimations(anims), lodName='all')
     cannon.findAllMatches('**/+ModelNode').detach()
     shipGeoms[name] = cannon
 
@@ -7202,10 +7234,6 @@ BroadsideAnimDict = (('zero', '_zero'), ('Fire', '_fire'), ('Open', '_open'), ('
 
 
 def preprocessBroadside(name):
-    anims = {}
-    for anim in BroadsideAnimDict:
-        anims[anim[0]] = name + anim[1]
-
     cannon = Actor.Actor()
     cannon.setLODNode()
     cannon.addLOD('hi', 100, 0)
@@ -7214,7 +7242,9 @@ def preprocessBroadside(name):
     cannon.loadModel('%s%s' % (name, '_hi'), lodName = 'hi')
     cannon.loadModel('%s%s' % (name, '_med'), lodName = 'med')
     cannon.loadModel('%s%s' % (name, '_low'), lodName = 'low')
-    cannon.loadAnims(anims, lodName = 'all')
+    anims = findShipAnimations(name, BroadsideAnimDict)
+    if anims:
+        cannon.loadAnims(prepareShipAnimations(anims), lodName='all')
     cannon.findAllMatches('**/+ModelNode').detach()
     shipGeoms[name] = cannon
 
@@ -7270,7 +7300,7 @@ def preprocessMast(name, maxHeight, index):
     mast.loadModel('%s_h' % name, 'modelRoot', 'high')
     mast.loadModel('%s_m' % name, 'modelRoot', 'medium')
     mast.loadModel('%s_l' % name, 'modelRoot', 'low')
-    mast.loadAnims(anims, 'modelRoot', 'all')
+    mast.loadAnims(prepareShipAnimations(anims), 'modelRoot', 'all')
     riggingAttrib = CullBinAttrib.make('ShipRigging', 0)
     geomNodeList = mast.findAllMatches('**/+GeomNode')
     for i in range(geomNodeList.getNumPaths()):

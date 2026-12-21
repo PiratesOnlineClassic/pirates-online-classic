@@ -60,34 +60,7 @@ class Cabin(SplattableObject.SplattableObject, ShipPart.ShipPart):
     
     def loadHigh(self):
         filePrefix = self.getPrefix(self.dna.cabinType)
-        (result, data) = ShipGlobals.getShipGeom('%s-geometry_High' % filePrefix)
-        if result:
-            (geom, static) = data
-            hull = geom.copyTo(hidden)
-            self.geom_High = hull
-            self.tightBounds = hull.getTightBounds()
-            staticGeom = static.copyTo(hidden)
-            self.changeColor(self.geom_High)
-            self.changeColor(staticGeom)
-            staticGeom.findAllMatches('*').reparentTo(self.ship.highStatic)
-            staticGeom.detachNode()
-            numPanels = hull.findAllMatches('**/panel_High_*').getNumPaths()
-            for i in range(numPanels):
-                panel = hull.find('**/panel_High_%s' % i)
-                self.panelsHigh.append(panel)
-            
-            self.geom_High.flattenStrong()
-            for i in range(len(self.panelsHigh)):
-                panel = self.panelsHigh[i]
-                panelGeom = panel.getChild(0)
-                panelGeom.setName('panel_High_%d' % i)
-                panelGeom.reparentTo(self.geom_High)
-                panelGeom.node().setPreserved(True)
-                panelGeom.setTransparency(1)
-                panel.detachNode()
-                self.panelsHigh[i] = panelGeom
-            
-        else:
+        if not self.loadPreparedGeometry(filePrefix, 'High', cabin=True):
             self.geom_High = NodePath('Cabin-model')
 
     def unloadHigh(self):
@@ -106,36 +79,7 @@ class Cabin(SplattableObject.SplattableObject, ShipPart.ShipPart):
 
     def loadMedium(self):
         filePrefix = self.getPrefix(self.dna.cabinType)
-        (result, data) = ShipGlobals.getShipGeom('%s-geometry_Medium' % filePrefix)
-        if result:
-            (geom, static) = data
-            hull = geom.copyTo(hidden)
-            self.geom_Medium = hull
-            staticGeom = static.copyTo(hidden)
-            self.changeColor(hull)
-            self.changeColor(staticGeom)
-            staticGeom.findAllMatches('*').reparentTo(self.ship.mediumStatic)
-            staticGeom.detachNode()
-            numPanels = hull.findAllMatches('**/panel_High_*').getNumPaths()
-            for i in range(numPanels):
-                panel = hull.find('**/panel_High_%s' % i)
-                self.panelsMed.append(panel)
-                self.projScreensNodePaths[i] = panel.getParent()
-                self.projScreens[i] = panel.getParent().node()
-            
-            self.geom_Medium.flattenStrong()
-            for i in range(len(self.panelsMed)):
-                panel = self.panelsMed[i]
-                panelGeom = panel.getChild(0)
-                panelGeom.setName('panel_Medium_%d' % i)
-                panelGeom.reparentTo(self.projScreensNodePaths[i])
-                panelGeom.node().setPreserved(True)
-                panel.detachNode()
-                self.panelsMed[i] = panelGeom
-                panelGeom.setTransparency(1)
-            
-            self.initDestruction()
-        else:
+        if not self.loadPreparedGeometry(filePrefix, 'Medium', cabin=True):
             self.geom_Medium = NodePath('hull-geom')
 
     def unloadMedium(self):
@@ -155,18 +99,7 @@ class Cabin(SplattableObject.SplattableObject, ShipPart.ShipPart):
     
     def loadLow(self):
         filePrefix = self.getPrefix(self.dna.cabinType)
-        (result, data) = ShipGlobals.getShipGeom('%s-geometry_Low' % filePrefix)
-        if result:
-            hull = data[0].copyTo(hidden)
-            self.geom_Low = hull
-            lodScale = ShipGlobals.getLowLODScale(self.dna.modelClass)
-            self.geom_Low.setScale(lodScale)
-            lodPosOffset = ShipGlobals.getLowLODPosOffset(self.dna.modelClass)
-            self.geom_Low.setPos(self.geom_Low.getPos() + lodPosOffset)
-            self.changeColor(self.geom_Low)
-            self.geom_Low.flattenStrong()
-            self.geom_Low.findAllMatches('**/+GeomNode').reparentTo(self.ship.lowStatic)
-        else:
+        if not self.loadPreparedGeometry(filePrefix, 'Low', cabin=True):
             self.geom_Low = NodePath('hull_geom')
 
     def unloadLow(self):
@@ -192,7 +125,7 @@ class Cabin(SplattableObject.SplattableObject, ShipPart.ShipPart):
             return
         
         filePrefix = self.getPrefix(self.dna.cabinType)
-        self.collisions = loader.loadModelCopy(filePrefix + '-collisions')
+        self.collisions = SplattableObject.copyHullCollisions(filePrefix + '-collisions')
         if not self.collisions:
             return
         

@@ -88,8 +88,16 @@ class CannonPort(NodePath):
 
         prop = getattr(self, 'prop', None)
         if prop:
-            prop.clearPythonData()
-            prop.removeNode()
+            prop.cleanup()
+            self.prop = None
+        # The broadside reparents these LODs out of the Actor. Release
+        # their actual ship-owned nodes rather than leaving them behind.
+        for attr in ('geom_High', 'geom_Medium', 'geom_Low'):
+            geom = getattr(self, attr, None)
+            if geom:
+                geom.removeNode()
+            setattr(self, attr, None)
+
         self.removeNode()
         self.__parent = None
         if self.collSphereNodePath:
@@ -100,7 +108,7 @@ class CannonPort(NodePath):
 
     def _getOpenIval(self):
         if self._openIval is None:
-            self._openIval = Sequence(self.prop.actorInterval('Open'))
+            self._openIval = self._makeAnimSequence('Open')
             if self.collSphereNodePath:
                 self._openIval.append(Func(self.collSphereNodePath.unstash))
 
@@ -108,7 +116,7 @@ class CannonPort(NodePath):
 
     def _getCloseIval(self):
         if self._closeIval is None:
-            self._closeIval = Sequence(self.prop.actorInterval('Close'))
+            self._closeIval = self._makeAnimSequence('Close')
             if self.collSphereNodePath:
                 self._closeIval.append(Func(self.collSphereNodePath.stash))
 
@@ -116,9 +124,16 @@ class CannonPort(NodePath):
 
     def _getFireIval(self):
         if self._fireIval is None:
-            self._fireIval = Sequence(self.prop.actorInterval('Fire'))
+            self._fireIval = self._makeAnimSequence('Fire')
 
         return self._fireIval
+
+    def _makeAnimSequence(self, name):
+        if name in self.prop.getAnimNames():
+            return Sequence(self.prop.actorInterval(name))
+        # ActorInterval uses a one-second no-op for a missing animation.
+        # Preserve that time before the open/close collision callbacks.
+        return Sequence(Wait(1.0))
 
     def playOpen(self, offset = 0):
         if self._isEnabled and hasattr(self, 'prop'):

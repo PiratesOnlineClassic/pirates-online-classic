@@ -5,8 +5,9 @@ from unittest.mock import MagicMock, Mock, patch
 
 from tests.pirates.pirate.test_player_pirate_ai import makePlayer  # noqa: F401
 from direct.distributed.RelatedObjectMgr import RelatedObjectMgr
-from panda3d.core import NodePath, TextNode
+from panda3d.core import GeomNode, ModelNode, NodePath, TextNode
 from pirates.battle import WeaponGlobals
+from pirates.piratesbase import PiratesGlobals
 from pirates.ship import ShipGlobals
 
 # test_ship_ai stubs out an empty WeaponGlobals table, which PVPGlobals reads on import...
@@ -19,6 +20,7 @@ with patch.object(builtins.loader, 'loadModel', MagicMock()), \
     from pirates.pvp.SiegeManager import SiegeManager
     from pirates.ship.DistributedShip import CachedShipData
     from pirates.shipparts.Sail import Sail
+    from pirates.shipparts import Sail as sailModule
     from pirates.shipparts.DistributedSail import DistributedSail
     from pirates.shipparts.DistributedMast import DistributedMast
     from pirates.shipparts.DistributedShippart import DistributedShippart
@@ -246,3 +248,145 @@ class SiegeManagerDeleteTests(unittest.TestCase):
                 patch('direct.distributed.DistributedObject.DistributedObject.delete'):
             manager.delete()
         self.assertFalse(hasattr(district, 'siegeManager'))
+
+
+class FakeSailModelLoader:
+
+    def __init__(self):
+        self.calls = []
+
+    def loadModelCopy(self, fileName):
+        self.calls.append(fileName)
+        root = NodePath('source-' + fileName)
+        root.attachNewNode(ModelNode('editor-model'))
+        for faction in ('a', 'b', 'c'):
+            root.attachNewNode(GeomNode('sail_0_%s_high' % faction))
+        root.attachNewNode(GeomNode('sail_0_common'))
+        return root
+
+
+class FakeSailActor:
+
+    def __init__(self):
+        self.model = NodePath()
+
+    def loadModel(self, model, copy=True):
+        self.model = model.copyTo(NodePath()) if copy else model
+
+
+class SailModelTemplateTests(unittest.TestCase):
+
+    def setUp(self):
+        self.oldLoader = getattr(sailModule, 'loader', None)
+        self.loader = FakeSailModelLoader()
+        sailModule.loader = self.loader
+        sailModule._getSailModelTemplate.cache_clear()
+
+    def tearDown(self):
+        sailModule._getSailModelTemplate.cache_clear()
+        if self.oldLoader is None:
+            delattr(sailModule, 'loader')
+        else:
+            sailModule.loader = self.oldLoader
+
+    def test_same_variant_uses_one_template_and_gives_sails_independent_copies(self):
+        first = FakeSailActor()
+        second = FakeSailActor()
+        sailModule._loadSailActorModel(first, 'models/sail_h', PiratesGlobals.PLAYER_TEAM, 0)
+        sailModule._loadSailActorModel(second, 'models/sail_h', PiratesGlobals.PLAYER_TEAM, 0)
+
+        self.assertEqual(self.loader.calls, ['models/sail_h'])
+        self.assertFalse(first.model.find('**/sail_0_a_high').isEmpty())
+        self.assertFalse(second.model.find('**/sail_0_a_high').isEmpty())
+        self.assertTrue(first.model.find('**/sail_0_b_high').isEmpty())
+        self.assertTrue(first.model.find('**/editor-model').isEmpty())
+        self.assertNotEqual(first.model.node(), second.model.node())
+
+        # Damage-like state changes and removal on one instance stay private.
+        first.model.find('**/sail_0_a_high').setTag('damaged', '1')
+        first.model.find('**/sail_0_common').removeNode()
+        self.assertEqual(second.model.find('**/sail_0_a_high').getTag('damaged'), '')
+        self.assertFalse(second.model.find('**/sail_0_common').isEmpty())
+
+        first.model.removeNode()
+        self.assertFalse(second.model.find('**/sail_0_a_high').isEmpty())
+        template = sailModule._getSailModelTemplate('models/sail_h', PiratesGlobals.PLAYER_TEAM, 0)
+        self.assertFalse(template.find('**/sail_0_common').isEmpty())
+
+    def test_different_assets_and_faction_variants_do_not_share_templates(self):
+        player = sailModule._getSailModelTemplate('models/sail_h', PiratesGlobals.PLAYER_TEAM, 0)
+        navy = sailModule._getSailModelTemplate('models/sail_h', PiratesGlobals.NAVY_TEAM, 0)
+        otherAsset = sailModule._getSailModelTemplate('models/flag_h', PiratesGlobals.PLAYER_TEAM, 0)
+        otherPosition = sailModule._getSailModelTemplate(
+            'models/sail_h', PiratesGlobals.PLAYER_TEAM, 1)
+
+        self.assertEqual(len(self.loader.calls), 4)
+        self.assertEqual(sailModule._getSailModelTemplate.cache_info().maxsize, 32)
+        self.assertIsNot(player, navy)
+        self.assertIsNot(player, otherAsset)
+        self.assertIsNot(player, otherPosition)
+        self.assertFalse(player.find('**/sail_0_a_high').isEmpty())
+        self.assertTrue(player.find('**/sail_0_b_high').isEmpty())
+        self.assertFalse(navy.find('**/sail_0_b_high').isEmpty())
+        self.assertTrue(navy.find('**/sail_0_a_high').isEmpty())
+
+
+
+class SailAudioTests(unittest.TestCase):
+
+    def test_fsm_does_not_load_sound_on_generation(self):
+        with patch.object(builtins.loader, 'loadSfx', create=True) as loadSfx:
+            fsm = sailModule.SailFSM(Mock())
+            self.assertIsNone(fsm.sailFoldSfx)
+            self.assertIsNone(fsm.sailUnfoldSfx)
+            loadSfx.assert_not_called()
+            fsm.cleanup()
+
+
+    def test_duplicate_initial_stable_sail_state_is_not_reentered(self):
+        for state, current, expected in (('Idle', 'Idle', False),
+                                         ('TiedUp', 'TiedUp', False),
+                                         ('Rolldown', 'Idle', True)):
+            with self.subTest(state=state):
+                part = DistributedSail.__new__(DistributedSail)
+                part.animState = state
+                part.dna = None
+                part.prop = Mock(currAnim=state, sailFSM=SimpleNamespace(state=current))
+                part.setAnimState = Mock()
+                part.loadModel()
+                part.prop.loadCollisions.assert_called_once_with()
+                self.assertEqual(part.setAnimState.called, expected)
+
+    def test_fold_unfold_sounds_are_loaded_once_when_used(self):
+        sail = Mock()
+        fsm = sailModule.SailFSM(sail)
+        with patch.object(builtins.loader, 'loadSfx', return_value=Mock()) as loadSfx, \
+                patch.object(sailModule, 'ActorInterval'), patch.object(sailModule, 'Sequence'), \
+                patch.object(sailModule, 'Func'), \
+                patch.object(sailModule, 'config', SimpleNamespace(GetBool=lambda *a: False), create=True):
+            fsm.enterRollup()
+            fsm.enterRollup()
+            fsm.enterRolldown()
+            fsm.enterRolldown()
+            self.assertEqual([call.args[0] for call in loadSfx.call_args_list],
+                             ['audio/sfx_ship_sails-furl.mp3', 'audio/sfx_ship_sails-unfurl.mp3'])
+
+
+class StaticShipFlattenTests(unittest.TestCase):
+
+    def test_static_path_does_not_reflatten_or_rebind_animating_parts(self):
+        idle = Mock(sailFSM=SimpleNamespace(state='Idle'))
+        tied = Mock(sailFSM=SimpleNamespace(state='TiedUp'))
+        ship = SimpleNamespace(highStatic=Mock(), mediumStatic=Mock(), lowStatic=Mock(),
+                               modelGeom=Mock(), sails={0: {0: (idle, None), 1: (tied, None)}})
+        DistributedShip._optimizeStaticShipGeom(ship)
+        for static in (ship.highStatic, ship.mediumStatic, ship.lowStatic):
+            static.flattenStrong.assert_called_once_with()
+        ship.modelGeom.flattenStrong.assert_not_called()
+        ship.modelGeom.getBounds.assert_called_once_with()
+        idle.setAnimState.assert_not_called()
+        self.assertEqual([call.args[0] for call in tied.setAnimState.call_args_list],
+                         ['Off', 'Idle', 'Off', 'TiedUp'])
+        for sail in (idle, tied):
+            sail.sailActor.fixBounds.assert_called_once()
+            sail.sailActor.postFlatten.assert_not_called()

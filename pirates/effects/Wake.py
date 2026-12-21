@@ -332,7 +332,7 @@ class Wake(PooledEffect):
 
     def destroy(self):
         self.stopAnimate()
-        self.wake.removeNode()
+        self.wake.cleanup()
         self.bowWave.removeNode()
         if self.shadow != None:
             self.shadow.removeNode()

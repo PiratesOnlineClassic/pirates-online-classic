@@ -1,4 +1,6 @@
 import random
+from collections import OrderedDict
+from functools import lru_cache
 from direct.interval.IntervalGlobal import *
 from direct.gui.DirectGui import *
 from panda3d.core import *
@@ -34,6 +36,32 @@ def pasteGeomTextureStates(geomNode, attribList):
         geomNode.setGeomState(i, gs)
     
 
+# Detached, pristine hull/cabin geometry. The authored model, material recipe
+# and LOD fully determine it; collision tags and damage are never on a template.
+_preparedGeometry = OrderedDict()
+MaxPreparedGeometry = 512
+ColorFields = ('hullTextureIndex', 'hullColorIndex', 'hullHilightColorIndex',
+               'stripeTextureIndex', 'stripeColorIndex', 'stripeHilightColorIndex',
+               'patternTextureIndex', 'patternColorIndex', 'patternHilightColorIndex')
+
+
+@lru_cache(maxsize=None)
+def _collisionTemplate(fileName):
+    return loader.loadModelCopy(fileName)
+
+
+def copyHullCollisions(fileName):
+    template = _collisionTemplate(fileName)
+    if not template:
+        return template
+    return template.copyTo(NodePath())
+
+
+def clearPreparedGeometry():
+    _preparedGeometry.clear()
+    _collisionTemplate.cache_clear()
+
+
 class SplattableObject(NodePath):
     holeCard = None
     holeTex = None
@@ -57,26 +85,31 @@ class SplattableObject(NodePath):
         self.fireEffects = {}
         self.smokeEffects = {}
         self.holeLocations = {}
-        if not self.holeCard:
+        self._preparedLods = set()
+        self.setupTextures()
+
+    @classmethod
+    def setupTextures(cls):
+        if not SplattableObject.holeCard:
             SplattableObject.holeCard = loader.loadModelCopy('models/effects/battleEffects')
             SplattableObject.holeTexArray = [
                 [
-                    self.holeCard.find('**/effectHoleC').findTexture('*'),
+                    SplattableObject.holeCard.find('**/effectHoleC').findTexture('*'),
                     1],
                 [
-                    self.holeCard.find('**/effectHoleD').findTexture('*'),
+                    SplattableObject.holeCard.find('**/effectHoleD').findTexture('*'),
                     1],
                 [
-                    self.holeCard.find('**/effectHoleE').findTexture('*'),
+                    SplattableObject.holeCard.find('**/effectHoleE').findTexture('*'),
                     1]]
-            SplattableObject.breakTex1 = self.holeCard.find('**/effectHullBreach').findTexture('*')
+            SplattableObject.breakTex1 = SplattableObject.holeCard.find('**/effectHullBreach').findTexture('*')
             if base.supportAlphaFb:
                 blankTex = Texture()
                 image = PNMImage(512, 512, 4)
                 blankTex.load(image)
                 SplattableObject.blankTex = blankTex
             else:
-                SplattableObject.blankTex = self.holeCard.find('**/hullBlank').findTexture('*')
+                SplattableObject.blankTex = SplattableObject.holeCard.find('**/hullBlank').findTexture('*')
             SplattableObject.shipTextures = loader.loadModelCopy('models/textureCards/shipTextures')
             for texInfo in SplattableObject.holeTexArray:
                 tex = texInfo[0]
@@ -86,8 +119,8 @@ class SplattableObject(NodePath):
                 tex.setMagfilter(Texture.FTNearest)
                 tex.setBorderColor(Vec4(1, 1, 1, 0))
             
-            self.blankTex.setMinfilter(Texture.FTLinearMipmapLinear)
-            self.blankTex.setMagfilter(Texture.FTLinear)
+            SplattableObject.blankTex.setMinfilter(Texture.FTLinearMipmapLinear)
+            SplattableObject.blankTex.setMagfilter(Texture.FTLinear)
     
     def disable(self):
         self.cleanupEffects()
@@ -96,6 +129,7 @@ class SplattableObject(NodePath):
         self.panelsLow = []
         self.collPanels = []
         self.projScreens = {}
+        self._preparedLods.clear()
     
     def delete(self):
         if self.cr:
@@ -114,6 +148,100 @@ class SplattableObject(NodePath):
             self.holeLayer.setMode(TextureStage.MModulate)
         self.holeLayer.setSort(60)
         self.holeLayer.setTexcoordName('uvSplat')
+
+    def _geometryKey(self, filePrefix, lod, cabin, data):
+        return (filePrefix, lod, cabin, self.dna.modelClass,
+                tuple(tuple(getattr(self.dna, name)) for name in ColorFields),
+                tuple(model.node() for model in data))
+
+    def _buildPreparedGeometry(self, data, lod, cabin):
+        geom = data[0].copyTo(NodePath())
+        self.changeColor(geom)
+        static = None
+        tightBounds = None
+        count = 0
+        if lod == 'Low':
+            geom.setScale(ShipGlobals.getLowLODScale(self.dna.modelClass))
+            geom.setPos(geom.getPos() + ShipGlobals.getLowLODPosOffset(self.dna.modelClass))
+            geom.flattenStrong()
+            if not cabin:
+                geom.findAllMatches('**/+GeomNode').reparentTo(geom)
+                geom.findAllMatches('**/+ModelNode').detach()
+        else:
+            if lod == 'High':
+                # The old path measures the unflattened panel geometry.
+                tightBounds = data[0].getTightBounds()
+            static = data[1].copyTo(NodePath())
+            self.changeColor(static)
+            static.flattenStrong()
+            count = geom.findAllMatches('**/panel_High_*').getNumPaths()
+            panels = [geom.find('**/panel_High_%s' % i) for i in range(count)]
+            parents = [panel.getParent() for panel in panels]
+            geom.flattenStrong()
+            for i, panel in enumerate(panels):
+                panelGeom = panel.getChild(0)
+                panelGeom.setName('panel_%s_%d' % (lod, i))
+                panelGeom.reparentTo(geom if lod == 'High' else parents[i])
+                panelGeom.node().setPreserved(True)
+                if cabin:
+                    panelGeom.setTransparency(1)
+                panel.detachNode()
+        return geom, static, tightBounds, count
+
+    def _getPreparedGeometry(self, filePrefix, lod, cabin, data):
+        key = self._geometryKey(filePrefix, lod, cabin, data)
+        prepared = _preparedGeometry.get(key)
+        if prepared is None:
+            prepared = self._buildPreparedGeometry(data, lod, cabin)
+            _preparedGeometry[key] = prepared
+            if len(_preparedGeometry) > MaxPreparedGeometry:
+                _preparedGeometry.popitem(last=False)
+        else:
+            _preparedGeometry.move_to_end(key)
+        return prepared
+
+    def warmGeometry(self, filePrefix, cabin):
+        # One LOD per warmup step; absent authored representations retain
+        # the existing runtime fallback instead of caching empty geometry.
+        for lod in ('High', 'Medium', 'Low'):
+            data = ShipGlobals.shipGeoms.get('%s-geometry_%s' % (filePrefix, lod))
+            if data:
+                self._getPreparedGeometry(filePrefix, lod, cabin, data)
+            yield
+        _collisionTemplate(filePrefix + '-collisions')
+
+    def loadPreparedGeometry(self, filePrefix, lod, cabin=False):
+        result, data = ShipGlobals.getShipGeom('%s-geometry_%s' % (filePrefix, lod))
+        if not result:
+            return False
+        geom, static, tightBounds, count = self._getPreparedGeometry(filePrefix, lod, cabin, data)
+        geom = geom.copyTo(hidden)
+        setattr(self, 'geom_' + lod, geom)
+        if lod == 'Low':
+            if cabin:
+                geom.findAllMatches('**/+GeomNode').reparentTo(self.ship.lowStatic)
+        else:
+            staticGeom = static.copyTo(hidden)
+            staticGeom.getChildren().reparentTo(self.ship.highStatic if lod == 'High' else self.ship.mediumStatic)
+            staticGeom.detachNode()
+            panels = [geom.find('**/panel_%s_%d' % (lod, i)) for i in range(count)]
+            if lod == 'High':
+                self.tightBounds = tuple(Point3(point) for point in tightBounds) if tightBounds else None
+                self.panelsHigh = panels
+            else:
+                self.panelsMed = panels
+                for i, panel in enumerate(panels):
+                    # Resolve the copied projection screen, never the
+                    # template's screen, so damage stays per ship.
+                    self.projScreensNodePaths[i] = panel.getParent()
+                    self.projScreens[i] = panel.getParent().node()
+                self.initDestruction()
+        self._preparedLods.add(lod)
+        return True
+
+    def hasPreparedGeometry(self):
+        return (self._preparedLods == {'High', 'Medium', 'Low'} and
+                all(getattr(self, 'geom_' + lod, None) for lod in self._preparedLods))
 
     def initDestruction(self):
         for panel in self.panelsMed:
