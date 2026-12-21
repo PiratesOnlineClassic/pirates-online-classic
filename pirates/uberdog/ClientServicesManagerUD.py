@@ -186,6 +186,25 @@ def submitWishName(csm, avId, name):
     return True
 
 
+def submitWishNameAsync(csm, avId, name, callback):
+    if not judgeName(name):
+        callback(False)
+        return
+    def completed(result):
+        if result != 'Success':
+            callback(False)
+            return
+        csm.air.dbInterface.updateObject(csm.air.dbId, avId,
+            csm.air.dclassesByName['DistributedPlayerPirateUD'],
+            {'WishNameState': (WishNamePending,), 'WishName': (name,)})
+        csm.air.writeServerEvent('avatarWishname', avId=avId, name=name)
+        callback(True)
+    if isinstance(csm.accountDB, AccountDB):
+        csm.accountDB.addNameRequestAsync(avId, name, completed)
+    else:
+        completed(csm.accountDB.addNameRequest(avId, name))
+
+
 def isAvatarUnfinished(fields):
     """
     Returns True when the avatar is still the placeholder pirate the client
@@ -214,7 +233,9 @@ def isAvatarUnfinished(fields):
     return True
 
 
-def executeHttpRequest(url, **extras):
+def executeHttpRequest(url, timeout=None, **extras):
+    if timeout is None:
+        timeout = base.config.GetDouble('account-server-timeout', 5.0)
     timestamp = str(int(time.time()))
     signature = hmac.new(accountServerSecret.encode('utf-8'), timestamp.encode('utf-8'), hashlib.sha256)
     request = urllib.request.Request(accountServerEndpoint + url)
@@ -224,7 +245,7 @@ def executeHttpRequest(url, **extras):
     for k, v in list(extras.items()):
         request.add_header('X-CSM-' + k, v)
     try:
-        response = urllib.request.urlopen(request).read()
+        response = urllib.request.urlopen(request, timeout=timeout).read()
     except:
         return None
 
@@ -279,6 +300,17 @@ class AccountDB:
 
     def removeNameRequest(self, avId):
         return 'Success'
+
+    def addNameRequestAsync(self, avId, name, callback):
+        callback(self.addNameRequest(avId, name))
+
+    def getNameStatusAsync(self, avId, callback):
+        callback(self.getNameStatus(avId))
+
+    def removeNameRequestAsync(self, avId, callback=None):
+        result = self.removeNameRequest(avId)
+        if callback:
+            callback(result)
 
     def lookup(self, username, callback):
         pass  # Inheritors should override this.
@@ -387,6 +419,34 @@ class RemoteAccountDB(AccountDB):
 
     def removeNameRequest(self, avId):
         return executeHttpRequest('names/remove', ID=str(avId))
+
+    def _runAsyncHttp(self, fn, callback, fallback=None):
+        if len(self.pending) >= 32:
+            callback(fallback)
+            return
+        future = self.executor.submit(fn)
+        name = 'account-name-%s' % id(future)
+        self.pending[future] = name
+        def completed(task):
+            if not future.done():
+                return task.cont
+            self.pending.pop(future, None)
+            try:
+                result = future.result()
+            except Exception:
+                result = fallback
+            callback(result)
+            return task.done
+        taskMgr.add(completed, name)
+
+    def addNameRequestAsync(self, avId, name, callback):
+        self._runAsyncHttp(lambda: self.addNameRequest(avId, name), callback)
+
+    def getNameStatusAsync(self, avId, callback):
+        self._runAsyncHttp(lambda: self.getNameStatus(avId), callback)
+
+    def removeNameRequestAsync(self, avId, callback=None):
+        self._runAsyncHttp(lambda: self.removeNameRequest(avId), callback or (lambda result: None))
 
     def authenticate(self, username, token, callback):
         if not username or not token:
@@ -801,7 +861,15 @@ class CreateAvatarFSM(OperationFSM):
         # A rejected typed name leaves the pirate open for renaming from the
         # avatar chooser:
         if self.wishName:
-            submitWishName(self.csm, self.avId, self.wishName)
+            submitWishNameAsync(self.csm, self.avId, self.wishName,
+                                lambda result: self.__finishCreateAvatar())
+            return
+
+        self.__finishCreateAvatar()
+
+    def __finishCreateAvatar(self):
+        if self.state == 'Off':
+            return
 
         # Otherwise, we're done!
         self.csm.air.writeServerEvent('avatarCreated', avId=self.avId, target=self.target, dna=self.dna.hex(), avatarSlot=self.index)
@@ -896,6 +964,32 @@ class GetAvatarsFSM(AvatarOperationFSM):
             self.demand('SendAvatars')
 
     def enterSendAvatars(self):
+        pending = [(avId, fields) for avId, fields in self.avatarFields.items()
+                   if fields.get('WishNameState', ('',))[0] == WishNamePending]
+        if not pending:
+            self.__finishSendAvatars()
+            return
+        remaining = [len(pending)]
+        def completed(avId, fields, status):
+            if status in (WishNamePending, WishNameApproved, WishNameRejected):
+                if status != fields.get('WishNameState', ('',))[0]:
+                    fields['WishNameState'] = (status,)
+                    self.csm.air.dbInterface.updateObject(self.csm.air.dbId, avId,
+                        self.csm.air.dclassesByName['DistributedPlayerPirateUD'], {'WishNameState': (status,)})
+            else:
+                self.notify.warning('Unknown name status %r for avatar %d!' % (status, avId))
+            remaining[0] -= 1
+            if remaining[0] == 0 and self.state != 'Off':
+                self.__finishSendAvatars()
+        useAsync = isinstance(self.csm.accountDB, AccountDB)
+        for avId, fields in pending:
+            if useAsync:
+                self.csm.accountDB.getNameStatusAsync(avId, lambda status, avId=avId, fields=fields: completed(avId, fields, status))
+            else:
+                completed(avId, fields, self.csm.accountDB.getNameStatus(avId))
+        return
+
+    def __finishSendAvatars(self):
         potentialAvs = []
 
         for avId, fields in list(self.avatarFields.items()):
@@ -1041,11 +1135,18 @@ class SetNameTypedFSM(AvatarOperationFSM):
 
     def enterJudgeName(self):
         if self.avId:
-            status = submitWishName(self.csm, self.avId, self.name)
+            submitWishNameAsync(self.csm, self.avId, self.name, self.__finishTypedName)
+            return
         else:
             # The client is only checking whether the name would do:
             status = judgeName(self.name)
 
+        self.csm.sendUpdateToAccountId(self.target, 'setNameTypedResp', [self.avId, status])
+        self.demand('Off')
+
+    def __finishTypedName(self, status):
+        if self.state == 'Off':
+            return
         self.csm.sendUpdateToAccountId(self.target, 'setNameTypedResp', [self.avId, status])
         self.demand('Off')
 
