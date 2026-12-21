@@ -44,6 +44,21 @@ class DistributedInventoryAI(DistributedObjectAI, DistributedInventoryBase):
         self.stacksReady = True
         self.checkIsReady()
 
+    def setOwnerId(self, ownerId):
+        oldOwnerId = self.ownerId
+        DistributedInventoryBase.setOwnerId(self, ownerId)
+        self._updateManagerOwner(oldOwnerId, ownerId)
+
+    def sendSetOwnerId(self, ownerId):
+        oldOwnerId = self.ownerId
+        DistributedInventoryBase.sendSetOwnerId(self, ownerId)
+        self._updateManagerOwner(oldOwnerId, ownerId)
+
+    def _updateManagerOwner(self, oldOwnerId, ownerId):
+        manager = getattr(getattr(self, 'air', None), 'inventoryManager', None)
+        if oldOwnerId != ownerId and manager and hasattr(manager, 'updateInventoryOwner'):
+            manager.updateInventoryOwner(self, oldOwnerId)
+
     def d_setCategoryLimits(self, categoriesAndLimits):
         self.sendUpdate('setCategoryLimits', [categoriesAndLimits])
 
