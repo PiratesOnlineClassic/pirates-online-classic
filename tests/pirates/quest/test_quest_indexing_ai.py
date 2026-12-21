@@ -206,3 +206,50 @@ class QuestIndexingTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class QuestIndexingReviewTests(unittest.TestCase):
+    def test_equidistant_goal_targets_preserve_doId2do_order(self):
+        air = SimpleNamespace(doId2do={})
+        qm = QuestManagerAI(air)
+        island = _MockIsland(500)
+        e_first = _MockEnemy(601, island.doId, Point3(20, 0, 0), AvatarTypes.Undead)
+        e_second = _MockEnemy(602, island.doId, Point3(-20, 0, 0), AvatarTypes.Undead)
+        air.doId2do[island.doId] = island
+        air.doId2do[e_first.doId] = e_first
+        air.doId2do[e_second.doId] = e_second
+        # getDoList returns reverse order; equidistant tie must still pick e_first.
+        air.getDoList = lambda parentId: [e_second, e_first]
+
+        av = _FakeAvatar(1003, parentObj=island)
+        goal = QuestGoal((0, AvatarTypes.Undead))
+        self.assertIs(qm.findQuestGoalObject(av, goal, area=island), e_first)
+
+    def test_real_connector_announce_generate_reparent_and_delete(self):
+        from unittest.mock import patch
+        from pirates.world.DistributedDoorBaseAI import DistributedDoorBaseAI
+
+        air = SimpleNamespace(doId2do={})
+        qm = QuestManagerAI(air)
+        air.questMgr = qm
+
+        door = DistributedBuildingDoorAI.__new__(DistributedBuildingDoorAI)
+        door.air = air
+        door.doId = 710
+        door.parentId = 500
+        door._deleted = False
+        door.isDeleted = lambda: door._deleted
+        air.doId2do[door.doId] = door
+
+        with patch.object(DistributedDoorBaseAI, 'announceGenerate', lambda self: None), \
+                patch.object(DistributedDoorBaseAI, 'delete', lambda self: setattr(self, '_deleted', True)):
+            door.announceGenerate()
+            self.assertEqual(qm.getQuestStepConnectors()[500], [door])
+
+            door.parentId = 501
+            conns = qm.getQuestStepConnectors()
+            self.assertEqual(conns[500], [])
+            self.assertEqual(conns[501], [door])
+
+            door.delete()
+            self.assertEqual(qm._questStepConnectorParents, {})

@@ -313,7 +313,6 @@ class QuestManagerAI(DirectObject):
                     self.questsByGiver[gid].append(item)
             else:
                 self.dynamicGiverQuests.append(item)
-        self._questStepConnectors = collections.defaultdict(list)
         self._questStepConnectorParents = {}
 
         questInts = collections.Counter(questDNA.getQuestInt() for questDNA in QuestDB.QuestDict.values())
@@ -1950,6 +1949,7 @@ class QuestManagerAI(DirectObject):
 
         avatarPos = self.getQuestStepPos(avatarObj, area)
         closest, closestDistance = None, None
+        doOrder = None
         getDoList = getattr(self.air, 'getDoList', None)
         objects = getDoList(area.doId) if callable(getDoList) else list(self.air.doId2do.values())
         for obj in objects:
@@ -1965,6 +1965,11 @@ class QuestManagerAI(DirectObject):
             distance = self.getQuestStepDistance(avatarPos, self.getQuestStepPos(obj, area))
             if closestDistance is None or distance < closestDistance:
                 closest, closestDistance = obj, distance
+            elif distance == closestDistance:
+                if doOrder is None:
+                    doOrder = {doId: idx for idx, doId in enumerate(self.air.doId2do)}
+                if doOrder.get(obj.doId, len(doOrder)) < doOrder.get(closest.doId, len(doOrder)):
+                    closest = obj
 
         return closest
 
@@ -2030,17 +2035,10 @@ class QuestManagerAI(DirectObject):
                 connector = self.air.doId2do.get(doId)
                 if connector is None or (hasattr(connector, 'isDeleted') and connector.isDeleted()):
                     self._questStepConnectorParents.pop(doId, None)
-                    self._questStepConnectors[parentId] = [
-                        obj for obj in self._questStepConnectors[parentId]
-                        if getattr(obj, 'doId', None) != doId]
-                elif connector.parentId != parentId:
-                    if connector in self._questStepConnectors[parentId]:
-                        self._questStepConnectors[parentId].remove(connector)
-                    del self._questStepConnectorParents[doId]
-                    self.registerQuestStepConnector(connector)
-                    connectors[connector.parentId].append(connector)
-                else:
-                    connectors[parentId].append(connector)
+                    continue
+                if connector.parentId != parentId:
+                    self._questStepConnectorParents[doId] = connector.parentId
+                connectors[connector.parentId].append(connector)
             return connectors
         # the doors and tunnels of every game area, by the doId of the area they are in...
         connectors = collections.defaultdict(list)
@@ -2051,17 +2049,12 @@ class QuestManagerAI(DirectObject):
         return connectors
 
     def registerQuestStepConnector(self, connector):
-        parentId = connector.parentId
-        if connector not in self._questStepConnectors[parentId]:
-            self._questStepConnectors[parentId].append(connector)
-        self._questStepConnectorParents[connector.doId] = parentId
+        self._questStepConnectorParents[connector.doId] = connector.parentId
 
     def unregisterQuestStepConnector(self, connector):
         if connector is None:
             return
-        parentId = self._questStepConnectorParents.pop(connector.doId, None)
-        if parentId is not None and connector in self._questStepConnectors[parentId]:
-            self._questStepConnectors[parentId].remove(connector)
+        self._questStepConnectorParents.pop(connector.doId, None)
 
     def getQuestStepPath(self, area, isGoal, connectors):
         """
