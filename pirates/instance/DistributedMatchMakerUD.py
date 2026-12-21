@@ -698,28 +698,8 @@ class DistributedMatchMakerUD(DistributedObjectGlobalUD):
         return max(bestChance, GameTypeGlobals.MATCH_CHANCE_LOW)
 
     def sendFeedback(self):
-        searching = self.getSearchingRequests()
-        counts = {}
-        for other in searching:
-            counts[(other.gameCategory, other.gameType)] = counts.get((other.gameCategory, other.gameType), 0) + 1
-
-        for request in searching:
-            gameTypes = self.getGameTypes(request.gameCategory)
-            if request.gameType != PiratesGlobals.GAME_STYLE_ANY:
-                gameTypes = [request.gameType]
-
-            bestChance = 0
-            for gameType in gameTypes:
-                exact = counts.get((request.gameCategory, gameType), 0)
-                wildcard = counts.get((request.gameCategory, PiratesGlobals.GAME_STYLE_ANY), 0)
-                others = exact + wildcard - (1 if request.gameType in (gameType, PiratesGlobals.GAME_STYLE_ANY) else 0)
-                needed = self.getMinPlayers(request.gameCategory, gameType, [request]) - 1
-                if needed <= 0:
-                    bestChance = GameTypeGlobals.MATCH_CHANCE_HIGH
-                    break
-                bestChance = max(bestChance, min(int(100 * others / float(needed)), 100))
-
-            chance = max(bestChance, GameTypeGlobals.MATCH_CHANCE_LOW)
+        for request in self.getSearchingRequests():
+            chance = self.getMatchChance(request)
             if chance == request.lastChance:
                 continue
 
