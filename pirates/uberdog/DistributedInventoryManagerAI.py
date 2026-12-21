@@ -207,6 +207,8 @@ class DistributedInventoryManagerAI(DistributedObjectGlobalAI):
         DistributedObjectGlobalAI.__init__(self, air)
         self.avatar2fsm = {}
         self.inventories = {}
+        self.inventoriesByOwner = {}
+        self.inventoryOwnerIds = {}
 
     def announceGenerate(self):
         DistributedObjectGlobalAI.announceGenerate(self)
@@ -239,15 +241,43 @@ class DistributedInventoryManagerAI(DistributedObjectGlobalAI):
     def addInventory(self, inventory):
         if inventory is None:
             return
-        if self.hasInventory(inventory.doId):
-            self.notify.debug('Tried to add an already existing inventory %d!' % inventory.doId)
-            return
         self.inventories[inventory.doId] = inventory
+        self._indexInventory(inventory)
+
+    def _unindexInventory(self, doId):
+        oldOwnerId = self.inventoryOwnerIds.pop(doId, None)
+        if oldOwnerId is None:
+            return
+        ownerInventories = self.inventoriesByOwner.get(oldOwnerId, [])
+        if doId in ownerInventories:
+            ownerInventories.remove(doId)
+        if not ownerInventories:
+            self.inventoriesByOwner.pop(oldOwnerId, None)
+
+    def _indexInventory(self, inventory):
+        doId = inventory.doId
+        try:
+            ownerId = inventory.getOwnerId()
+        except Exception:
+            ownerId = None
+        if self.inventoryOwnerIds.get(doId) == ownerId:
+            return
+        self._unindexInventory(doId)
+        if ownerId is not None:
+            self.inventoriesByOwner.setdefault(ownerId, []).append(doId)
+            self.inventoryOwnerIds[doId] = ownerId
+
+    def updateInventoryOwner(self, inventory, oldOwnerId=None):
+        if inventory is None or self.inventories.get(inventory.doId) is not inventory:
+            return
+        self._unindexInventory(inventory.doId)
+        self._indexInventory(inventory)
 
     def removeInventory(self, inventory):
         if inventory is None:
             return
         if not self.hasInventory(inventory.doId):
+            self._unindexInventory(inventory.doId)
             self.notify.debug('Tried to remove a non-existant inventory %d!' % inventory.doId)
             return
         try:
@@ -255,14 +285,32 @@ class DistributedInventoryManagerAI(DistributedObjectGlobalAI):
         except Exception:
             self.notify.exception('Failed to delete inventory %d' % inventory.doId)
         self.inventories.pop(inventory.doId, None)
+        self._unindexInventory(inventory.doId)
 
     def getInventory(self, avatarId):
-        for inventory in list(self.inventories.values()):
+        for doId in list(self.inventoriesByOwner.get(avatarId, [])):
+            inventory = self.inventories.get(doId)
+            if inventory is None:
+                self._unindexInventory(doId)
+                continue
             try:
                 if inventory.getOwnerId() == avatarId:
                     return inventory
             except Exception:
-                continue
+                pass
+            self._indexInventory(inventory)
+        return None
+
+    def getInventoryById(self, inventoryId, ownerId=None):
+        inventory = self.inventories.get(inventoryId)
+        if inventory is not None:
+            try:
+                if ownerId is None or inventory.getOwnerId() == ownerId:
+                    return inventory
+            except Exception:
+                pass
+        if ownerId is not None:
+            return self.getInventory(ownerId)
         return None
 
     def sendGetInventory(self, avatarId, callback):

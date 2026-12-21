@@ -228,7 +228,11 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
             jollyCurseMgr.avatarChangedLocation(self, parentObj)
 
     def getInventory(self):
-        return self.air.inventoryManager.getInventory(self.doId)
+        manager = self.air.inventoryManager
+        inventoryId = getattr(self, 'inventoryId', 0)
+        if inventoryId:
+            return manager.getInventoryById(inventoryId, ownerId=self.doId)
+        return manager.getInventory(self.doId)
 
     def isInBattle(self):
         return self.currentTarget is not None or self.gameFSM.getCurrentOrNextState() != 'LandRoam'

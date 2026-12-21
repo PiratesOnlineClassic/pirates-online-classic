@@ -84,11 +84,19 @@ class DistributedInventoryBase:
         return self.ownerId
 
     def setOwnerId(self, ownerId):
+        oldOwnerId = self.ownerId
         self.ownerId = ownerId
+        mgr = getattr(getattr(self, 'air', None), 'inventoryManager', None)
+        if oldOwnerId != ownerId and mgr and hasattr(mgr, 'updateInventoryOwner'):
+            mgr.updateInventoryOwner(self, oldOwnerId)
 
     def sendSetOwnerId(self, ownerId):
         if self.ownerId != ownerId:
+            oldOwnerId = self.ownerId
             self.ownerId = ownerId
+            mgr = getattr(getattr(self, 'air', None), 'inventoryManager', None)
+            if mgr and hasattr(mgr, 'updateInventoryOwner'):
+                mgr.updateInventoryOwner(self, oldOwnerId)
             self.sendUpdate('setOwnerId', [ownerId])
 
     def setCategoryLimits(self, categoriesAndLimits):
