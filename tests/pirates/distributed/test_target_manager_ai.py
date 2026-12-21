@@ -44,7 +44,7 @@ class TargetManagerAITests(unittest.TestCase):
         manager.clearAttacker(attacker)
         self.assertEqual(manager.objectDict, {1: [], 3: []})
         self.assertEqual(manager.attackerTargets, {})
-        self.assertEqual(manager.activeTargets, set())
+        self.assertEqual(set(manager.activeTargets), set())
 
     def test_missing_attacker_cleanup(self):
         for method in ('removeTarget', 'clearTarget'):
@@ -52,15 +52,69 @@ class TargetManagerAITests(unittest.TestCase):
             manager = self.make_manager({1: [2]})
             getattr(manager, method)(target)
             self.assertEqual(manager.attackerTargets, {})
-            self.assertEqual(manager.activeTargets, set())
+            self.assertEqual(set(manager.activeTargets), set())
 
     def test_new_object_lazily_builds_indexes(self):
         manager = TargetManagerAI.__new__(TargetManagerAI)
         manager.objectDict = {1: [2], 3: []}
         manager._ensureIndexes()
-        self.assertEqual(manager.activeTargets, {1})
-        self.assertEqual(manager.attackerTargets, {2: {1}})
+        self.assertEqual(set(manager.activeTargets), {1})
+        self.assertEqual({k: set(v) for k, v in manager.attackerTargets.items()}, {2: {1}})
 
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_clear_target_preserves_reentrant_attacker_and_deterministic_order():
+    from types import SimpleNamespace
+    from pirates.distributed.TargetManagerAI import TargetManagerAI
+
+    class _Obj:
+        def __init__(self, doId, isNpc=True):
+            self.doId = doId
+            self.isNpc = isNpc
+            self.currentTarget = 0
+            self.gameFSM = SimpleNamespace(state='Idle')
+        def b_setGameState(self, s):
+            self.gameFSM.state = s
+        def b_setCurrentTarget(self, tid):
+            self.currentTarget = tid
+
+    updated = []
+    cleared = []
+    air = SimpleNamespace(doId2do={}, dclassesByName={'TargetManagerAI': None})
+    tm = TargetManagerAI(air)
+    t1, t2, t3 = _Obj(10), _Obj(20), _Obj(30)
+    a1, a2 = _Obj(1, isNpc=False), _Obj(2, isNpc=False)
+    for o in (t1, t2, t3, a1, a2):
+        air.doId2do[o.doId] = o
+
+    def on_clear(target, attacker):
+        cleared.append((target.doId, attacker.doId))
+        if target.doId == 10 and attacker.doId == 1 and not tm.hasAttacker(2, 10):
+            tm.addAttacker(a2, t1)
+
+    air.battleMgr = SimpleNamespace(
+        updateTarget=lambda tid, attackers: updated.append(tid),
+        clearAttacker=on_clear,
+    )
+    for t in (t1, t2, t3):
+        tm.addTarget(t)
+    tm.addAttacker(a1, t1)
+    tm.addAttacker(a1, t2)
+    tm.addAttacker(a1, t3)
+
+    # Deterministic update order matches activation order.
+    tm._TargetManagerAI__updateTargets(SimpleNamespace(cont=1))
+    assert updated == [10, 20, 30]
+
+    # Reentrant addAttacker during clearTarget must keep t1 active.
+    tm.clearTarget(t1)
+    assert tm.hasAttacker(2, 10)
+    assert 10 in tm.activeTargets
+
+    # clearAttacker preserves deterministic target order.
+    cleared.clear()
+    tm.clearAttacker(a1)
+    assert [tid for tid, _ in cleared] == [20, 30]
