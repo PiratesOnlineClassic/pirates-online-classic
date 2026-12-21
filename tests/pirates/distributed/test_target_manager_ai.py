@@ -118,3 +118,56 @@ def test_clear_target_preserves_reentrant_attacker_and_deterministic_order():
     cleared.clear()
     tm.clearAttacker(a1)
     assert [tid for tid, _ in cleared] == [20, 30]
+
+
+def test_preserves_target_registration_order_not_activation_order():
+    from pirates.distributed.TargetManagerAI import TargetManagerAI
+    from types import SimpleNamespace
+
+    class _Obj:
+        def __init__(self, doId, isNpc=True):
+            self.doId = doId
+            self.isNpc = isNpc
+            self.currentTarget = 0
+            self.gameFSM = SimpleNamespace(state='Idle')
+        def b_setGameState(self, s):
+            self.gameFSM.state = s
+        def b_setCurrentTarget(self, tid):
+            self.currentTarget = tid
+
+    updated = []
+    cleared = []
+    air = SimpleNamespace(doId2do={}, dclassesByName={'TargetManagerAI': None})
+    tm = TargetManagerAI(air)
+    # Register in order 10 -> 20 -> 30.
+    t1, t2, t3 = _Obj(10), _Obj(20), _Obj(30)
+    a1 = _Obj(1, isNpc=False)
+    for o in (t1, t2, t3, a1):
+        air.doId2do[o.doId] = o
+    air.battleMgr = SimpleNamespace(
+        updateTarget=lambda tid, attackers: updated.append(tid),
+        clearAttacker=lambda target, attacker: cleared.append((target.doId, attacker.doId)),
+    )
+    for t in (t1, t2, t3):
+        tm.addTarget(t)
+
+    # Activate out of registration order: 30, then 10, then 20.
+    tm.addAttacker(a1, t3)
+    tm.addAttacker(a1, t1)
+    tm.addAttacker(a1, t2)
+
+    tm._TargetManagerAI__updateTargets(SimpleNamespace(cont=1))
+    assert updated == [10, 20, 30]
+
+    # Deactivate 10 and reactivate it last: registration order [10, 20, 30] still holds.
+    tm.removeAttacker(a1, t1)
+    tm.addAttacker(a1, t1)
+    updated.clear()
+    tm._TargetManagerAI__updateTargets(SimpleNamespace(cont=1))
+    assert updated == [10, 20, 30]
+
+    # clearAttacker also processes targets in registration order [10, 20, 30].
+    cleared.clear()
+    tm.clearAttacker(a1)
+    assert [tid for tid, _ in cleared] == [10, 20, 30]
+    assert not tm.activeTargets
