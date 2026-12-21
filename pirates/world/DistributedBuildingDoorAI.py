@@ -13,6 +13,18 @@ class DistributedBuildingDoorAI(DistributedDoorBaseAI):
     # the only building the Undead may enter during Jolly Roger's Curse...
     ZombieBuildingUid = '1189479168.0sdnaik'
 
+    def announceGenerate(self):
+        DistributedDoorBaseAI.announceGenerate(self)
+        questMgr = getattr(self.air, 'questMgr', None)
+        if questMgr:
+            questMgr.registerQuestStepConnector(self)
+
+    def delete(self):
+        questMgr = getattr(self.air, 'questMgr', None)
+        if questMgr:
+            questMgr.unregisterQuestStepConnector(self)
+        DistributedDoorBaseAI.delete(self)
+
     def __init__(self, air):
         DistributedDoorBaseAI.__init__(self, air)
 

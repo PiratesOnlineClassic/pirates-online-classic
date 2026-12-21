@@ -8,6 +8,18 @@ from pirates.piratesbase import PiratesGlobals
 class DistributedInteriorDoorAI(DistributedDoorBaseAI):
     notify = DirectNotifyGlobal.directNotify.newCategory('DistributedInteriorDoorAI')
 
+    def announceGenerate(self):
+        DistributedDoorBaseAI.announceGenerate(self)
+        questMgr = getattr(self.air, 'questMgr', None)
+        if questMgr:
+            questMgr.registerQuestStepConnector(self)
+
+    def delete(self):
+        questMgr = getattr(self.air, 'questMgr', None)
+        if questMgr:
+            questMgr.unregisterQuestStepConnector(self)
+        DistributedDoorBaseAI.delete(self)
+
     def __init__(self, air):
         DistributedDoorBaseAI.__init__(self, air)
 
