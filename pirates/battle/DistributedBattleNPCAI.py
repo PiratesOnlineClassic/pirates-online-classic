@@ -206,6 +206,10 @@ class DistributedBattleNPCAI(PosHprBroadcasterAI, DistributedBattleAvatarAI):
 
     def setLocation(self, parentId, zoneId):
         DistributedBattleAvatarAI.setLocation(self, parentId, zoneId)
+        air = getattr(self, 'air', None)
+        factionBattleMgr = getattr(air, 'npcFactionBattleMgr', None) if air else None
+        if factionBattleMgr is not None:
+            factionBattleMgr.updateNPCParent(self)
 
         # changing cells reparents us to the new cell's origin, our position relative
         # to it is what the state server has to hold for anyone seeing us from now on...

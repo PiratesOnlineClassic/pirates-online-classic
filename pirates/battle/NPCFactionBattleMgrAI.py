@@ -63,6 +63,10 @@ class NPCFactionBattleMgrAI:
         self.gangUpChance = config.GetDouble('enemy-gangup-chance', EnemyGlobals.BASE_GANGUP_CHANCE)
 
         self.npcs = {}
+        self.npcsByParent = {}
+        self.npcParents = {}
+        self.fightingNpcs = {}
+        self._trackFighting = False
         self.__scanTask = None
 
     def startup(self):
@@ -77,12 +81,49 @@ class NPCFactionBattleMgrAI:
             self.__scanTask = None
 
         self.npcs = {}
+        self.npcsByParent = {}
+        self.npcParents = {}
+        self.fightingNpcs = {}
+        self._trackFighting = False
 
     def addNPC(self, npc):
         self.npcs[npc.doId] = npc
+        self.updateNPCParent(npc)
+
+    def updateNPCParent(self, npc):
+        doId = npc.doId
+        if doId not in self.npcs:
+            return
+        oldParent = self.npcParents.get(doId)
+        if oldParent is not None:
+            bucket = self.npcsByParent.get(oldParent)
+            if bucket is not None:
+                bucket.pop(doId, None)
+                if not bucket:
+                    self.npcsByParent.pop(oldParent, None)
+        parentId = getattr(npc, 'parentId', None)
+        if parentId is not None:
+            self.npcsByParent.setdefault(parentId, {})[doId] = npc
+            self.npcParents[doId] = parentId
+        else:
+            self.npcParents.pop(doId, None)
+
+    def addFightingNPC(self, npc):
+        self._trackFighting = True
+        if npc.doId in self.npcs:
+            self.fightingNpcs[npc.doId] = npc
+
+    def removeFightingNPC(self, npc):
+        self.fightingNpcs.pop(npc.doId, None)
 
     def removeNPC(self, npc):
         self.npcs.pop(npc.doId, None)
+        self.fightingNpcs.pop(npc.doId, None)
+        parentId = self.npcParents.pop(npc.doId, None)
+        if parentId in self.npcsByParent:
+            self.npcsByParent[parentId].pop(npc.doId, None)
+            if not self.npcsByParent[parentId]:
+                self.npcsByParent.pop(parentId, None)
 
     def getFaction(self, npc):
         team = npc.getTeam()
@@ -245,7 +286,8 @@ class NPCFactionBattleMgrAI:
         return EnemyGlobals.GANGUP_LIMIT
 
     def countGang(self, target):
-        return sum(1 for npc in list(self.npcs.values())
+        source = self.fightingNpcs.values() if self._trackFighting else self.npcs.values()
+        return sum(1 for npc in list(source)
             if npc.currentTarget is target and npc.gameFSM.getCurrentOrNextState() in self.FightingStates)
 
     def isSameKind(self, npc, other):
@@ -304,7 +346,7 @@ class NPCFactionBattleMgrAI:
         if room <= 0:
             return []
 
-        allies = [other for other in list(self.npcs.values())
+        allies = [other for other in list(self.npcsByParent.get(npc.parentId, {}).values())
             if self.isWithinEarshot(other, npc) and self.canHelp(other, npc, target)]
 
         # the nearest hear of it first
@@ -338,7 +380,7 @@ class NPCFactionBattleMgrAI:
         pos = self.getAreaPos(npc)
         nearest = None
         nearestDistance = None
-        for other in list(self.npcs.values()):
+        for other in list(self.npcsByParent.get(npc.parentId, {}).values()):
             if other is npc or other.parentId != npc.parentId:
                 continue
 
