@@ -17,13 +17,59 @@ class TargetManagerAI(DistributedObjectAI, TargetManagerBase):
 
         self.projectiles = {}
 
+        self.activeTargets = {}
+        self.attackerTargets = {}
+        self._targetOrder = {}
+        self._nextTargetSeq = 0
+        self._orderedActiveTargets = []
+        self._activeTargetsDirty = False
+
         self.__updateTargetsTask = None
 
     def __updateTargets(self, task):
-        for targetId, attackers in list(self.objectDict.items()):
-            self.air.battleMgr.updateTarget(targetId, attackers)
+        self._ensureIndexes()
+        if self._activeTargetsDirty:
+            self._orderedActiveTargets = sorted(
+                self.activeTargets, key=lambda tid: self._targetOrder.get(tid, 0))
+            self._activeTargetsDirty = False
+
+        for targetId in list(self._orderedActiveTargets):
+            attackers = self.objectDict.get(targetId)
+            if attackers:
+                self.air.battleMgr.updateTarget(targetId, attackers)
+            else:
+                if targetId in self.activeTargets:
+                    self.activeTargets.pop(targetId, None)
+                    self._activeTargetsDirty = True
 
         return task.cont
+
+    def _ensureIndexes(self):
+        missing = not hasattr(self, 'activeTargets') or not hasattr(self, 'attackerTargets') or \
+            not hasattr(self, '_targetOrder') or not hasattr(self, '_nextTargetSeq') or \
+            not hasattr(self, '_orderedActiveTargets') or not hasattr(self, '_activeTargetsDirty')
+        if not hasattr(self, 'activeTargets'):
+            self.activeTargets = {}
+        if not hasattr(self, 'attackerTargets'):
+            self.attackerTargets = {}
+        if not hasattr(self, '_targetOrder'):
+            self._targetOrder = {}
+        if not hasattr(self, '_nextTargetSeq'):
+            self._nextTargetSeq = 0
+        if not hasattr(self, '_orderedActiveTargets'):
+            self._orderedActiveTargets = []
+        if not hasattr(self, '_activeTargetsDirty'):
+            self._activeTargetsDirty = False
+        if missing:
+            for targetId, attackers in self.objectDict.items():
+                if targetId not in self._targetOrder:
+                    self._targetOrder[targetId] = self._nextTargetSeq
+                    self._nextTargetSeq += 1
+                if attackers:
+                    self.activeTargets[targetId] = self._targetOrder[targetId]
+                for attackerId in attackers:
+                    self.attackerTargets.setdefault(attackerId, {})[targetId] = True
+            self._activeTargetsDirty = True
 
     def startup(self):
         self.__updateTargetsTask = taskMgr.add(self.__updateTargets, self.uniqueName('update-targets-task'))
@@ -31,15 +77,26 @@ class TargetManagerAI(DistributedObjectAI, TargetManagerBase):
     def hasTarget(self, targetId):
         return targetId in self.objectDict
 
+    def _discardAttackerTarget(self, attackerDoId, targetDoId):
+        targets = self.attackerTargets.get(attackerDoId)
+        if targets is not None:
+            targets.pop(targetDoId, None)
+            if not targets:
+                self.attackerTargets.pop(attackerDoId, None)
+
     def addTarget(self, target):
         assert(target is not None)
+        self._ensureIndexes()
         if target.doId in self.objectDict:
             return
 
         self.objectDict[target.doId] = []
+        self._targetOrder[target.doId] = self._nextTargetSeq
+        self._nextTargetSeq += 1
 
     def removeTarget(self, target):
         assert(target is not None)
+        self._ensureIndexes()
         if target.doId not in self.objectDict:
             return
 
@@ -50,14 +107,19 @@ class TargetManagerAI(DistributedObjectAI, TargetManagerBase):
             if not attacker:
                 # the attacker has since left the district
                 attackerDoIds.remove(attackerDoId)
+                self._discardAttackerTarget(attackerDoId, target.doId)
                 continue
 
             self.removeAttacker(attacker, target)
 
         del self.objectDict[target.doId]
+        self._targetOrder.pop(target.doId, None)
+        if self.activeTargets.pop(target.doId, None) is not None:
+            self._activeTargetsDirty = True
 
     def clearTarget(self, target):
         assert(target is not None)
+        self._ensureIndexes()
         if target.doId not in self.objectDict:
             return
 
@@ -67,9 +129,13 @@ class TargetManagerAI(DistributedObjectAI, TargetManagerBase):
             if not attacker:
                 # the attacker has since left the district
                 attackerDoIds.remove(attackerDoId)
+                self._discardAttackerTarget(attackerDoId, target.doId)
                 continue
 
             self.removeAttacker(attacker, target)
+
+        if not self.objectDict.get(target.doId) and self.activeTargets.pop(target.doId, None) is not None:
+            self._activeTargetsDirty = True
 
     def hasAttacker(self, attackerId, targetId):
         if targetId not in self.objectDict:
@@ -89,6 +155,11 @@ class TargetManagerAI(DistributedObjectAI, TargetManagerBase):
             return
 
         attackers.append(attacker.doId)
+        self._ensureIndexes()
+        if target.doId not in self.activeTargets:
+            self.activeTargets[target.doId] = self._targetOrder.get(target.doId, 0)
+            self._activeTargetsDirty = True
+        self.attackerTargets.setdefault(attacker.doId, {})[target.doId] = True
 
         # enemies being attacked join the battle, players being attacked by
         # another player decide for themselves when to draw their weapon...
@@ -110,22 +181,35 @@ class TargetManagerAI(DistributedObjectAI, TargetManagerBase):
             return
 
         attackers.remove(attacker.doId)
+        self._ensureIndexes()
+        targets = self.attackerTargets.get(attacker.doId)
+        if targets:
+            targets.pop(target.doId, None)
+            if not targets:
+                self.attackerTargets.pop(attacker.doId, None)
         self.air.battleMgr.clearAttacker(target, attacker)
         attacker.b_setCurrentTarget(0)
+        if not self.objectDict.get(target.doId) and self.activeTargets.pop(target.doId, None) is not None:
+            self._activeTargetsDirty = True
 
     def clearAttacker(self, attacker):
         assert(attacker is not None)
 
         # removes attacker from all targets and clears the attacker
         # entirely from the target manager
-        for targetDoId, attackerDoIds in list(self.objectDict.items()):
-            if attacker.doId not in attackerDoIds:
+        self._ensureIndexes()
+        targetIds = self.attackerTargets.pop(attacker.doId, {})
+        for targetDoId in sorted(targetIds, key=lambda tid: self._targetOrder.get(tid, 0)):
+            attackerDoIds = self.objectDict.get(targetDoId)
+            if not attackerDoIds or attacker.doId not in attackerDoIds:
                 continue
 
             attackerDoIds.remove(attacker.doId)
             target = self.air.doId2do.get(targetDoId)
             if target:
                 self.air.battleMgr.clearAttacker(target, attacker)
+            if not attackerDoIds and self.activeTargets.pop(targetDoId, None) is not None:
+                self._activeTargetsDirty = True
 
         attacker.b_setCurrentTarget(0)
 
