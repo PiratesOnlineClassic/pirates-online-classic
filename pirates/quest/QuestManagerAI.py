@@ -16,6 +16,7 @@ from pirates.quest.QuestTaskState import QuestTaskState
 from pirates.quest.QuestReward import *
 from pirates.quest.QuestRewardStruct import QuestRewardStruct
 from pirates.quest import QuestEvent
+from pirates.quest import QuestPrereq
 from pirates.quest import QuestDB
 from pirates.quest import QuestLadderDB
 from pirates.quest.QuestPath import QuestStep, QuestGoal
@@ -300,6 +301,19 @@ class QuestManagerAI(DirectObject):
         self.avatar2questOffer = {}
         self.questDynMap = QuestLadderDynMap()
         self.questDependency = QuestLadderDependency()
+        self.questsByGiver = collections.defaultdict(list)
+        self.dynamicGiverQuests = []
+        for orderIdx, (questId, questDNA) in enumerate(QuestDB.QuestDict.items()):
+            giverPrereqs = [p for p in questDNA.getPrereqs() if p.giverMatters()]
+            if not giverPrereqs:
+                continue
+            item = (orderIdx, questId, questDNA)
+            if all(isinstance(p, QuestPrereq.GetFrom) for p in giverPrereqs):
+                for gid in set(gid for p in giverPrereqs for gid in p.questGivers):
+                    self.questsByGiver[gid].append(item)
+            else:
+                self.dynamicGiverQuests.append(item)
+        self._questStepConnectorParents = {}
 
         questInts = collections.Counter(questDNA.getQuestInt() for questDNA in QuestDB.QuestDict.values())
         self.sharedQuestInts = set(questInt for questInt, count in questInts.items() if count > 1)
@@ -1715,7 +1729,10 @@ class QuestManagerAI(DirectObject):
             return []
 
         offers = []
-        for questId, questDNA in list(QuestDB.QuestDict.items()):
+        candidates = self.questsByGiver.get(giverId, ())
+        if self.dynamicGiverQuests:
+            candidates = sorted(list(candidates) + self.dynamicGiverQuests, key=lambda item: item[0])
+        for _, questId, questDNA in candidates:
             if self.canOfferQuest(avatar, questId, questDNA, giverId):
                 offers.append(QuestOffer.create(questId, avatar))
 
@@ -1932,8 +1949,11 @@ class QuestManagerAI(DirectObject):
 
         avatarPos = self.getQuestStepPos(avatarObj, area)
         closest, closestDistance = None, None
-        for obj in list(self.air.doId2do.values()):
-            if getattr(obj, 'parentId', None) != area.doId:
+        doOrder = None
+        getDoList = getattr(self.air, 'getDoList', None)
+        objects = getDoList(area.doId) if callable(getDoList) else list(self.air.doId2do.values())
+        for obj in objects:
+            if obj is None or getattr(obj, 'parentId', None) != area.doId:
                 continue
 
             try:
@@ -1945,6 +1965,11 @@ class QuestManagerAI(DirectObject):
             distance = self.getQuestStepDistance(avatarPos, self.getQuestStepPos(obj, area))
             if closestDistance is None or distance < closestDistance:
                 closest, closestDistance = obj, distance
+            elif distance == closestDistance:
+                if doOrder is None:
+                    doOrder = {doId: idx for idx, doId in enumerate(self.air.doId2do)}
+                if doOrder.get(obj.doId, len(doOrder)) < doOrder.get(closest.doId, len(doOrder)):
+                    closest = obj
 
         return closest
 
@@ -2004,6 +2029,17 @@ class QuestManagerAI(DirectObject):
         return links
 
     def getQuestStepConnectors(self):
+        if self._questStepConnectorParents:
+            connectors = collections.defaultdict(list)
+            for doId, parentId in list(self._questStepConnectorParents.items()):
+                connector = self.air.doId2do.get(doId)
+                if connector is None or (hasattr(connector, 'isDeleted') and connector.isDeleted()):
+                    self._questStepConnectorParents.pop(doId, None)
+                    continue
+                if connector.parentId != parentId:
+                    self._questStepConnectorParents[doId] = connector.parentId
+                connectors[connector.parentId].append(connector)
+            return connectors
         # the doors and tunnels of every game area, by the doId of the area they are in...
         connectors = collections.defaultdict(list)
         for obj in list(self.air.doId2do.values()):
@@ -2011,6 +2047,14 @@ class QuestManagerAI(DirectObject):
                 connectors[obj.parentId].append(obj)
 
         return connectors
+
+    def registerQuestStepConnector(self, connector):
+        self._questStepConnectorParents[connector.doId] = connector.parentId
+
+    def unregisterQuestStepConnector(self, connector):
+        if connector is None:
+            return
+        self._questStepConnectorParents.pop(connector.doId, None)
 
     def getQuestStepPath(self, area, isGoal, connectors):
         """
