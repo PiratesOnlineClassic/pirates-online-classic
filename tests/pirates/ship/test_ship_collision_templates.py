@@ -2,7 +2,8 @@ import builtins
 import unittest
 from unittest.mock import Mock, patch
 
-from panda3d.core import BamFile, CollisionNode, CollisionPolygon, CollisionSphere, Filename, NodePath, VirtualFileSystem, loadPrcFile, loadPrcFileData
+from panda3d.core import AnimBundle, AnimBundleNode, BamFile, CollisionNode, CollisionPolygon, CollisionSphere
+from panda3d.core import Filename, NodePath, VirtualFileSystem, loadPrcFile, loadPrcFileData
 
 loadPrcFile('config/general.prc')
 loadPrcFile('config/dev.prc')
@@ -24,6 +25,7 @@ with patch.object(builtins.loader, 'loadFont', Mock()):
     from pirates.shipparts import Mast as mastModule
     from pirates.battle.Cannon import _copyCannonCollisions
     from pirates.shipparts.Mast import _copyMastCollisions
+from pirates.ship import ShipGlobals
 
 
 class BamFakeLoader:
@@ -133,6 +135,37 @@ class CollisionTemplateTests(unittest.TestCase):
         self.assertEqual(structure(again), structure(
             self.fakeLoader.loadModelCopy(
                 'models/shipparts/cannon_zero_collisions')))
+
+
+class CannonIdlePreprocessTests(unittest.TestCase):
+
+    def test_optional_idle_is_registered_only_when_the_asset_exists(self):
+        name = 'models/shipparts/test_cannon'
+        for exists in (False, True):
+            with self.subTest(exists=exists):
+                actor = Mock()
+                resolve = Mock(return_value=exists)
+                vfs = Mock()
+                vfs.getGlobalPtr.return_value.resolveFilename = resolve
+                idle = NodePath(AnimBundleNode('zero', AnimBundle('zero', 1, 1)))
+                fakeLoader = Mock()
+                fakeLoader.loadModel.return_value = idle
+                with (
+                    patch.object(ShipGlobals.Actor, 'Actor', return_value=actor),
+                    patch.object(ShipGlobals, 'VirtualFileSystem', vfs),
+                    patch.object(ShipGlobals, 'loader', fakeLoader, create=True),
+                    patch.dict(ShipGlobals.shipGeoms, {}, clear=True),
+                ):
+                    ShipGlobals.preprocessCannon(name)
+                    self.assertIs(ShipGlobals.shipGeoms[name], actor)
+
+                resolve.assert_called_once()
+                if exists:
+                    fakeLoader.loadModel.assert_called_once()
+                    actor.loadAnims.assert_called_once_with({'zero': idle}, lodName='all')
+                else:
+                    fakeLoader.loadModel.assert_not_called()
+                    actor.loadAnims.assert_not_called()
 
 
 if __name__ == '__main__':

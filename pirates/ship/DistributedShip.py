@@ -1,4 +1,5 @@
 import re
+from collections import deque
 import random
 from direct.interval.IntervalGlobal import *
 from direct.gui.DirectGui import *
@@ -71,14 +72,50 @@ from otp.otpbase import OTPGlobals
 from otp.otpbase import OTPRender
 from . import ShipGlobals
 from . import ShipBalance
+from . import ShipFlat
 from direct.fsm.StatePush import FunctionCall, AttrSetter
 import random
 import math
+from time import perf_counter
 STOP = 0
 FWD = 1
 BACK = -1
 RIGHT = 1
 LEFT = -1
+_pendingShipCleanup = deque()
+_shipCleanupTask = None
+MaxPendingShipCleanup = 512
+ShipCleanupBudgetMs = 2
+
+
+def _finishShipCleanup(task):
+    global _shipCleanupTask
+    started = perf_counter()
+    while _pendingShipCleanup and (perf_counter() - started) * 1000 < ShipCleanupBudgetMs:
+        method, args = _pendingShipCleanup.popleft()
+        method(*args)
+
+    if not _pendingShipCleanup:
+        _shipCleanupTask = None
+        return task.done
+
+    return task.cont
+
+
+def _queueShipCleanup(actions):
+    global _shipCleanupTask
+    if not actions:
+        return
+
+    if len(_pendingShipCleanup) + len(actions) > MaxPendingShipCleanup:
+        for method, args in actions:
+            method(*args)
+        return
+
+    _pendingShipCleanup.extend(actions)
+    if _shipCleanupTask is None:
+        _shipCleanupTask = taskMgr.add(_finishShipCleanup, 'flush-cached-ship-data', sort=80)
+
 
 def getRamSfx():
     hitSfxs = (base.loader.loadSfx('audio/wood_impact_1.mp3'), base.loader.loadSfx('audio/wood_impact_3.mp3'))
@@ -112,36 +149,39 @@ class CachedShipData(CachedDOData):
         self.locators = locators
 
     def flush(self):
+        actions = []
         if self.broadside:
             for side in self.broadside[0]:
                 for cannonPort in side:
                     if cannonPort:
-                        cannonPort.delete()
+                        actions.append((cannonPort.delete, ()))
 
         if self.hull:
-            self.hull[0].unloadModel()
-            self.hull[0].disable()
-            self.hull[0].delete()
+            actions.extend(((self.hull[0].unloadModel, ()),
+                            (self.hull[0].disable, ()),
+                            (self.hull[0].delete, ())))
 
         if self.cabin:
-            self.cabin[0].unloadModel()
-            self.cabin[0].disable()
-            self.cabin[0].delete()
+            actions.extend(((self.cabin[0].unloadModel, ()),
+                            (self.cabin[0].disable, ()),
+                            (self.cabin[0].delete, ())))
 
         for mast in list(self.sails.values()):
             for sail in list(mast.values()):
                 self._releaseProp(sail)
-                sail[0].delete()
+                actions.append((sail[0].delete, ()))
 
         for mast in list(self.masts.values()):
             self._releaseProp(mast)
-            mast[0].delete()
+            actions.append((mast[0].delete, ()))
 
         for entry in list(self.cannons.values()):
             cannon = entry[0]
-            cannon.delete()
+            actions.append((cannon.delete, ()))
 
         self.locators.detachNode()
+
+        _queueShipCleanup(actions)
 
     def _releaseProp(self, entry):
         # The client agent removes a ship's parts some time after the ship itself, so a
@@ -397,14 +437,10 @@ class DistributedShip(DistributedMovingObject, DistributedCharterableObject, Zon
         self.oldRightTarget = None
         self.oldLeftTarget = None
         self.localAvatarBoardingPosHpr = None
-        if not self.fullsailSfx:
-            self.fullsailSfx = loader.loadSfx('audio/sfx_ship_sails-unfurl.mp3')
-
-        if not self.rammingSfx:
-            self.rammingSfx = loader.loadSfx('audio/sfx_ship_ramming.mp3')
-
-        if not self.sinkingSfx:
-            self.sinkingSfx = loader.loadSfx('audio/sfx_ship_sinking.mp3')
+        # Allocate positional sounds only for ships which use the effect.
+        self.fullsailSfx = None
+        self.rammingSfx = None
+        self.sinkingSfx = None
 
         self.bandId = (0, 0)
         self.guildId = 0
@@ -888,7 +924,7 @@ class DistributedShip(DistributedMovingObject, DistributedCharterableObject, Zon
             self.lookAtDummy.removeNode()
             self.lookAtDummy = None
 
-        self.wake = None
+        self.removeWake()
         self.windConeEffect = None
         self.curAttackAnim = None
         self.fader = None
@@ -1058,6 +1094,42 @@ class DistributedShip(DistributedMovingObject, DistributedCharterableObject, Zon
             self.notify.warning('ship not in a state for optimizing (may already be optimized)')
             return
 
+        # Hull/cabin templates already have flattened colored panels and
+        # static geometry. NPC ships do not need to re-flatten all of their
+        # live actors to combine those static pieces.
+        if (self.isNpc and
+                not config.GetBool('show-ship-lods', False) and
+                self.hull[0].hasPreparedGeometry() and
+                (not self.cabin or self.cabin[0].hasPreparedGeometry())):
+            self._optimizeStaticShipGeom()
+        else:
+            self._optimizeFullShipGeom()
+
+        for floor in self.modelCollisions.findAllMatches('**/*floors*'):
+            floor.node().setIntoCollideMask(floor.node().getIntoCollideMask() | PiratesGlobals.TargetBitmask)
+            floor.setTag('shipId', str(self.doId))
+
+        self.optimized = True
+
+    def _optimizeStaticShipGeom(self):
+        for static in (self.highStatic, self.mediumStatic, self.lowStatic):
+            static.flattenStrong()
+        # Preserve the original full-sail bounds preparation without
+        # cutting material state or rebinding every animated ship part.
+        for mast in self.sails.values():
+            for sail, _ in mast.values():
+                state = sail.sailFSM.state
+                if state != 'Idle':
+                    sail.setAnimState('Off')
+                    sail.setAnimState('Idle')
+                sail.sailActor.fixBounds()
+                sail.sailActor.getBounds()
+                if state != 'Idle':
+                    sail.setAnimState('Off')
+                    sail.setAnimState(state)
+        self.modelGeom.getBounds()
+
+    def _optimizeFullShipGeom(self):
         self.hull[0].cutState()
         sailStates = {}
         for mast in list(self.sails.values()):
@@ -1075,6 +1147,7 @@ class DistributedShip(DistributedMovingObject, DistributedCharterableObject, Zon
 
         self.modelGeom.flattenStrong()
         self.modelGeom.getBounds()
+
         self.hull[0].pasteState()
         for entry in list(self.masts.values()):
             mast = entry[0]
@@ -1105,11 +1178,7 @@ class DistributedShip(DistributedMovingObject, DistributedCharterableObject, Zon
             if entry[0]:
                 entry[0].prop.postFlatten()
 
-        for floor in self.modelCollisions.findAllMatches('**/*floors*'):
-            floor.node().setIntoCollideMask(floor.node().getIntoCollideMask() | PiratesGlobals.TargetBitmask)
-            floor.setTag('shipId', str(self.doId))
 
-        self.optimized = True
 
     def setDeploy(self, deployState, timestamp):
         if deployState:
@@ -3109,6 +3178,8 @@ class DistributedShip(DistributedMovingObject, DistributedCharterableObject, Zon
                     else:
                         self.startAutoSailing()
 
+            if self.fullsailSfx is None:
+                self.fullsailSfx = loader.loadSfx('audio/sfx_ship_sails-unfurl.mp3')
             if self.fullsailSfx:
                 base.playSfx(self.fullsailSfx, node = self, cutoff = 2000)
 
@@ -3145,6 +3216,8 @@ class DistributedShip(DistributedMovingObject, DistributedCharterableObject, Zon
                     else:
                         self.startAutoSailing()
 
+            if self.rammingSfx is None:
+                self.rammingSfx = loader.loadSfx('audio/sfx_ship_ramming.mp3')
             if self.rammingSfx:
                 base.playSfx(self.rammingSfx, node = self, cutoff = 2000)
 
@@ -3878,77 +3951,43 @@ class DistributedShip(DistributedMovingObject, DistributedCharterableObject, Zon
         if self.flat:
             return
 
-        self.flat = self.root.attachNewNode('Flat')
         hullPrefix = self.hull[0].getFlatPrefix(self.modelClass)
-        hull = loader.loadModel(hullPrefix)
-        hull.reparentTo(self.flat)
-        modelScale = ShipGlobals.ShipFlatScales.get(self.modelClass, Vec3(1, 1, 1))
-        modelPos = ShipGlobals.ShipFlatOffsets.get(self.modelClass, Vec3(0, 0, 0))
-        hull.setScale(modelScale)
-        hull.setPos(modelPos)
-        hull.findAllMatches('**/+GeomNode').wrtReparentTo(self.flat)
-        hull.detachNode()
-        for mastIndex in self.masts:
-            mast = self.masts[mastIndex][0]
-            mastPrefix = mast.getFlatPrefix(mast.dna.mastType)
+        placement = ShipFlat.hullTransform(self.modelClass)
+        masts = []
+        for mast, _ in self.masts.values():
+            mastType = mast.dna.mastType
             posIndex = mast.dna.posIndex
-            id = ShipGlobals.getMastClassification(mast.dna.mastType)[0]
-            if id == ShipGlobals.FOREMAST:
-                locator = self.locators.find('**/location_foremast;+s')
-            elif id == ShipGlobals.MAINMAST:
-                locator = self.locators.find('**/location_mainmast_%s;+s' % posIndex)
-            elif id == ShipGlobals.AFTMAST:
-                locator = self.locators.find('**/location_aftmast;+s')
+            locator = ShipFlat.findMastLocator(self.locators, mastType, posIndex)
+            masts.append((mastType, posIndex, mast.getFlatPrefix(mastType),
+                          len(mast.mastsState), locator))
+        masts.sort(key=lambda mast: mast[1])
 
-            mastGeom = loader.loadModel(mastPrefix)
-            mastGeom.reparentTo(locator)
-            if self.getBaseTeam() == PiratesGlobals.PLAYER_TEAM:
-                sails = mastGeom.findAllMatches('**/*_a')
-                sails.addPathsFrom(mastGeom.findAllMatches('**/*_a_*'))
-                team = self.getSiegeTeam()
-                fileName = None
-                if team == 1:
-                    fileName = SailDNA.LogoDict.get(210)
-                elif team == 2:
-                    fileName = SailDNA.LogoDict.get(211)
+        team = self.getBaseTeam()
+        siegeTeam = None
+        logo = None
+        fileName = None
+        if team == PiratesGlobals.PLAYER_TEAM:
+            siegeTeam = self.getSiegeTeam()
+            logoIndex = {1: 210, 2: 211}.get(siegeTeam)
+            fileName = SailDNA.LogoDict.get(logoIndex)
+            if fileName:
+                logo = Sail.Sail.logoCard.find('**/%s' % fileName).findTexture('*')
 
-                if fileName:
-                    ts = TextureStage('logo')
-                    ts.setTexcoordName('uvLogo')
-                    tex = Sail.Sail.logoCard.find('**/%s' % fileName).findTexture('*')
-                    sails.setTexture(ts, tex)
+        cache = self.cr.shipFlatCache
+        key = None
+        if not fileName or logo is not None:
+            key = ShipFlat.makeKey(self.root, self.modelClass, hullPrefix, placement,
+                                   masts, team, siegeTeam, logo)
+        self.flat = cache.copyTo(key, self.root)
+        if self.flat is None:
+            cache.noteMiss(self.modelClass)
+            self.flat = self.root.attachNewNode('Flat')
+            ShipFlat.addHull(self.flat, loader.loadModel(hullPrefix), placement)
+            for _, _, prefix, height, locator in masts:
+                ShipFlat.addMast(self.flat, loader.loadModel(prefix), locator, height, team, logo)
+            self.flat.flattenStrong()
+            cache.store(key, self.flat)
 
-                mastGeom.findAllMatches('**/*_b').detach()
-                mastGeom.findAllMatches('**/*_b_*').detach()
-                mastGeom.findAllMatches('**/*_c').detach()
-                mastGeom.findAllMatches('**/*_c_*').detach()
-            elif self.getBaseTeam() == PiratesGlobals.NAVY_TEAM:
-                mastGeom.findAllMatches('**/*_a').detach()
-                mastGeom.findAllMatches('**/*_a_*').detach()
-                mastGeom.findAllMatches('**/*_c').detach()
-                mastGeom.findAllMatches('**/*_c_*').detach()
-            elif self.getBaseTeam() == PiratesGlobals.TRADING_CO_TEAM:
-                mastGeom.findAllMatches('**/*_a').detach()
-                mastGeom.findAllMatches('**/*_a_*').detach()
-                mastGeom.findAllMatches('**/*_b').detach()
-                mastGeom.findAllMatches('**/*_b_*').detach()
-
-            mastHeight = len(mast.mastsState)
-            if mastHeight < 2:
-                mastGeom.findAllMatches('**/*_1*').detach()
-                mastGeom.findAllMatches('**/*_2*').detach()
-                mastGeom.findAllMatches('**/*_3*').detach()
-            elif mastHeight < 3:
-                mastGeom.findAllMatches('**/*_2*').detach()
-                mastGeom.findAllMatches('**/*_3*').detach()
-            elif mastHeight < 4:
-                mastGeom.findAllMatches('**/*_3*').detach()
-
-            sails = mastGeom.findAllMatches('**/sail*')
-            mastGeom.findAllMatches('**/+GeomNode').wrtReparentTo(self.flat)
-            mastGeom.detachNode()
-
-        self.flat.flattenStrong()
         if self.lastZoneLevel == 4 or base.showShipFlats:
             self.root.stash()
         else:
@@ -4217,6 +4256,8 @@ class DistributedShip(DistributedMovingObject, DistributedCharterableObject, Zon
 
         self.removeWake()
         soundTrack = Sequence()
+        if self.sinkingSfx is None:
+            self.sinkingSfx = loader.loadSfx('audio/sfx_ship_sinking.mp3')
         if self.sinkingSfx:
             soundTrack = Sequence(Func(base.playSfx, self.sinkingSfx, node = self, cutoff = 1000))
 

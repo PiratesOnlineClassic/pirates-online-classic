@@ -106,7 +106,13 @@ class DistributedSail(DistributedShippart.DistributedShippart, DistributedDestru
     def loadModel(self):
         self.prop.loadModel(self.dna)
         self.prop.loadCollisions()
-        self.setAnimState(self.animState)
+        # Sail.loadModel already applies currAnim. Don't stop/rebind Idle
+        # or exit/re-enter TiedUp just because the collision model was loaded.
+        # Transitional requests (e.g. initial Rolldown maps to Idle) keep the
+        # original second request so their animation timing is unchanged.
+        if not (self.animState in ('Idle', 'TiedUp') and self.prop.sailFSM and
+                self.prop.currAnim == self.animState and self.prop.sailFSM.state == self.animState):
+            self.setAnimState(self.animState)
     
     def projectileWeaponHit(self, skillId, ammoSkillId, skillResult, targetEffects, pos, normal, codes, attacker):
         self.prop.projectileWeaponHit(skillId, ammoSkillId, skillResult, targetEffects, pos, normal, codes, attacker)

@@ -1,4 +1,5 @@
 import random
+from functools import lru_cache
 from direct.interval.IntervalGlobal import *
 from direct.distributed.ClockDelta import *
 from direct.gui.DirectGui import *
@@ -19,6 +20,90 @@ from pirates.shipparts import SailDNA
 from pirates.uberdog.UberDogGlobals import InventoryType
 from pirates.shipparts import ShipPart
 from pirates.shipparts import SplattableObject
+
+
+@lru_cache(maxsize=None)
+def _getSailCollisionTemplate(fileName):
+    return loader.loadModelCopy(fileName)
+
+
+@lru_cache(maxsize=32)
+def _getSailModelTemplate(fileName, baseTeam, posIndex):
+    """Return detached, faction-filtered model data for Actor to copy."""
+    template = loader.loadModelCopy(fileName)
+    template.findAllMatches('**/+ModelNode').detach()
+    sailNodePrefix = 'sail_%d' % posIndex
+    if baseTeam == PiratesGlobals.PLAYER_TEAM:
+        template.findAllMatches('**/%s_b_high' % sailNodePrefix).detach()
+        template.findAllMatches('**/%s_c_high' % sailNodePrefix).detach()
+    elif baseTeam == PiratesGlobals.NAVY_TEAM:
+        template.findAllMatches('**/%s_a_high' % sailNodePrefix).detach()
+        template.findAllMatches('**/%s_c_high' % sailNodePrefix).detach()
+    elif baseTeam == PiratesGlobals.TRADING_CO_TEAM:
+        template.findAllMatches('**/%s_a_high' % sailNodePrefix).detach()
+        template.findAllMatches('**/%s_b_high' % sailNodePrefix).detach()
+    return template
+
+
+def _loadSailActorModel(actor, fileName, baseTeam, posIndex):
+    # Copy the detached template once per sail, then let Actor bind that copy.
+    # The cached root stays detached and never receives animation/damage state.
+    model = _getSailModelTemplate(fileName, baseTeam, posIndex).copyTo(NodePath())
+    actor.loadModel(model, copy=False)
+
+
+def _sailAnimations(filePrefix, posIndex):
+    anims = {anim: filePrefix + suffix + '_new' for anim, suffix in SailDNA.DefaultAnimDict}
+    for i in range(posIndex + 2):
+        animName = 'break%sA' % i
+        anims[animName] = filePrefix + animName + '_new'
+    return anims
+
+
+@lru_cache(maxsize=None)
+def _getSailAnimBundle(fileName):
+    model = loader.loadModel(fileName, loaderOptions=Actor.Actor.animLoaderOptions, okMissing=True)
+    if model and (isinstance(model.node(), AnimBundleNode) or model.find('**/+AnimBundleNode')):
+        return model
+    # Some authored sail positions have no corresponding break animation.
+    # Keep the original lazy filename fallback for those cases.
+    return fileName
+
+
+@lru_cache(maxsize=None)
+def _getPreparedSailActor(filePrefix, fileSuffix, baseTeam, posIndex):
+    actor = Actor.Actor()
+    _loadSailActorModel(actor, filePrefix + fileSuffix + '_h', baseTeam, posIndex)
+    if not actor.find('**/+Character'):
+        actor.cleanup()
+        raise IOError('missing sail character %s%s' % (filePrefix, fileSuffix))
+    anims = {name: _getSailAnimBundle(path)
+             for name, path in _sailAnimations(filePrefix, posIndex).items()}
+    actor.loadAnims(anims)
+    actor.makeSubpart('mast', ['def_mast_base', 'def_mast_0', 'def_mast_1'], [])
+    actor.setSubpartsComplete(True)
+    actor.flattenStrong()
+    geom = actor.find('**/+GeomNode')
+    geom.setTransparency(1)
+    geom.flattenStrong()
+    geom.node().setPreserved(True)
+    # No live animation controls, textures, damage, tags or FSMs on this
+    # detached Actor. copyActor makes a new Character and GeomNode.
+    return actor
+
+
+def warmSailTemplate(filePrefix, fileSuffix, baseTeam, posIndex):
+    _getPreparedSailActor(filePrefix, fileSuffix, baseTeam, posIndex)
+    _getSailCollisionTemplate(filePrefix + 'zero_coll_' + fileSuffix)
+
+
+def clearSailTemplates():
+    _getPreparedSailActor.cache_clear()
+    _getSailAnimBundle.cache_clear()
+    _getSailModelTemplate.cache_clear()
+    _getSailCollisionTemplate.cache_clear()
+
+
 NavySailDict = {
     0: [
         2,
@@ -67,8 +152,7 @@ class Sail(NodePath, ShipPart.ShipPart):
         self.holeLocations = []
         self.sailTexture = None
         self.logoTexture = None
-        if not self.sailTearSfx:
-            self.sailTearSfx = (loader.loadSfx('audio/x_impact_sail.mp3'),)
+        self.sailTearSfx = None
         
         if not self.logoCard:
             Sail.setupTextures()
@@ -84,10 +168,7 @@ class Sail(NodePath, ShipPart.ShipPart):
         if self.cr:
             base.textureFlattenMgr.clearSail(self)
         
-        for i in self.sailTearSfx:
-            i = None
-        
-        del self.sailTearSfx
+        self.sailTearSfx = None
         if hasattr(self, 'sailFSM'):
             if self.sailFSM:
                 self.sailFSM.cleanup()
@@ -171,38 +252,11 @@ class Sail(NodePath, ShipPart.ShipPart):
             fileSuffix = 'sail_' + str(self.dna.posIndex)
         filePrefix = self.currPrefix
         self.sailActor = Actor.Actor()
-        for anim in SailDNA.DefaultAnimDict:
-            self.SailAnimDict[anim[0]] = filePrefix + anim[1] + '_new'
-        
-        for i in range(self.dna.posIndex + 2):
-            animName = 'break' + str(i) + 'A'
-            self.SailAnimDict[animName] = filePrefix + animName + '_new'
-        
-        self.sailActor.loadModel(filePrefix + fileSuffix + '_h')
-        self.sailActor.loadAnims(self.SailAnimDict)
-        sailNodePrefix = 'sail_%d' % self.dna.posIndex
-        self.sailActor.makeSubpart('mast', [
-            'def_mast_base',
-            'def_mast_0',
-            'def_mast_1'], [])
-        self.sailActor.setSubpartsComplete(True)
-        self.sailActor.findAllMatches('**/+ModelNode').detach()
-        if self.dna.baseTeam == PiratesGlobals.PLAYER_TEAM:
-            self.sailActor.findAllMatches('**/%s_b_high' % sailNodePrefix).detach()
-            self.sailActor.findAllMatches('**/%s_c_high' % sailNodePrefix).detach()
-        elif self.dna.baseTeam == PiratesGlobals.NAVY_TEAM:
-            self.sailActor.findAllMatches('**/%s_a_high' % sailNodePrefix).detach()
-            self.sailActor.findAllMatches('**/%s_c_high' % sailNodePrefix).detach()
-        elif self.dna.baseTeam == PiratesGlobals.TRADING_CO_TEAM:
-            self.sailActor.findAllMatches('**/%s_a_high' % sailNodePrefix).detach()
-            self.sailActor.findAllMatches('**/%s_b_high' % sailNodePrefix).detach()
-        
-        self.sailActor.flattenStrong()
+        self.SailAnimDict = _sailAnimations(filePrefix, self.dna.posIndex)
+        template = _getPreparedSailActor(filePrefix, fileSuffix, self.dna.baseTeam, self.dna.posIndex)
+        self.sailActor.copyActor(template, 1)
         self.character = self.sailActor.find('**/+Character')
         self.sailGeom = self.sailActor.find('**/+GeomNode')
-        self.sailGeom.setTransparency(1)
-        self.sailGeom.flattenStrong()
-        self.sailGeom.node().setPreserved(True)
         if self.dna.baseTeam == PiratesGlobals.NAVY_TEAM:
             self.addNavyColors(random.choice(NavySailDict))
         
@@ -211,10 +265,10 @@ class Sail(NodePath, ShipPart.ShipPart):
         self.sailFSM.parentDoId = self.doId
         if self.currAnim:
             self.setAnimState(self.currAnim)
-        
+
         if config.GetBool('enable-sail-colls-in-port', 0):
             self.enableCollisions()
-        
+
         self.loaded = True
         self.sailGeom.setTexture(self.holeLayer, self.blankTex)
 
@@ -291,14 +345,20 @@ class Sail(NodePath, ShipPart.ShipPart):
             return
         if self.isEmpty() or not self.prop:
             return
+        if not config.GetBool('enable-sail-colls-in-port', 0) and self.sailFSM:
+            if self.sailFSM.state in ('TiedUp', 'Falling', 'Dead', 'Rolldown', 'Rollup'):
+                # These states would immediately discard the new colliders.
+                # Exit/enter transitions enable them when appropriate.
+                return
         if self.dna.sailType == ShipGlobals.FLAG:
             fileSuffix = 'flag'
         else:
             fileSuffix = 'sail_' + str(self.dna.posIndex)
         filePrefix = self.currPrefix
-        # loadModelCopy, not loadModel: the pooled node must not be
-        # reparented, or the next sail steals this sail's collisions
-        self.collisions = loader.loadModelCopy(filePrefix + 'zero_coll_' + fileSuffix)
+        # Leave the template detached. Tags, masks and collision parenting
+        # belong to the copy made for this sail.
+        template = _getSailCollisionTemplate(filePrefix + 'zero_coll_' + fileSuffix)
+        self.collisions = NodePath(template.node().copySubgraph())
         self.collisions.reparentTo(self.propCollisions)
         self.coll = self.collisions.findAllMatches('**/collision*')
         for c in self.coll:
@@ -310,15 +370,13 @@ class Sail(NodePath, ShipPart.ShipPart):
             self.addTargetableCollision(c)
 
         self.setTargetBitmask(1)
-        if not config.GetBool('enable-sail-colls-in-port', 0):
-            if self.sailFSM:
-                if self.sailFSM.state == 'TiedUp' or self.sailFSM.state == 'Falling' or self.sailFSM.state == 'Dead' or self.sailFSM.state == 'Rolldown' or self.sailFSM.state == 'Rollup':
-                    self.disableCollisions()
     
     def unloadCollisions(self):
         if self.collisions:
             self.collisions.removeNode()
             self.collisions = None
+            self.coll = None
+        self.clearTargetableCollisions()
 
     def getPrefix(self, mastType):
         filePrefix = MastDNA.MastDict.get(mastType)
@@ -451,6 +509,8 @@ class Sail(NodePath, ShipPart.ShipPart):
                 self.projNode.setProjector(holeLocation)
                 self.projNode.setTexcoordName('sailHole-%s-%s' % (self.dna.posIndex, holeCount))
                 self.projNode.recompute()
+                if self.sailTearSfx is None:
+                    self.sailTearSfx = (loader.loadSfx('audio/x_impact_sail.mp3'),)
                 sfx = random.choice(self.sailTearSfx)
                 base.playSfx(sfx, node = self.sailGeom, cutoff = 2000)
                 del t
@@ -622,11 +682,10 @@ class SailFSM(FSM.FSM):
         self.sailIval = None
         self.oldBound = None
         self.billowAmount = 0
-        if not self.sailUnfoldSfx:
-            self.sailUnfoldSfx = loader.loadSfx('audio/sfx_ship_sails-unfurl.mp3')
-        
-        if not self.sailFoldSfx:
-            self.sailFoldSfx = loader.loadSfx('audio/sfx_ship_sails-furl.mp3')
+        # Most sails enter Idle or TiedUp when they generate. Only create
+        # a positional sound instance if this sail actually folds/unfolds.
+        self.sailUnfoldSfx = None
+        self.sailFoldSfx = None
 
     def cleanup(self):
         FSM.FSM.cleanup(self)
@@ -688,6 +747,8 @@ class SailFSM(FSM.FSM):
             self.sailIval.pause()
             self.sailIval = None
 
+        if self.sailFoldSfx is None:
+            self.sailFoldSfx = loader.loadSfx('audio/sfx_ship_sails-furl.mp3')
         self.sailIval = ActorInterval(self.sail.sailActor, 'Rolldown', playRate = 2.0, startFrame = 80, endFrame = 0)
         self.ival = Sequence(Func(base.playSfx, self.sailFoldSfx, node = self.sail.sailGeom, cutoff = 1000), self.sailIval, Func(self.demand, 'TiedUp'))
         self.ival.start()
@@ -721,6 +782,8 @@ class SailFSM(FSM.FSM):
             self.sailIval.pause()
             self.sailIval = None
 
+        if self.sailUnfoldSfx is None:
+            self.sailUnfoldSfx = loader.loadSfx('audio/sfx_ship_sails-unfurl.mp3')
         self.sailIval = ActorInterval(self.sail.sailActor, 'Rolldown', playRate = 1.5, startFrame = 0, endFrame = 80)
         self.ival = Sequence(Func(base.playSfx, self.sailUnfoldSfx, node = self.sail.sailGeom, cutoff = 1000), self.sailIval, Func(self.demand, 'Idle'))
         self.ival.start()

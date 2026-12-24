@@ -81,7 +81,7 @@ class DistributedPCCannon(DistributedWeapon.DistributedWeapon):
         self.aimAITrack = None
         self.headingNode = NodePath('dummy')
         OTPRender.renderReflection(False, self, 'p_cannon', None)
-        self.emptySound = base.loader.loadSfx('audio/outofammo.mp3')
+        self.emptySound = None
         self.fireSubframeCall = None
         self.__invRequest = None
 
@@ -406,6 +406,8 @@ class DistributedPCCannon(DistributedWeapon.DistributedWeapon):
             base.localAvatar.skillDiary.startRecharging(self.skillId, 0)
             self.startReload()
         else:
+            if self.emptySound is None:
+                self.emptySound = base.loader.loadSfx('audio/outofammo.mp3')
             base.playSfx(self.emptySound)
         for i in range(len(localAvatar.guiMgr.combatTray.skillTray.traySkillMap)):
             if localAvatar.guiMgr.combatTray.skillTray.traySkillMap[i] == self.getAmmoSkillId():
