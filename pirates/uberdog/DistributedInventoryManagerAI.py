@@ -8,6 +8,8 @@ from otp.ai.MagicWordGlobal import *
 from pirates.uberdog.UberDogGlobals import InventoryId, InventoryType, InventoryCategory
 from pirates.uberdog.DistributedInventoryBase import DistributedInventoryBase
 
+_NO_OWNER = object()
+
 
 class InventoryOperationFSM(FSM):
     """
@@ -207,6 +209,8 @@ class DistributedInventoryManagerAI(DistributedObjectGlobalAI):
         DistributedObjectGlobalAI.__init__(self, air)
         self.avatar2fsm = {}
         self.inventories = {}
+        self.inventoriesByOwner = {}
+        self.inventoryOwnerIds = {}
 
     def announceGenerate(self):
         DistributedObjectGlobalAI.announceGenerate(self)
@@ -243,11 +247,44 @@ class DistributedInventoryManagerAI(DistributedObjectGlobalAI):
             self.notify.debug('Tried to add an already existing inventory %d!' % inventory.doId)
             return
         self.inventories[inventory.doId] = inventory
+        try:
+            ownerId = inventory.getOwnerId()
+        except Exception:
+            ownerId = None
+        if ownerId is not None:
+            self.inventoryOwnerIds[inventory.doId] = ownerId
+            self.inventoriesByOwner.setdefault(ownerId, []).append(inventory.doId)
+
+    def _unindexInventory(self, inventoryId):
+        ownerId = self.inventoryOwnerIds.pop(inventoryId, _NO_OWNER)
+        if ownerId is not _NO_OWNER:
+            ids = self.inventoriesByOwner.get(ownerId, [])
+            if inventoryId in ids:
+                ids.remove(inventoryId)
+            if not ids:
+                self.inventoriesByOwner.pop(ownerId, None)
+
+    def updateInventoryOwner(self, inventory, oldOwnerId=None):
+        if inventory is None or self.inventories.get(inventory.doId) is not inventory:
+            return
+        self._unindexInventory(inventory.doId)
+        try:
+            ownerId = inventory.getOwnerId()
+        except Exception:
+            ownerId = None
+        if ownerId is None:
+            return
+        self.inventoryOwnerIds[inventory.doId] = ownerId
+        ids = self.inventoriesByOwner.setdefault(ownerId, [])
+        ids.append(inventory.doId)
+        if len(ids) > 1:
+            order = {doId: i for i, doId in enumerate(self.inventories)}
+            ids.sort(key=order.get)
 
     def removeInventory(self, inventory):
         if inventory is None:
             return
-        if not self.hasInventory(inventory.doId):
+        if self.inventories.get(inventory.doId) is not inventory:
             self.notify.debug('Tried to remove a non-existant inventory %d!' % inventory.doId)
             return
         try:
@@ -255,14 +292,46 @@ class DistributedInventoryManagerAI(DistributedObjectGlobalAI):
         except Exception:
             self.notify.exception('Failed to delete inventory %d' % inventory.doId)
         self.inventories.pop(inventory.doId, None)
+        self._unindexInventory(inventory.doId)
 
     def getInventory(self, avatarId):
-        for inventory in list(self.inventories.values()):
+        if avatarId is None:
+            for inventory in list(self.inventories.values()):
+                try:
+                    if inventory.getOwnerId() is None:
+                        return inventory
+                except Exception:
+                    continue
+            return None
+        ids = self.inventoriesByOwner.get(avatarId)
+        if ids is None:
+            return None
+        for doId in list(ids):
+            inventory = self.inventories.get(doId)
             try:
-                if inventory.getOwnerId() == avatarId:
+                valid = inventory is not None and inventory.getOwnerId() == avatarId
+            except Exception:
+                valid = False
+            if valid:
+                return inventory
+            if doId in ids:
+                ids.remove(doId)
+            if self.inventoryOwnerIds.get(doId, _NO_OWNER) == avatarId:
+                self.inventoryOwnerIds.pop(doId, None)
+        if not ids:
+            self.inventoriesByOwner.pop(avatarId, None)
+        return None
+
+    def getInventoryById(self, inventoryId, ownerId=None):
+        inventory = self.inventories.get(inventoryId)
+        if inventory is not None:
+            try:
+                if ownerId is None or inventory.getOwnerId() == ownerId:
                     return inventory
             except Exception:
-                continue
+                pass
+        if ownerId is not None:
+            return self.getInventory(ownerId)
         return None
 
     def sendGetInventory(self, avatarId, callback):
