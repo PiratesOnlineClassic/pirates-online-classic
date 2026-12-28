@@ -55,6 +55,48 @@ def makeArea():
 
 class AnimCycleTests(unittest.TestCase):
 
+    def makePadresIsland(self, islandLowLod=None):
+        island = DistributedIsland.__new__(DistributedIsland)
+        island.uniqueId = '1142018473.22dxschafe'
+        island.geom = NodePath('island-geom')
+        island.islandLowLod = islandLowLod
+        island.volcanoEffect = NodePath('volcano-effect')
+        island.startPadresBasicEffects = Mock()
+        island.startPadresAdvancedEffects = Mock()
+        island.stopPadresAdvancedEffects = Mock()
+        return island
+
+    def test_padres_incoming_teleport_skips_missing_far_parent_then_uses_near_parent(self):
+        island = self.makePadresIsland()
+
+        DistributedIsland.updateCustomEffects(island, 3)
+        self.assertTrue(island.volcanoEffect.getParent().isEmpty())
+
+        DistributedIsland.updateCustomEffects(island, 0)
+
+        self.assertEqual(island.volcanoEffect.getParent(), island.geom)
+        self.assertEqual(island.volcanoEffect.getPos(), Vec3(-40, 75, 600))
+        island.startPadresAdvancedEffects.assert_called_once_with()
+        island.stopPadresAdvancedEffects.assert_called_once_with()
+
+    def test_padres_far_effect_uses_loaded_low_lod_and_ignores_empty_parent(self):
+        lowLod = NodePath('island-low-lod')
+        island = self.makePadresIsland(lowLod)
+
+        DistributedIsland.updateCustomEffects(island, 0)
+        self.assertEqual(island.volcanoEffect.getParent(), island.geom)
+
+        DistributedIsland.updateCustomEffects(island, 3)
+
+        self.assertEqual(island.volcanoEffect.getParent(), lowLod)
+        self.assertEqual(island.volcanoEffect.getPos(), Vec3(-40, 75, 600))
+        island.stopPadresAdvancedEffects.assert_called_once_with()
+
+        island.islandLowLod = NodePath()
+        DistributedIsland.updateCustomEffects(island, 3)
+
+        self.assertEqual(island.volcanoEffect.getParent(), lowLod)
+
     def test_island_teleport_through_level_three_skips_low_lod_load(self):
         island = DistributedIsland.__new__(DistributedIsland)
         island._zoneLevelTransitionTarget = 0

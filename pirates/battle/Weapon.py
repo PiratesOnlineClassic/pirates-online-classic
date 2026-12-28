@@ -137,6 +137,9 @@ class Weapon(NodePath):
         pass
 
     def playSkillSfx(self, skillId, node, startTime = 0):
+        if self.isEmpty():
+            return
+
         if self.getName() not in ['sword', 'pistol', 'daggers', 'grenade']:
             return
         
