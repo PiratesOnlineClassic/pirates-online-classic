@@ -315,10 +315,10 @@ class SkillPointTests(unittest.TestCase):
             with self.subTest(rank=rank):
                 quantity = rank + 1 if rank else 0
                 player = makePlayer(stacks={InventoryType.CutlassEndurance: quantity}, maxHp=200)
-                self.assertEqual(player.getMaxHp(), 200 + rank * 25)
+                self.assertEqual(player.getTotalMaxHp(), 200 + rank * 25)
                 player.setMaxHp(300)
                 self.assertEqual(player.getBaseMaxHp(), 300)
-                self.assertEqual(player.getMaxHp(), 300 + rank * 25)
+                self.assertEqual(player.getTotalMaxHp(), 300 + rank * 25)
 
     def test_cutlass_endurance_refresh_updates_limit_and_clamps_respec(self):
         player = makePlayer(stacks={InventoryType.CutlassEndurance: 3}, hp=260, maxHp=200)
@@ -335,7 +335,7 @@ class SkillPointTests(unittest.TestCase):
     def test_spending_endurance_refreshes_max_hp(self):
         player = makePlayer(stacks={InventoryType.UnspentCutlass: 1, InventoryType.CutlassEndurance: 2}, maxHp=200)
         player.spendSkillPoint(InventoryType.CutlassEndurance)
-        self.assertEqual(player.getMaxHp(), 250)
+        self.assertEqual(player.getTotalMaxHp(), 250)
         self.assertEqual(player.inventory.stackLimits[InventoryType.Hp], 250)
 
     def test_freebooter_skill_spend_limit(self):

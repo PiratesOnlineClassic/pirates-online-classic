@@ -549,7 +549,7 @@ class SiegeManagerAI(DistributedObjectAI, SiegeManagerBase):
         if not avatar:
             return Task.done
 
-        avatar.b_setHp(avatar.getMaxHp())
+        avatar.b_setHp(avatar.getTotalMaxHp() if hasattr(avatar, 'getTotalMaxHp') else avatar.getMaxHp())
         avatar.b_setMojo(avatar.getMaxMojo())
         self.addInvulnerability(avatar)
         return Task.done

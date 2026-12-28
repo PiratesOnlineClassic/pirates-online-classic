@@ -947,7 +947,7 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
             self.avatar.kickPosHprBroadcast()
 
         # reset the avatar's mojo and health
-        self.avatar.b_setHp(self.avatar.getMaxHp())
+        self.avatar.b_setHp(self.avatar.getTotalMaxHp() if hasattr(self.avatar, 'getTotalMaxHp') else self.avatar.getMaxHp())
         self.avatar.b_setMojo(self.avatar.getMaxMojo())
 
     def enterDeath(self, *args, **kwargs):

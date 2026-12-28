@@ -20,7 +20,8 @@ class HpAtLeast(QuestPrereq):
         QuestPrereq.__init__(self, minHp = minHp)
 
     def avIsReady(self, av):
-        return av.getMaxHp() >= self.minHp
+        maxHp = av.getTotalMaxHp() if hasattr(av, 'getTotalMaxHp') else av.getMaxHp()
+        return maxHp >= self.minHp
 
 
 class SwiftnessAtLeast(QuestPrereq):

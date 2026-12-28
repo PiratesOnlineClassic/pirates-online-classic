@@ -151,7 +151,8 @@ class DistributedPirateBandManagerAI(DistributedObjectAI):
         if isinstance(hp, (list, tuple)):
             hp = hp[0]
 
-        return (max(0, hp), max(0, avatar.getMaxHp()))
+        maxHp = avatar.getTotalMaxHp() if hasattr(avatar, 'getTotalMaxHp') else avatar.getMaxHp()
+        return (max(0, hp), max(0, maxHp))
 
     def createBand(self):
         bandId = self.nextBandId
