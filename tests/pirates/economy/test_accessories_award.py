@@ -102,6 +102,26 @@ class AccessoriesTests(unittest.TestCase):
         self.wire.ai.getTattoos(5, results.append)
         self.assertEqual(results, [True, [12], True, True, []])
 
+    def test_jewelry_add_is_idempotent_and_keeps_the_capacity_limit(self):
+        results = []
+        self.wire.ai.addJewelry(5, 12, callback=results.append)
+        self.wire.ai.addJewelry(5, 12, callback=results.append)
+        jewelry = []
+        self.wire.ai.getJewelry(5, jewelry.extend)
+        self.assertEqual(results, [True, True])
+        self.assertEqual(jewelry, [12])
+
+        self.wire.ud.accessoriesDB.setWardrobe(6, {
+            'clothing': [],
+            'jewelry': list(range(AvatarAccessoriesManagerUD.MaxItems)),
+            'tattoos': [],
+        })
+        self.wire.ai.addJewelry(6, 1000, callback=results.append)
+        fullWardrobe = []
+        self.wire.ai.getJewelry(6, fullWardrobe.extend)
+        self.assertEqual(results[-1], False)
+        self.assertEqual(len(fullWardrobe), AvatarAccessoriesManagerUD.MaxItems)
+
     def test_pack_clothing(self):
         self.assertEqual(packClothing(300, 7) >> 8, 300)
         self.assertEqual(packClothing(300, 7) & 0xFF, 7)

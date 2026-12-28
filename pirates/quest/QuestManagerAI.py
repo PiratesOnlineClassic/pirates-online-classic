@@ -734,9 +734,9 @@ class QuestManagerAI(DirectObject):
 
         self.completingQuests.add(quest.doId)
         rewards = quest.getRewards()
-        asyncRewards = [reward for reward in rewards if isinstance(reward, (TreasureMapReward, ClothingQuestReward, TattooQuestReward))]
+        asyncRewards = [reward for reward in rewards if isinstance(reward, (TreasureMapReward, ClothingQuestReward, TattooQuestReward, JewelryQuestReward))]
         mapRewards = [reward for reward in asyncRewards if isinstance(reward, TreasureMapReward)]
-        otherRewards = ([reward for reward in rewards if not isinstance(reward, (TreasureMapReward, ClothingQuestReward, TattooQuestReward))]
+        otherRewards = ([reward for reward in rewards if not isinstance(reward, (TreasureMapReward, ClothingQuestReward, TattooQuestReward, JewelryQuestReward))]
                         if asyncRewards else rewards)
 
         def finish(success):
@@ -796,8 +796,8 @@ class QuestManagerAI(DirectObject):
 
         questDNA = quest.getQuestDNA()
         rewards = [reward for reward in quest.getRewards() if not isinstance(reward, TreasureMapReward)]
-        asyncRewards = [reward for reward in rewards if isinstance(reward, (ClothingQuestReward, TattooQuestReward))]
-        otherRewards = ([reward for reward in rewards if not isinstance(reward, (ClothingQuestReward, TattooQuestReward))]
+        asyncRewards = [reward for reward in rewards if isinstance(reward, (ClothingQuestReward, TattooQuestReward, JewelryQuestReward))]
+        otherRewards = ([reward for reward in rewards if not isinstance(reward, (ClothingQuestReward, TattooQuestReward, JewelryQuestReward))]
                         if asyncRewards else rewards)
         self.completingQuests.add(quest.doId)
 
