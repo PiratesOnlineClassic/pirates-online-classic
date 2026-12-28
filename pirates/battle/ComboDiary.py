@@ -60,9 +60,18 @@ class ComboDiary:
         else:
             val = self.verifyCombo(avId, skillId, timestamp)
             if not val:
-                return
+                return 0
             
         self.timers[avId].append((timestamp, skillId, damage))
+        return 1
+
+    def updateLastAttackDamage(self, avId, damage):
+        combo = self.timers.get(avId)
+        if not combo:
+            return
+
+        timestamp, skillId, _ = combo[-1]
+        combo[-1] = (timestamp, skillId, damage)
 
     def getCombo(self):
         totalCombo = 0
