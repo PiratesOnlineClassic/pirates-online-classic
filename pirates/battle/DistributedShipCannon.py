@@ -208,10 +208,12 @@ class DistributedShipCannon(DistributedPCCannon.DistributedPCCannon, Distributed
         self.prop.av = av
 
     def stopWeapon(self, av):
-        if av == base.localAvatar:
-            self.ship.hull[0].showSmoke()
-            self.ship.showMasts()
-            self.ship.listenForFloorEvents(1)
+        if av == base.localAvatar and base.localAvatar.cannon == self:
+            hull = self.ship.hull if self.ship else None
+            if hull and hull[0]:
+                hull[0].showSmoke()
+                self.ship.showMasts()
+                self.ship.listenForFloorEvents(1)
         
         DistributedPCCannon.DistributedPCCannon.stopWeapon(self, av)
 

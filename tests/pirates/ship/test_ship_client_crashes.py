@@ -94,6 +94,101 @@ class ShipBoardingMovieTests(unittest.TestCase):
         self.avatar.gameFSM.request.assert_not_called()
 
 
+class ShipCannonStopTests(unittest.TestCase):
+
+    def makeCannon(self, ship, avatar):
+        cannon = DistributedShipCannon.__new__(DistributedShipCannon)
+        NodePath.__init__(cannon, 'cannon')
+        cannon.ship = ship
+        cannon.pendingDoMovie = None
+        cannon.localAvatarUsingWeapon = 1
+        cannon.modeFSM = Mock()
+        cannon.prop = Mock()
+        cannon.setLocalAvatarUsingWeapon = Mock()
+        avatar.cannon = cannon
+        return cannon
+
+    def test_late_stop_after_ship_hull_unloads_still_cleans_up_cannon(self):
+        avatar = SimpleNamespace(doId=101, cannon=None, gameFSM=SimpleNamespace(
+            state='Cannon', defaultState='LandRoam'), b_setGameState=Mock(), startSmooth=Mock())
+        ship = SimpleNamespace(hull=None, showMasts=Mock(), listenForFloorEvents=Mock())
+        cannon = self.makeCannon(ship, avatar)
+        cr = SimpleNamespace(doId2do={avatar.doId: avatar})
+        cr.relatedObjectMgr = RelatedObjectMgr(cr)
+        self.addCleanup(cr.relatedObjectMgr.destroy)
+
+        with patch.object(builtins, 'base', SimpleNamespace(cr=cr, localAvatar=avatar)):
+            cannon.setMovie(WeaponGlobals.WEAPON_MOVIE_STOP, avatar.doId)
+
+        self.assertIsNone(avatar.cannon)
+        avatar.b_setGameState.assert_called_once_with('LandRoam')
+        avatar.startSmooth.assert_called_once_with()
+        cannon.modeFSM.request.assert_called_once_with('off')
+        cannon.setLocalAvatarUsingWeapon.assert_called_once_with(0)
+        cannon.prop.hNode.setHpr.assert_called_once_with(0, 0, 0)
+        cannon.prop.pivot.setHpr.assert_called_once_with(0, 0, 0)
+        ship.showMasts.assert_not_called()
+        ship.listenForFloorEvents.assert_not_called()
+
+    def test_local_stop_keeps_ship_visual_cleanup(self):
+        avatar = SimpleNamespace(doId=102, cannon=None, gameFSM=SimpleNamespace(
+            state='Cannon', defaultState='LandRoam'), b_setGameState=Mock(), startSmooth=Mock())
+        hull = SimpleNamespace(showSmoke=Mock())
+        ship = SimpleNamespace(hull=[hull], showMasts=Mock(), listenForFloorEvents=Mock())
+        cannon = self.makeCannon(ship, avatar)
+        cr = SimpleNamespace(doId2do={avatar.doId: avatar})
+        cr.relatedObjectMgr = RelatedObjectMgr(cr)
+        self.addCleanup(cr.relatedObjectMgr.destroy)
+
+        with patch.object(builtins, 'base', SimpleNamespace(cr=cr, localAvatar=avatar)):
+            cannon.setMovie(WeaponGlobals.WEAPON_MOVIE_STOP, avatar.doId)
+
+        hull.showSmoke.assert_called_once_with()
+        ship.showMasts.assert_called_once_with()
+        ship.listenForFloorEvents.assert_called_once_with(1)
+        cannon.setLocalAvatarUsingWeapon.assert_called_once_with(0)
+
+    def test_duplicate_stop_does_not_reenable_ship_floor_events(self):
+        avatar = SimpleNamespace(doId=103, cannon=None, gameFSM=SimpleNamespace(
+            state='LandRoam', defaultState='LandRoam'))
+        hull = SimpleNamespace(showSmoke=Mock())
+        ship = SimpleNamespace(hull=[hull], showMasts=Mock(), listenForFloorEvents=Mock())
+        cannon = self.makeCannon(ship, avatar)
+        avatar.cannon = None
+        cr = SimpleNamespace(doId2do={avatar.doId: avatar})
+        cr.relatedObjectMgr = RelatedObjectMgr(cr)
+        self.addCleanup(cr.relatedObjectMgr.destroy)
+
+        with patch.object(builtins, 'base', SimpleNamespace(cr=cr, localAvatar=avatar)):
+            cannon.setMovie(WeaponGlobals.WEAPON_MOVIE_STOP, avatar.doId)
+
+        hull.showSmoke.assert_not_called()
+        ship.showMasts.assert_not_called()
+        ship.listenForFloorEvents.assert_not_called()
+        cannon.setLocalAvatarUsingWeapon.assert_not_called()
+
+    def test_missing_ship_or_hull_prop_skips_visuals_but_still_stops(self):
+        for ship in (None,
+                     SimpleNamespace(hull=[], showMasts=Mock(), listenForFloorEvents=Mock()),
+                     SimpleNamespace(hull=[None], showMasts=Mock(), listenForFloorEvents=Mock())):
+            with self.subTest(ship=ship):
+                avatar = SimpleNamespace(doId=104, cannon=None, gameFSM=SimpleNamespace(
+                    state='Cannon', defaultState='LandRoam'), b_setGameState=Mock(), startSmooth=Mock())
+                cannon = self.makeCannon(ship, avatar)
+                cr = SimpleNamespace(doId2do={avatar.doId: avatar})
+                cr.relatedObjectMgr = RelatedObjectMgr(cr)
+                self.addCleanup(cr.relatedObjectMgr.destroy)
+
+                with patch.object(builtins, 'base', SimpleNamespace(cr=cr, localAvatar=avatar)):
+                    cannon.setMovie(WeaponGlobals.WEAPON_MOVIE_STOP, avatar.doId)
+
+                self.assertIsNone(avatar.cannon)
+                cannon.setLocalAvatarUsingWeapon.assert_called_once_with(0)
+                if ship:
+                    ship.showMasts.assert_not_called()
+                    ship.listenForFloorEvents.assert_not_called()
+
+
 class FlushedShipPartTests(unittest.TestCase):
     # A ship is deleted (and it's models cached) before it's parts leave, the cache
     # can then delete the models while a part is still receiving field updates.
