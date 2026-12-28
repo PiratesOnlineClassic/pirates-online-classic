@@ -1570,7 +1570,8 @@ def maxHp(maxHp):
 
     target = spellbook.getTarget()
     requestedMaxHp = maxHp
-    maxHp = max(0, maxHp - (target.getTotalMaxHp() if hasattr(target, 'getTotalMaxHp') else target.getMaxHp() - target.getMaxHp()))
+    if hasattr(target, 'getTotalMaxHp'):
+        maxHp = max(0, maxHp - (target.getTotalMaxHp() - target.getMaxHp()))
     target.b_setMaxHp(maxHp)
     if hasattr(target, 'refreshCutlassEnduranceMaxHp'):
         target.refreshCutlassEnduranceMaxHp()
