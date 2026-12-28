@@ -55,6 +55,13 @@ class BattleNPCGameFSM(BattleAvatarGameFSM.BattleAvatarGameFSM):
         self.demand('LandRoam')
 
     def enterDeath(self, extraArgs=[]):
+        if self.av.curAttackAnim:
+            self.av.curAttackAnim.pause()
+            self.av.curAttackAnim = None
+        if self.av.ouchAnim:
+            self.av.ouchAnim.pause()
+            self.av.ouchAnim = None
+
         BattleAvatarGameFSM.BattleAvatarGameFSM.enterDeath(self)
         messenger.send(self.av.uniqueName(PiratesGlobals.AVATAR_DEATH_MSG))
 

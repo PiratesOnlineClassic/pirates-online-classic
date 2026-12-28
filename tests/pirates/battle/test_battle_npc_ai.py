@@ -182,13 +182,15 @@ class BattleNPCGameFSMAITests(unittest.TestCase):
     def makeFSM(self, attackers=()):
         fsm = BattleNPCGameFSMAI.__new__(BattleNPCGameFSMAI)
         avatar = SimpleNamespace(doId=1000, currentTarget=None, isTargetValid=lambda target: bool(target and target.alive),
-            getSkillEffectIds=lambda: [])
+            getSkillEffectIds=lambda: [], getHp=lambda: [100, False])
         avatar.currentWeaponId = 0
         avatar.b_setCurrentTarget = Mock()
         avatar.getSpawnNode = Mock(return_value=None)
         avatar.uniqueName = lambda name: '%s-1000' % name
         fsm.avatar = avatar
         fsm.air = SimpleNamespace(doId2do={}, targetMgr=Mock(), battleMgr=Mock())
+        fsm.state = 'Battle'
+        fsm.getCurrentOrNextState = lambda: fsm.state
         fsm.air.targetMgr.getAttackers.return_value = list(attackers)
         fsm.demand = Mock()
         fsm.ignore = Mock()
@@ -363,11 +365,14 @@ class EnemySkillSelectionTests(unittest.TestCase):
         fsm = fsmClass.__new__(fsmClass)
         target = SimpleNamespace(doId=42, alive=True)
         avatar = SimpleNamespace(doId=1000, currentTarget=target, avatarType=avatarType, currentWeaponId=weaponId,
-            isTargetValid=lambda target: bool(target and target.alive), getSkillEffectIds=lambda: [])
+            isTargetValid=lambda target: bool(target and target.alive), getSkillEffectIds=lambda: [],
+            getHp=lambda: [100, False])
         avatar.useTargetedSkill = Mock()
         avatar.getPos = Mock(return_value=(0, 0, 0))
         fsm.avatar = avatar
         fsm.air = SimpleNamespace(doId2do={}, targetMgr=Mock(), battleMgr=Mock())
+        fsm.state = 'Battle'
+        fsm.getCurrentOrNextState = lambda: fsm.state
         fsm.air.battleMgr.getTargetInRange.return_value = True
         fsm.demand = Mock()
         return fsm
@@ -716,6 +721,9 @@ class BattleRangeCoordinatesTests(unittest.TestCase):
             if cell is not None:
                 self.reparentTo(cell)
 
+        def getHp(self):
+            return [100, False]
+
         def getParentObj(self):
             return self.area
 
@@ -780,6 +788,7 @@ class BattleRangeCoordinatesTests(unittest.TestCase):
         fsm = BattleNPCGameFSMAI.__new__(BattleNPCGameFSMAI)
         fsm.avatar = npc
         fsm.air = SimpleNamespace(battleMgr=BattleManagerAI.__new__(BattleManagerAI))
+        fsm.getCurrentOrNextState = lambda: 'Battle'
         longSkill, shortSkill = fsm.getUsableSkills()
         self.assertTrue(fsm.air.battleMgr.getTargetInRange(npc, target, longSkill, 0))
         self.assertFalse(fsm.air.battleMgr.getTargetInRange(npc, target, shortSkill, 0))
@@ -947,6 +956,7 @@ def makeCombatFSM(skills, effects=None, taunters=None):
     target = SimpleNamespace(doId=42, alive=True)
     avatar = SimpleNamespace(doId=1000, currentTarget=target, avatarType=AvatarTypes.Cadet, currentWeaponId=0,
         isTargetValid=lambda candidate: bool(candidate and candidate.alive),
+        getHp=lambda: [100, False],
         getSkillEffectIds=lambda: list(effects),
         getSkillEffectAttackers=lambda effectId: list(taunters or ()),
         getPos=lambda: (0, 0, 0), uniqueName=lambda name: '%s-1000' % name,
@@ -957,6 +967,8 @@ def makeCombatFSM(skills, effects=None, taunters=None):
     fsm = EnemyCombatFSM.__new__(EnemyCombatFSM)
     fsm.avatar = avatar
     fsm.air = SimpleNamespace(doId2do={42: target}, targetMgr=Mock(), battleMgr=Mock())
+    fsm.state = 'Battle'
+    fsm.getCurrentOrNextState = lambda: fsm.state
     fsm.air.battleMgr.getTargetInRange.return_value = True
     fsm.attunedTargetIds = []
     fsm.getUsableSkills = lambda: list(skills)
@@ -972,6 +984,17 @@ def attack(fsm):
 
 
 class EnemyAttackPacingTests(unittest.TestCase):
+    def test_a_defeated_or_noncombat_enemy_cannot_begin_an_attack(self):
+        for state, hp in (('Death', 0), ('Battle', 0), ('Death', 100)):
+            with self.subTest(state=state, hp=hp):
+                fsm = makeCombatFSM([InventoryType.CutlassSlash])
+                fsm.state = state
+                fsm.avatar.getHp = lambda hp=hp: [hp, False]
+                task = SimpleNamespace(again='again', done='done', setDelay=Mock())
+
+                self.assertEqual(fsm._chooseNextAttack(task), task.done)
+                fsm.avatar.useTargetedSkill.assert_not_called()
+
     def test_attacks_are_two_to_four_seconds_apart_however_long_their_effect_lasts(self):
         fsm = makeCombatFSM([])
         self.assertGreater(WeaponGlobals.getAttackDuration(InventoryType.DollCurse), 30)
@@ -1229,6 +1252,8 @@ class EnemyFightScenarioTests(unittest.TestCase):
         for name in ('d_setGameState', 'kickPosHprBroadcast', 'startLookAt', 'stopLookAt', 'd_setChat',
                 'b_setCurrentWeapon', 'b_setAnimSet', 'b_setHp', 'b_setMojo'):
             setattr(npc, name, Mock())
+
+        npc.getHp = lambda: [100, False]
 
         for name in ('getTauntPhrase', 'getBreakCombatPhrase', 'getMaxHp', 'getMaxMojo'):
             setattr(npc, name, Mock(return_value=0))
