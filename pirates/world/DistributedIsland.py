@@ -1243,6 +1243,7 @@ class DistributedIsland(DistributedGameArea.DistributedGameArea, DistributedCart
             if level == 0:
                 self.startPadresBasicEffects()
                 self.startPadresAdvancedEffects()
+                self.adjustPadresEffectsParentAndPos(self.geom, Vec3(-40, 75, 600))
             elif level == 1:
                 self.startPadresBasicEffects()
                 self.startPadresAdvancedEffects()
@@ -1323,7 +1324,7 @@ class DistributedIsland(DistributedGameArea.DistributedGameArea, DistributedCart
         self.stopLavaFlow()
 
     def adjustPadresEffectsParentAndPos(self, parent, pos):
-        if self.volcanoEffect:
+        if self.volcanoEffect and parent and not parent.isEmpty():
             self.volcanoEffect.reparentTo(parent)
             self.volcanoEffect.setPos(pos)
 
