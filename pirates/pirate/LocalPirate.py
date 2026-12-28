@@ -445,8 +445,7 @@ class LocalPirate(DistributedPlayerPirate, LocalAvatar):
         for teleportTokenId in range(InventoryType.begin_TeleportToken, InventoryType.end_TeleportToken):
             self.accept('inventoryQuantity-%s-%s' % (self.getInventoryId(), teleportTokenId), self.guiMgr.mapPage.updateTeleportIsland, extraArgs=[teleportTokenId])
 
-        for repCategory in ReputationGlobals.getReputationCategories():
-            self.accept('inventoryAccumulator-%s-%s' % (self.getInventoryId(), repCategory), self.updateReputation, extraArgs=[repCategory])
+        self.acceptReputationUpdates()
 
         for unCat in ReputationGlobals.getUnspentCategories():
             self.accept('inventoryQuantity-%s-%s' % (self.getInventoryId(), unCat), self.guiMgr.updateUnspent, extraArgs=[unCat])
@@ -529,7 +528,12 @@ class LocalPirate(DistributedPlayerPirate, LocalAvatar):
     def initInventoryGui(self, inventory):
         gold = inventory.getGoldInPocket()
         self.setMoney(gold)
+        self.guiMgr.updateReputation(InventoryType.OverallRep, inventory.getReputation(InventoryType.OverallRep))
         self.refreshInventoryWeapons()
+
+    def acceptReputationUpdates(self):
+        for repCategory in ReputationGlobals.getReputationCategories() + (InventoryType.OverallRep,):
+            self.accept('inventoryAccumulator-%s-%s' % (self.getInventoryId(), repCategory), self.updateReputation, extraArgs=[repCategory])
 
     def refreshInventoryWeapons(self, args=None):
         self.equipBestWeapons()

@@ -132,8 +132,8 @@ def getTotalReputation(category, level, value = 0):
 
 
 def getTotalGlobalReputation(category, level, value = 0):
-    if level >= LevelCap:
-        return GlobalReputationAtLevel[LevelCap]
+    if level >= GlobalLevelCap:
+        return GlobalReputationAtLevel[GlobalLevelCap]
     else:
         return GlobalReputationAtLevel[level] + value
 
