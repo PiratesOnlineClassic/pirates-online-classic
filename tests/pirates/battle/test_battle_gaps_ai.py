@@ -199,6 +199,65 @@ class PlayerTargetTests(BattleFixture):
 @unittest.skipUnless(HAVE_RESOURCES, 'the game resources are required')
 class SkillDiaryTests(BattleFixture):
 
+    def test_team_combo_uses_only_current_hit_and_bounded_bonus(self):
+        self.manager.getModifiedSkillEffects = Mock(side_effect=lambda *args: ([0, 0, 0, 0, 0], [-10, 0, 0, 0, 0]))
+        target = self.makeEnemy(doId=260)
+        attackers = [self.makePlayer(doId=360 + i, stacks={InventoryType.CutlassHack: 2}) for i in range(6)]
+        hit_damages = []
+
+        for attacker in attackers:
+            previous_hp = target.hp
+            self.hit(attacker, target)
+            hit_damages.append(previous_hp - target.hp)
+
+        self.assertEqual(hit_damages, [10, 11, 12, 10, 14, 10])
+
+    def test_npc_team_combo_uses_only_current_hit_and_bounded_bonus(self):
+        self.manager.getModifiedSkillEffects = Mock(side_effect=lambda *args: ([0, 0, 0, 0, 0], [-10, 0, 0, 0, 0]))
+        target = self.makePlayer(doId=270)
+        attackers = [self.makeEnemy(doId=370 + i) for i in range(6)]
+        for attacker in attackers:
+            attacker.currentWeaponId = InventoryType.CutlassWeaponL1
+            attacker.isWeaponDrawn = True
+        hit_damages = []
+
+        for attacker in attackers:
+            previous_hp = target.hp
+            self.hit(attacker, target)
+            hit_damages.append(previous_hp - target.hp)
+
+        self.assertEqual(hit_damages, [10, 11, 12, 10, 14, 10])
+
+    def test_expired_team_combo_does_not_apply_stale_bonus(self):
+        self.manager.getModifiedSkillEffects = Mock(side_effect=lambda *args: ([0, 0, 0, 0, 0], [-10, 0, 0, 0, 0]))
+        target = self.makeEnemy(doId=280)
+        attackers = [self.makePlayer(doId=380 + i, stacks={InventoryType.CutlassHack: 2}) for i in range(3)]
+
+        self.hit(attackers[0], target)
+        self.hit(attackers[1], target)
+        self.now += 10
+        previous_hp = target.hp
+        self.hit(attackers[2], target)
+
+        self.assertEqual(previous_hp - target.hp, 10)
+        self.assertEqual(target.comboDiary.getCombo(), (1, -10, 1))
+
+    def test_team_combo_damage_does_not_reapply_previous_hits(self):
+        self.manager.getModifiedSkillEffects = Mock(side_effect=lambda *args: ([0, 0, 0, 0, 0], [-10, 0, 0, 0, 0]))
+
+        with patch.object(WeaponGlobals, 'getComboBonus', return_value=0):
+            for attacker_count in (1, 2, 3, 6):
+                with self.subTest(attacker_count=attacker_count):
+                    target = self.makeEnemy(doId=200 + attacker_count)
+                    attackers = [self.makePlayer(doId=300 + attacker_count * 10 + i,
+                        stacks={InventoryType.CutlassHack: 2}) for i in range(attacker_count)]
+                    starting_hp = target.hp
+
+                    for attacker in attackers:
+                        self.hit(attacker, target)
+
+                    self.assertEqual(starting_hp - target.hp, attacker_count * 10)
+
     def test_breaking_combat_keeps_the_reputation_of_parallel_fights(self):
         player = self.makePlayer(stacks={InventoryType.CutlassHack: 2})
         first = self.makeEnemy(doId=200)

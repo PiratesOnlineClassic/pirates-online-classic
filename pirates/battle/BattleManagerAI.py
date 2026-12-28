@@ -702,14 +702,19 @@ class BattleManagerAI(BattleManagerBase):
                 # made by it's attackers are a team combo...
                 comboDiary = getattr(target, 'comboDiary', None)
                 if comboDiary is not None:
-                    totalCombo, totalDamage, numAttackers = comboDiary.getCombo()
-                    if totalCombo and numAttackers > 1:
+                    attackRecorded = comboDiary.recordAttack(avatar.doId, skillId, targetEffects[0])
+                    if attackRecorded:
+                        totalCombo, totalDamage, numAttackers = comboDiary.getCombo()
+                    else:
+                        totalCombo = totalDamage = numAttackers = 0
+
+                    if attackRecorded and targetEffects[0] < 0 and totalCombo and numAttackers > 1:
                         # apply the combo damage including the combo bonus damage to the
                         # target, then broadcast the combo info to all targets with interest...
-                        targetEffects[0] = totalDamage + WeaponGlobals.getComboBonus(numAttackers)
-                        target.b_setCombo(totalCombo, numAttackers, targetEffects[0], avatar.doId)
-
-                    comboDiary.recordAttack(avatar.doId, skillId, targetEffects[0])
+                        comboBonus = WeaponGlobals.getComboBonus(numAttackers)
+                        targetEffects[0] += comboBonus
+                        comboDiary.updateLastAttackDamage(avatar.doId, targetEffects[0])
+                        target.b_setCombo(totalCombo, numAttackers, totalDamage + comboBonus, avatar.doId)
 
                 self.applySkillHit(avatar, target, targetEffects, skillId, ammoSkillId)
 
