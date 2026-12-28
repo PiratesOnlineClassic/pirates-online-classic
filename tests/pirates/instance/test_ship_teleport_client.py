@@ -124,12 +124,14 @@ class ShipControlsCleanupTests(unittest.TestCase):
         base = SimpleNamespace(
             cr=SimpleNamespace(activeWorld=SimpleNamespace(worldGrid=self.worldGrid)),
             localAvatar=self.avatar)
+        self.base = base
         for name, value in (('base', base), ('localAvatar', self.avatar)):
             patcher = patch.object(shipModule, name, value, create=True)
             patcher.start()
             self.addCleanup(patcher.stop)
         self.disableShipControls = shipModule.DistributedShip.disableShipControls
         self.ship = SimpleNamespace(controlManager=None, notify=Mock())
+        self.worldGrid.visAvatar = self.ship
 
     def assertAvatarControlsRestored(self):
         self.avatar.controlManager.enable.assert_called_once_with()
@@ -149,6 +151,27 @@ class ShipControlsCleanupTests(unittest.TestCase):
         self.ship.controlManager.currentControls.disableAvatarControls.assert_called_once_with()
         self.ship.controlManager.disable.assert_called_once_with()
         self.assertAvatarControlsRestored()
+
+    def test_teardown_without_active_world_grid_still_restores_avatar_controls(self):
+        self.worldGrid.visAvatar = self.ship
+        self.base.cr.activeWorld = SimpleNamespace()
+
+        self.disableShipControls(self.ship)
+
+        self.avatar.controlManager.enable.assert_called_once_with()
+        self.avatar.controlManager.use.assert_called_once_with('walk', self.avatar)
+        self.avatar.startListenAutoRun.assert_called_once_with()
+        self.avatar.guiMgr.combatTray.skillTray.hideSkillTray.assert_called_once_with()
+        self.avatar.guiMgr.combatTray.initCombatTray.assert_called_once_with(101)
+
+    def test_teardown_does_not_claim_a_grid_owned_by_another_object(self):
+        existingOwner = object()
+        self.worldGrid.visAvatar = existingOwner
+
+        self.disableShipControls(self.ship)
+
+        self.assertIs(self.worldGrid.visAvatar, existingOwner)
+        self.avatar.controlManager.enable.assert_called_once_with()
 
 
 if __name__ == '__main__':
