@@ -437,7 +437,7 @@ class InteriorDoorTests(unittest.TestCase):
         builder = InteriorAreaBuilderAI.__new__(InteriorAreaBuilderAI)
         builder.air = SimpleNamespace()
         builder.parent = SimpleNamespace(getInteriorFrontDoor=lambda: object(),
-            getInteriorBackDoor=lambda: object())
+            getInteriorBackDoor=lambda: object(), getIsBuilding=lambda: True)
 
         with patch('pirates.world.DistributedInteriorDoorAI.DistributedInteriorDoorAI') as doorCls:
             self.assertIsNone(builder.createDoorLocatorNode(None, 'exterior', 'door', {}))

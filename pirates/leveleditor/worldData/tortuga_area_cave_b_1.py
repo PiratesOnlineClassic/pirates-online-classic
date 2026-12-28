@@ -1053,7 +1053,7 @@ objectStruct = {
                             'Type': 'Door Locator Node',
                             'Name': 'door_locator',
                             'Hpr': Point3(0.0, 0.0, 0.0),
-                            'Pos': Point3(-399.161, -99.798, -54.392),
+                            'Pos': Point3(-0.54099, -21.0159, 0.795353),
                             'Scale': VBase3(1.0, 1.0, 1.0)
                         }
                     },

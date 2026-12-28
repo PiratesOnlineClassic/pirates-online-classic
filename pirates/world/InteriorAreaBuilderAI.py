@@ -38,7 +38,11 @@ class InteriorAreaBuilderAI(GameAreaBuilderAI):
 
         return newObj
 
-    def createDoorLocatorNode(self, parent, parentUid, objKey, objectData):
+    def createDoorLocatorNode(self, parent, parentUid, objKey, objectData, wantTruePosHpr=True):
+        if not self.parent.getIsBuilding():
+            return GameAreaBuilderAI.createDoorLocatorNode(
+                self, parent, parentUid, objKey, objectData, wantTruePosHpr)
+
         from pirates.world.DistributedInteriorDoorAI import DistributedInteriorDoorAI
 
         # an interior only has a front and a back door, the exterior's door locators

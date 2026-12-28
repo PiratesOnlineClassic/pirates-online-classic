@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from panda3d.core import loadPrcFile, loadPrcFileData
+from panda3d.core import NodePath, loadPrcFile, loadPrcFileData
 
 loadPrcFile('config/dev.prc')
 loadPrcFileData('', 'audio-library-name null')
@@ -22,7 +22,10 @@ from pirates.movement.DistributedMovingObjectAI import DistributedMovingObjectAI
 from pirates.piratesbase import PiratesGlobals
 from pirates.quest.QuestConstants import LocationIds
 from pirates.world import WorldGlobals
+from pirates.world.InteriorAreaBuilderAI import InteriorAreaBuilderAI
 from pirates.world.WorldGridManagerAI import GridInterestContextAllocator, WorldGridManagerAI
+from pirates.leveleditor.worldData.tortuga_area_cave_b_1 import objectStruct as tortugaCaveWorld
+from pirates.leveleditor.worldData.tortuga_cave_b_int_1 import objectStruct as tortugaCaveInterior
 
 
 class AnyDClass(dict):
@@ -360,6 +363,129 @@ class ReturnLocationTests(unittest.TestCase):
         self.placePlayer(player, interior)
         player.requestReturnLocation(interior.doId)
         self.assertEqual(player.getReturnLocation(), LocationIds.CUBA_ISLAND)
+
+    def test_exterior_door_locator_generates_in_nonbuilding_game_area(self):
+        area = DistributedGAInteriorAI(self.air)
+        self.assertIsInstance(area.builder, InteriorAreaBuilderAI)
+        buildingInterior = DistributedGAInteriorAI(self.air, True)
+        self.assertIsInstance(buildingInterior.builder, InteriorAreaBuilderAI)
+        buildingInterior.doId = 4000
+        buildingInterior.parentId = 3000
+        buildingInterior.zoneId = 500
+        buildingInterior.setUniqueId('1186699264.0dxschafe0')
+
+        exteriorUid = '1186699264.0dxschafe'
+        exteriorData = tortugaCaveWorld['Objects']['1158121765.09sdnaik']['Objects'][exteriorUid]
+        doorUid, doorData = next(iter(exteriorData['Objects'].items()))
+        interiorData = tortugaCaveInterior['Objects'][exteriorData['ExtUid']]
+        interiorDoorUid, interiorDoorData = next(
+            (uid, data) for uid, data in interiorData['Objects'].items()
+            if data.get('Type') == 'Door Locator Node')
+        generated = []
+
+        class UidManager:
+            def justGetMeMeObject(self, uid):
+                return buildingInterior if uid == exteriorUid else None
+
+            def addUid(self, uid, doId):
+                pass
+
+        self.air.uidMgr = UidManager()
+        self.air.worldCreator = SimpleNamespace(
+            getObjectParentUid=lambda uid: doorData,
+            getObjectDataByUid=lambda uid: exteriorData if uid == exteriorUid else None)
+        area.doId = 3000
+        area.parentId = 2000
+        area.zoneId = 687
+        world = SimpleNamespace(doId=2000, parentId=1000, zoneId=500)
+        self.air.doId2do[world.doId] = world
+        self.air.doId2do[area.doId] = area
+        self.air.sendUpdate = Mock()
+
+        def generateDoor(parent, door, zone):
+            door.doId = 5000 + len(generated)
+            door.parentId = parent.doId
+            door.zoneId = zone
+            self.air.doId2do[door.doId] = door
+            generated.append((door, zone))
+
+        area.generateChildWithRequired = lambda door, zone: generateDoor(area, door, zone)
+        buildingInterior.generateChildWithRequired = lambda door, zone: generateDoor(buildingInterior, door, zone)
+
+        parent = SimpleNamespace(getParentObj=lambda: object())
+        door = area.builder.createDoorLocatorNode(parent, exteriorUid, doorUid, doorData)
+
+        expectedNode = NodePath('exterior')
+        expectedNode.setPos(exteriorData['Pos'])
+        expectedNode.setHpr(exteriorData['Hpr'])
+        expectedNode.setPos(expectedNode, doorData['Pos'])
+        expectedZone = area.getZoneFromXYZ(expectedNode.getPos())
+        self.assertIsNotNone(door)
+        self.assertEqual(generated, [(door, expectedZone)])
+        self.assertEqual(expectedZone, 687)
+        self.assertEqual(door.getPos(), expectedNode.getPos())
+
+        oldLocator = NodePath('old-locator')
+        oldLocator.setPos(exteriorData['Pos'])
+        oldLocator.setHpr(exteriorData['Hpr'])
+        oldLocator.setPos(oldLocator, (-399.161, -99.798, -54.392))
+        oldZone = area.getZoneFromXYZ(oldLocator.getPos())
+        playerInterest = {expectedZone}
+        for radius in range(1, area.gridRadius + 1):
+            playerInterest.update(area.getConcentricZones(expectedZone, radius))
+        self.assertEqual(oldZone, 670)
+        self.assertNotIn(oldZone, playerInterest)
+
+        self.assertEqual(door.getBuildingUid(), exteriorUid)
+        self.assertEqual(door.getInteriorId(), [buildingInterior.doId, buildingInterior.getUniqueId(),
+            buildingInterior.parentId, buildingInterior.zoneId])
+        self.assertIs(buildingInterior.getExteriorFrontDoor(), door)
+
+        interiorDoor = buildingInterior.builder.createDoorLocatorNode(
+            parent, exteriorUid, interiorDoorUid, interiorDoorData)
+        self.assertIs(door.getOtherDoor(), interiorDoor)
+        self.assertIs(interiorDoor.getOtherDoor(), door)
+
+    def test_nonbuilding_exterior_door_without_locator_uses_fallback(self):
+        area = DistributedGAInteriorAI(self.air)
+        interior = DistributedGAInteriorAI(self.air, True)
+        interior.doId = 4000
+        interior.parentId = 3000
+        interior.zoneId = 500
+        self.air.uidMgr = SimpleNamespace(justGetMeMeObject=lambda uid: interior, addUid=Mock())
+        area.doId = 3000
+        generated = []
+
+        def generateDoor(door, zone):
+            door.doId = 5000
+            door.parentId = area.doId
+            door.zoneId = zone
+            generated.append((door, zone))
+
+        area.generateChildWithRequired = generateDoor
+        exteriorUid = '1186699264.0dxschafe'
+        exteriorData = tortugaCaveWorld['Objects']['1158121765.09sdnaik']['Objects'][exteriorUid]
+        doorData = dict(exteriorData, Objects={})
+        parent = SimpleNamespace(getParentObj=lambda: object())
+
+        door = area.builder.createDoorLocatorNode(parent, exteriorUid, doorData['ExtUid'],
+            doorData, wantTruePosHpr=False)
+
+        self.assertEqual(door.getPos(), doorData['Pos'])
+        self.assertEqual(generated, [(door, area.getZoneFromXYZ(doorData['Pos']))])
+
+    def test_nonbuilding_cave_keeps_interior_connector_locator_handling(self):
+        area = DistributedGAInteriorAI(self.air)
+        locatorManager = SimpleNamespace(addLocator=Mock())
+        self.air.worldCreator = SimpleNamespace(locatorManager=locatorManager)
+
+        area.builder.createConnectorLocatorNode(None, 'cave', 'interior',
+            {'Name': 'cave_interior_connector'})
+        area.builder.createConnectorLocatorNode(None, 'cave', 'exterior',
+            {'Name': 'cave_exterior_connector'})
+
+        locatorManager.addLocator.assert_called_once_with(
+            'cave', 'interior', {'Name': 'cave_interior_connector'})
 
     def test_current_island_cleared_on_a_crew_ship(self):
         player = makePlayer(self.air)
