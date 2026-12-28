@@ -473,7 +473,8 @@ class DistributedBattleNPC(DistributedBattleAvatar.DistributedBattleAvatar):
                 if hChange and hChange < 0.1 and hChange > -0.1:
                     hChange = 0.0
                 
-            self.motionFSM.motionAnimFSM.updateNPCAnimState(speed, hChange, slideScale)
+            if not self._isInDeathState():
+                self.motionFSM.motionAnimFSM.updateNPCAnimState(speed, hChange, slideScale)
 
         if self.canCheckFloors == True and self.floorChecksEnabled == False and (self.getX() != self.lastFloorCheckedXYZ[0] or self.getY() != self.lastFloorCheckedXYZ[1] or self.getZ() != self.lastFloorCheckedXYZ[2]):
             self.performQuickFloorCheck()
@@ -630,7 +631,27 @@ class DistributedBattleNPC(DistributedBattleAvatar.DistributedBattleAvatar):
         self.initZ = z
         self.setZ(z)
 
+    def _isInDeathState(self):
+        return self.gameFSM.getCurrentOrNextState() == 'Death'
+
+    def playOuch(self, skillId, ammoSkillId, targetEffects, attacker, pos, multihit=0, targetBonus=0):
+        if self._isInDeathState():
+            noPain = self.NoPain
+            self.NoPain = True
+            try:
+                DistributedBattleAvatar.DistributedBattleAvatar.playOuch(self, skillId, ammoSkillId, targetEffects,
+                    attacker, pos, multihit, targetBonus)
+            finally:
+                self.NoPain = noPain
+            return
+
+        DistributedBattleAvatar.DistributedBattleAvatar.playOuch(self, skillId, ammoSkillId, targetEffects,
+            attacker, pos, multihit, targetBonus)
+
     def playSkillMovie(self, skillId, ammoSkillId, skillResult, charge, targetId = 0):
+        if self._isInDeathState():
+            return
+
         if self.currentTarget:
             self.headsUp(self.currentTarget)
         

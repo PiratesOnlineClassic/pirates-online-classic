@@ -144,6 +144,17 @@ class ProjectileTests(WeaponBaseTestCase):
         self.avatar.requestProjectileSkill(InventoryType.GrenadeThrow, InventoryType.GrenadeExplosion, [0] * 6, 0, 0)
         self.assertEqual(self.sentUpdates('useProjectileSkill'), [])
 
+    def test_projectile_hit_from_defeated_attacker_is_still_resolved(self):
+        self.avatar.hp = 0
+        target = self.addTarget(200)
+
+        self.avatar.useProjectileSkill(self.avatar, target, InventoryType.GrenadeThrow,
+            InventoryType.GrenadeExplosion, WeaponGlobals.RESULT_HIT, target.doId, [], [0, 0, 0],
+            [0, 0, 1], [], 123)
+
+        self.battleMgr.getTargetedSkillResult.assert_called_once()
+        self.assertEqual(len(self.sentUpdates('setProjectileSkillResult')), 1)
+
 
 if __name__ == '__main__':
     unittest.main()

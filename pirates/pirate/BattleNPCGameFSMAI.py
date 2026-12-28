@@ -473,6 +473,9 @@ class BattleNPCGameFSMAI(BattleAvatarGameFSMAI):
             if self.air.battleMgr.getTargetInRange(self.avatar, attackTarget, skillId, 0)]
 
     def _chooseNextAttack(self, task):
+        if self.avatar.getHp()[0] <= 0 or self.getCurrentOrNextState() not in ('AttackChase', 'Battle'):
+            return task.done
+
         # our target may have died or left the district since our last
         # attack, find someone else to fight or give up the battle...
         if not self.avatar.isTargetValid(self.avatar.currentTarget):
