@@ -2109,14 +2109,14 @@ dclass AvatarAccessoriesManager : DistributedObject {
   migrateDNAElements(uint32, uint32, uint32, uint32[], uint8);
   requestClothingFromDB(uint32, uint32, uint32);
   responseClothingFromDB(uint32, uint32[]);
-  requestClothingAddDB(uint32, uint32, uint32, ClothingDNAElement [], uint32, uint8);
+  requestClothingAddDB(uint32, uint32, uint32, ClothingDNAElement [], uint32, uint32);
   responseClothingAddDB(uint32, uint8, uint32);
   sendCurrentDNAtoAccDB(uint32, uint8);
   requestClothingDeleteDB(uint32, uint32, uint32, ClothingDNAElement [], uint32);
   responseClothingDeleteDB(uint32, uint8, uint32);
   requestJewelryListDB(uint32, uint32, uint32);
   responseJewelryList(uint32, jewelryIdList);
-  requestJewelryAddDB(uint32, uint32, uint32, uint32, uint32, uint8);
+  requestJewelryAddDB(uint32, uint32, uint32, uint32, uint32, uint32);
   responseJewelryAddDB(uint32, uint8, uint32, uint32);
   requestJewelryDeleteDB(uint32, uint32, uint32, uint32, uint32);
   responseJewelryDeleteDB(uint32, uint8, uint32, uint32);
@@ -2126,7 +2126,7 @@ dclass AvatarAccessoriesManager : DistributedObject {
   responseClothingDropFromDB(uint32, uint32, uint8);
   requestTattooListDB(uint32, uint32, uint32);
   responseTattooList(uint32, tattooIdList);
-  requestTattooAddDB(uint32, uint32, uint32, uint32, uint32, uint8);
+  requestTattooAddDB(uint32, uint32, uint32, uint32, uint32, uint32);
   responseTattooAddDB(uint32, uint8, uint32, uint32);
   requestTattooDeleteDB(uint32, uint32, uint32, uint32, uint32);
   responseTattooDelete(uint32, uint8, uint32, uint32);
