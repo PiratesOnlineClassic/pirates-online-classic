@@ -1681,7 +1681,10 @@ class DistributedShip(DistributedMovingObject, DistributedCharterableObject, Zon
         localAvatar.controlManager.enable()
         localAvatar.controlManager.use('walk', localAvatar)
         localAvatar.startListenAutoRun()
-        base.cr.activeWorld.worldGrid.visAvatar = localAvatar
+        activeWorld = getattr(base.cr, 'activeWorld', None)
+        worldGrid = getattr(activeWorld, 'worldGrid', None)
+        if worldGrid and worldGrid.visAvatar is self:
+            worldGrid.visAvatar = localAvatar
         base.localAvatar.guiMgr.combatTray.skillTray.hideSkillTray()
         base.localAvatar.guiMgr.combatTray.initCombatTray(localAvatar.currentWeaponId)
 

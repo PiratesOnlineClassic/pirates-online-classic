@@ -46,6 +46,8 @@ class PotionLootClientTests(unittest.TestCase):
         from pirates.piratesgui.LootPopupPanel import LootPopupPanel
         from pirates.piratesgui.MessageStackPanel import MessageStackPanel
         from pirates.piratesgui.WeaponPage import WeaponPage
+        from pirates.piratesbase import PiratesGlobals
+        from pirates.quest import QuestConstants
         from pirates.uberdog.DistributedInventory import DistributedInventory
         from pirates.uberdog.DistributedInventoryBase import DistributedInventoryBase
         from pirates.uberdog.UberDogGlobals import InventoryType
@@ -67,6 +69,8 @@ class PotionLootClientTests(unittest.TestCase):
         cls.LootPopupPanel = LootPopupPanel
         cls.MessageStackPanel = MessageStackPanel
         cls.WeaponPage = WeaponPage
+        cls.PiratesGlobals = PiratesGlobals
+        cls.QuestConstants = QuestConstants
         cls.DistributedInventory = DistributedInventory
         cls.DistributedInventoryBase = DistributedInventoryBase
         cls.InventoryType = InventoryType
@@ -145,6 +149,30 @@ class PotionLootClientTests(unittest.TestCase):
         panel.showLoot(plunder=[self.EconomyGlobals.ItemId.CARGO_CRATE], collect=collectionId)
         self.assertEqual(len(panel.loot), 2)
         self.assertIn(self.PLocalizer.Collections[collectionId], panel.loot[1]['text'])
+
+    def test_quest_item_notifications_use_localized_singular_and_plural_forms(self):
+        messages = []
+        manager = SimpleNamespace(
+            tutorialStatus=self.PiratesGlobals.TUT_GOT_SEACHEST,
+            messageStack=SimpleNamespace(
+                addTextMessage=lambda text, icon=None: messages.append((text, icon))),
+            createProgressMsg=Mock())
+        quest = SimpleNamespace(getProgressMsg=lambda: ('', None))
+        notes = self.QuestConstants.QuestItemNotification
+
+        cases = (
+            (162, notes.AlreadyFound,
+             'Enough The First Medal of Port Royal have already been acquired.'),
+            (174, notes.InvalidAttempt,
+             'The hidden coins map for Fort Charles are not found here. Look elsewhere.'),
+            (0, notes.ProgressMadeGoalMet, 'a key acquired. Quest Complete!'),
+            (0, notes.ProgressMadeGoalUnmet, 'a key acquired. Quest Updated.'),
+            (0, notes.ValidAttempt, 'Checking for a key... not found.'),
+        )
+        for item, note, expected in cases:
+            messages.clear()
+            self.GuiManager.showQuestItemNotifyText(manager, quest, item, note)
+            self.assertEqual(messages, [(expected, ('quests', None))])
 
     def test_stack_updates_refresh_tonic_buttons_on_gain_and_use(self):
         inventory = self.DistributedInventory.__new__(self.DistributedInventory)
