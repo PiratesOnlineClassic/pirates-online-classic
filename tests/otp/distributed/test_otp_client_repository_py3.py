@@ -52,6 +52,48 @@ class PendingGenerateTests(unittest.TestCase):
     # interest is done. A ship that sails out of view before it's parts arrive
     # removes it's parts interest, those parts must not be generated afterwards.
 
+    class ReentryInterest:
+        def __init__(self, pendingDelete=False, zoneId=12746, events=()):
+            self.parentId = 400
+            self.zoneIdList = zoneId
+            self.pendingDelete = pendingDelete
+            self.events = list(events)
+
+        def isPendingDelete(self):
+            return self.pendingDelete
+
+    def makeReentryInterest(self, pendingDelete=False, zoneId=12746, events=()):
+        return self.ReentryInterest(pendingDelete, zoneId, events)
+
+    def keepDatagram(self, dg):
+        if not hasattr(self, 'datagrams'):
+            self.datagrams = []
+        self.datagrams.append(dg)
+
+    def makeRequiredGenerate(self, doId=500, parentId=400, zoneId=12746, classId=1):
+        from direct.distributed.MsgTypes import CLIENT_ENTER_OBJECT_REQUIRED
+        from panda3d.core import Datagram, DatagramIterator
+
+        dg = Datagram()
+        dg.addUint16(CLIENT_ENTER_OBJECT_REQUIRED)
+        dg.addUint32(doId)
+        dg.addUint32(parentId)
+        dg.addUint32(zoneId)
+        dg.addUint16(classId)
+        self.keepDatagram(dg)
+        di = DatagramIterator(dg)
+        di.getUint16()
+        return di
+
+    def makeDone(self, handle, context=70):
+        from panda3d.core import Datagram, DatagramIterator
+
+        dg = Datagram()
+        dg.addUint32(context)
+        dg.addUint16(handle)
+        self.keepDatagram(dg)
+        return DatagramIterator(dg)
+
     def makeRepository(self, interest):
         from direct.distributed.DoInterestManager import DoInterestManager
         from panda3d.core import Datagram
@@ -61,6 +103,7 @@ class PendingGenerateTests(unittest.TestCase):
         cr._OTPClientRepository__doId2pendingInterest = {500: 7}
         cr._OTPClientRepository__orphanGenerates = {}
         cr._OTPClientRepository__doGenerate = Mock()
+        cr.doId2do = {}
         cr._interests = {7: interest} if interest else {}
         return cr
 
@@ -86,6 +129,9 @@ class PendingGenerateTests(unittest.TestCase):
         from panda3d.core import Datagram, DatagramIterator
         cr = OTPClientRepository.__new__(OTPClientRepository)
         cr._OTPClientRepository__doGenerate = Mock()
+        cr._OTPClientRepository__orphanGenerates = {}
+        cr._OTPClientRepository__pendingMessages = {}
+        cr._OTPClientRepository__doId2pendingInterest = {}
         cr._interests = interests
         dg = Datagram()
         for value in (500, 400, 2):
@@ -105,6 +151,219 @@ class PendingGenerateTests(unittest.TestCase):
         doGenerate = self.receiveGenerate({7: self.makeInterest(True), 8: self.makeInterest(False)})
         doGenerate.assert_called_once()
         self.assertEqual(doGenerate.call_args[0][:4], (500, 400, 2, 1))
+
+    def test_interest_done_replayed_after_deferred_generates_releases_pending_objects(self):
+        from direct.distributed.MsgTypes import (
+            CLIENT_DONE_INTEREST_RESP,
+            CLIENT_ENTER_OBJECT_REQUIRED_OTHER,
+        )
+        from panda3d.core import Datagram, DatagramIterator
+
+        cr = OTPClientRepository.__new__(OTPClientRepository)
+        deferredDoId = 600
+        cr.deferredGenerates = [(CLIENT_ENTER_OBJECT_REQUIRED_OTHER, deferredDoId)]
+        cr.deferredDoIds = {
+            deferredDoId: ((400, 1, 2, deferredDoId, DatagramIterator(Datagram())), True, None, [])}
+        cr.doGenerate = Mock()
+        calls = []
+        pendingDatagram = Datagram()
+        pendingDatagram.addUint16(0)
+        pendingDatagram.addUint32(500)
+        pendingDatagram.addUint32(400)
+        pendingDatagram.addUint32(2)
+        pendingDatagram.addUint16(1)
+        pendingGenerate = (500, 400, 2, 1, pendingDatagram, False)
+        cr._interests = {9: SimpleNamespace(
+            isPendingDelete=lambda: False,
+            events=['connector-500'])}
+        cr._OTPClientRepository__pendingGenerates = {9: [pendingGenerate]}
+        cr._OTPClientRepository__pendingMessages = {}
+        cr._OTPClientRepository__doId2pendingInterest = {500: 9}
+        cr._OTPClientRepository__doGenerate = Mock(side_effect=lambda *args: calls.append(('generate', args[0])))
+        cr.handleInterestDoneMessage = Mock(side_effect=lambda di: calls.append(('done', di.getUint32())))
+
+        dg = Datagram()
+        dg.addUint32(77)  # context
+        dg.addUint16(9)   # interest handle
+        cr.gotInterestDoneMessage(DatagramIterator(dg))
+        self.assertEqual(len(cr.deferredGenerates), 2)
+
+        msgType, extra = cr.deferredGenerates.pop(0)
+        cr.replayDeferredGenerate(msgType, extra)
+        msgType, extra = cr.deferredGenerates.pop(0)
+        cr.replayDeferredGenerate(msgType, extra)
+
+        self.assertEqual(calls, [('generate', 500), ('done', 77)])
+        cr.doGenerate.assert_called_once()
+        self.assertNotIn(9, cr._OTPClientRepository__pendingGenerates)
+
+    def test_removed_interest_rehomes_generate_and_messages_to_reopened_same_zone(self):
+        from direct.distributed.MsgTypes import CLIENT_OBJECT_SET_FIELD
+        from panda3d.core import Datagram, DatagramIterator
+
+        cr = OTPClientRepository.__new__(OTPClientRepository)
+        cr.deferredGenerates = []
+        cr._interests = {7: self.makeReentryInterest(events=['connector-old'])}
+        cr._OTPClientRepository__pendingGenerates = {}
+        cr._OTPClientRepository__pendingMessages = {}
+        cr._OTPClientRepository__doId2pendingInterest = {}
+        cr._OTPClientRepository__doGenerate = Mock()
+        cr.doId2do = {}
+        cr._OTPClientRepository__orphanGenerates = {}
+        cr.handler = None
+        cr.handleMessageType = Mock()
+
+        doId = 500
+        cr.handleGenerateWithRequired(self.makeRequiredGenerate(doId))
+
+        cr._interests[7].pendingDelete = True
+        cr._interests[8] = self.makeReentryInterest(events=['connector-new'])
+
+        # The replacement interest can receive its own copy of the same object
+        # before the old operation finishes. It must still be generated once.
+        cr.handleGenerateWithRequired(self.makeRequiredGenerate(doId))
+
+        cr._OTPClientRepository__pendingMessages[7] = []
+        update = Datagram()
+        update.addUint16(CLIENT_OBJECT_SET_FIELD)
+        update.addUint32(doId)
+        update.addUint16(1)
+        update.addString('new-link-state')
+        cr._OTPClientRepository__pendingMessages[7].append(update)
+
+        cr.handleInterestDoneMessage = Mock()
+        cr.gotInterestDoneMessage(self.makeDone(7))
+
+        pendingGenerates = cr._OTPClientRepository__pendingGenerates
+        pendingMessages = cr._OTPClientRepository__pendingMessages
+        self.assertEqual([g[0] for g in pendingGenerates[8]], [doId])
+        self.assertEqual(cr._OTPClientRepository__doId2pendingInterest[doId], 8)
+        self.assertEqual(pendingMessages[8], [update])
+        self.assertNotIn(7, pendingGenerates)
+        self.assertNotIn(7, pendingMessages)
+
+        cr.gotInterestDoneMessage(self.makeDone(8, 80))
+        cr._OTPClientRepository__doGenerate.assert_called_once()
+        self.assertEqual(cr.handleMessageType.call_count, 1)
+        self.assertEqual(cr.handleMessageType.call_args[0][0], CLIENT_OBJECT_SET_FIELD)
+
+    def test_reopened_interest_generate_discards_preceding_messages(self):
+        from direct.distributed.MsgTypes import (
+            CLIENT_OBJECT_LEAVING,
+            CLIENT_OBJECT_SET_FIELD,
+        )
+        from panda3d.core import Datagram, DatagramIterator
+
+        cr = OTPClientRepository.__new__(OTPClientRepository)
+        cr.deferredGenerates = []
+        cr._interests = {7: self.makeReentryInterest(events=['old'])}
+        cr._OTPClientRepository__pendingGenerates = {}
+        cr._OTPClientRepository__pendingMessages = {}
+        cr._OTPClientRepository__doId2pendingInterest = {}
+        cr._OTPClientRepository__orphanGenerates = {}
+        cr.doId2do = {}
+        cr.handler = None
+        cr.handleMessageType = Mock()
+        doId = 500
+
+        def receiveMessage(msgType, objectId=doId):
+            dg = Datagram()
+            dg.addUint16(msgType)
+            dg.addUint32(objectId)
+            di = DatagramIterator(dg)
+            di.getUint16()
+            self.assertTrue(cr._OTPClientRepository__recordObjectMessage(msgType, di))
+
+        cr._OTPClientRepository__doGenerate = Mock(
+            side_effect=lambda *args: cr.doId2do.__setitem__(args[0], object()))
+        cr.handleGenerateWithRequired(self.makeRequiredGenerate(doId))
+        receiveMessage(CLIENT_OBJECT_SET_FIELD)
+        receiveMessage(CLIENT_OBJECT_LEAVING)
+        cr._OTPClientRepository__doId2pendingInterest[501] = 7
+        receiveMessage(CLIENT_OBJECT_SET_FIELD, 501)
+
+        cr._interests[7].pendingDelete = True
+        cr._interests[8] = self.makeReentryInterest()
+        cr.handleMessageType = Mock()
+        cr.handleGenerateWithRequired(self.makeRequiredGenerate(doId))
+
+        pending = cr._OTPClientRepository__pendingMessages[7]
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(DatagramIterator(pending[0]).getUint16(), CLIENT_OBJECT_SET_FIELD)
+        self.assertEqual(cr._OTPClientRepository__doId2pendingInterest, {501: 7})
+        self.assertIn(doId, cr.doId2do)
+
+        cr.handleInterestDoneMessage = Mock()
+        cr.gotInterestDoneMessage(self.makeDone(7))
+        cr._OTPClientRepository__doGenerate.assert_called_once()
+        cr.handleMessageType.assert_not_called()
+
+    def test_stale_immediate_generates_keep_class_order(self):
+        from panda3d.core import Datagram
+
+        generated = []
+        cr = OTPClientRepository.__new__(OTPClientRepository)
+        cr.deferredGenerates = []
+        cr._interests = {
+            7: self.makeReentryInterest(True),
+            8: self.makeReentryInterest(),
+        }
+        cr._OTPClientRepository__pendingGenerates = {7: [
+            (502, 400, 12746, 3, Datagram(b'\0' * 16), False),
+            (501, 400, 12746, 1, Datagram(b'\0' * 16), False),
+        ]}
+        cr._OTPClientRepository__pendingMessages = {}
+        cr._OTPClientRepository__doId2pendingInterest = {501: 7, 502: 7}
+        cr._OTPClientRepository__orphanGenerates = {}
+        cr.doId2do = {}
+        cr._OTPClientRepository__doGenerate = Mock(
+            side_effect=lambda doId, *args: generated.append(doId))
+        cr.handleInterestDoneMessage = Mock()
+
+        cr.gotInterestDoneMessage(self.makeDone(7))
+
+        self.assertEqual(generated, [501, 502])
+
+    def test_reopened_interest_replaces_a_held_orphan_and_its_messages(self):
+        from direct.distributed.MsgTypes import CLIENT_OBJECT_SET_FIELD
+        from panda3d.core import Datagram, DatagramIterator
+
+        cr = OTPClientRepository.__new__(OTPClientRepository)
+        cr.deferredGenerates = []
+        cr._interests = {
+            7: self.makeReentryInterest(True, events=['old']),
+            8: self.makeReentryInterest(),
+        }
+        cr._OTPClientRepository__pendingGenerates = {7: [
+            (500, 400, 12746, 1, Datagram(b'\0' * 16), False)]}
+        cr._OTPClientRepository__pendingMessages = {7: []}
+        cr._OTPClientRepository__doId2pendingInterest = {500: 7}
+        cr._OTPClientRepository__orphanGenerates = {}
+        cr.doId2do = {}
+        held = [False]
+
+        def generate(doId, *args):
+            if not held[0]:
+                held[0] = True
+                cr._OTPClientRepository__orphanGenerates[doId] = (400, 12746, 1, Datagram(), 0, False)
+                cr._OTPClientRepository__doId2pendingInterest[doId] = ('orphan', doId)
+
+        cr._OTPClientRepository__doGenerate = Mock(side_effect=generate)
+        cr.handleInterestDoneMessage = Mock()
+
+        update = Datagram()
+        update.addUint16(CLIENT_OBJECT_SET_FIELD)
+        update.addUint32(500)
+        cr._OTPClientRepository__pendingMessages[7].append(update)
+        cr.gotInterestDoneMessage(self.makeDone(7))
+
+        self.assertEqual(cr._OTPClientRepository__pendingMessages[('orphan', 500)], [update])
+
+        cr.handleGenerateWithRequired(self.makeRequiredGenerate(500))
+
+        self.assertNotIn(500, cr._OTPClientRepository__orphanGenerates)
+        self.assertNotIn(('orphan', 500), cr._OTPClientRepository__pendingMessages)
+        self.assertNotIn(500, cr._OTPClientRepository__doId2pendingInterest)
 
 
 @unittest.skipIf(OTPClientRepository is None, 'OTPClientRepository needs libotp')

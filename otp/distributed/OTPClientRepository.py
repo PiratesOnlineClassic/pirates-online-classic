@@ -1856,6 +1856,10 @@ class OTPClientRepository(ClientRepositoryBase):
     def replayDeferredGenerate(self, msgType, extra):
         if msgType == CLIENT_DONE_INTEREST_RESP:
             (dg, di) = extra
+            di2 = DatagramIterator(dg, di.getCurrentIndex())
+            di2.getUint32()  # Context, ignore this
+            handle = di2.getUint16()  # Handle
+            self.__playBackGenerates(handle)
             self.handleInterestDoneMessage(di)
         elif msgType == CLIENT_OBJECT_LOCATION:
             (dg, di) = extra
@@ -1922,15 +1926,45 @@ class OTPClientRepository(ClientRepositoryBase):
                                 'of any existing interest!' % (doId, parentId, zoneId))
             interest = None
 
+        if interest:
+            pendingHandle = self.__doId2pendingInterest.get(doId)
+            if doId in self.__orphanGenerates:
+                self.__dropOrphan(doId)
+            if pendingHandle is not None:
+                self.__discardPendingMessages(pendingHandle, doId)
+
         if not interest or not interest.events:
             # This object can be generated straight away:
+            self.__doId2pendingInterest.pop(doId, None)
             return self.__doGenerate(doId, parentId, zoneId, classId, di, other)
 
         # This object must be generated when the operation completes:
         pending = self.__pendingGenerates.setdefault(handle, [])
         dgData = di.getDatagram().getMessage()
-        pending.append((doId,parentId, zoneId, classId, Datagram(dgData), other))
+        generate = (doId, parentId, zoneId, classId, Datagram(dgData), other)
+        for i, oldGenerate in enumerate(pending):
+            if oldGenerate[0] == doId:
+                pending[i] = generate
+                break
+        else:
+            pending.append(generate)
         self.__doId2pendingInterest[doId] = handle
+
+    def __discardPendingMessages(self, handle, doId):
+        messages = self.__pendingMessages.get(handle)
+        if messages is None:
+            return
+
+        pending = []
+        for dg in messages:
+            di = DatagramIterator(dg)
+            di.getUint16()
+            if di.getUint32() != doId:
+                pending.append(dg)
+        if pending:
+            self.__pendingMessages[handle] = pending
+        else:
+            del self.__pendingMessages[handle]
 
     def __playBackGenerates(self, handle):
         if handle not in self.__pendingGenerates:
@@ -1945,10 +1979,51 @@ class OTPClientRepository(ClientRepositoryBase):
         # wanted and their parent may already be gone:
         interest = self._interests.get(handle)
         if interest is None or interest.isPendingDelete():
+            immediate = []
             for generate in generates:
-                self.__doId2pendingInterest.pop(generate[0], None)
+                doId, parentId, zoneId, classId, dg, other = generate
+                if doId in self.doId2do or doId in self.__orphanGenerates:
+                    if self.__doId2pendingInterest.get(doId) == handle:
+                        self.__doId2pendingInterest.pop(doId, None)
+                    continue
 
-            self.__pendingMessages.pop(handle, None)
+                replacementHandle = self.__findOpenInterestHandle(parentId, zoneId, handle)
+                if replacementHandle is None:
+                    if self.__doId2pendingInterest.get(doId) == handle:
+                        self.__doId2pendingInterest.pop(doId, None)
+                    continue
+
+                replacementInterest = self._interests[replacementHandle]
+                if replacementInterest.events:
+                    pending = self.__pendingGenerates.setdefault(replacementHandle, [])
+                    if not any(item[0] == doId for item in pending):
+                        pending.append(generate)
+                    self.__doId2pendingInterest[doId] = replacementHandle
+                else:
+                    if self.__doId2pendingInterest.get(doId) == handle:
+                        self.__doId2pendingInterest.pop(doId, None)
+                    immediate.append(generate)
+
+            immediate.sort(key=lambda x: x[3])
+            for doId, parentId, zoneId, classId, dg, other in immediate:
+                di = DatagramIterator(dg)
+                di.skipBytes(16)
+                self.__doGenerate(doId, parentId, zoneId, classId, di, other)
+
+            messages = self.__pendingMessages.pop(handle, [])
+            for dg in messages:
+                di = DatagramIterator(dg)
+                msgType = di.getUint16()
+                doId = di.getUint32()
+                replacementHandle = self.__doId2pendingInterest.get(doId)
+                if replacementHandle is not None and replacementHandle != handle:
+                    self.__pendingMessages.setdefault(replacementHandle, []).append(dg)
+                elif doId in self.doId2do:
+                    if self.handler is None:
+                        self.handleMessageType(msgType, di)
+                    else:
+                        self.handler(msgType, di)
+
             return
 
         generates.sort(key=lambda x: x[3])  # sort by classId
@@ -1961,6 +2036,21 @@ class OTPClientRepository(ClientRepositoryBase):
 
         # Also play back any messages, if we have those too:
         self.__playBackMessages(handle)
+
+    def __findOpenInterestHandle(self, parentId, zoneId, excludedHandle):
+        for handle, interest in self._interests.items():
+            if handle == excludedHandle or interest.isPendingDelete():
+                continue
+            if parentId != interest.parentId:
+                continue
+            if isinstance(interest.zoneIdList, list):
+                if zoneId not in interest.zoneIdList:
+                    continue
+            elif zoneId != interest.zoneIdList:
+                continue
+            return handle
+
+        return None
 
     def __playBackMessages(self, handle):
         if handle not in self.__pendingMessages:
