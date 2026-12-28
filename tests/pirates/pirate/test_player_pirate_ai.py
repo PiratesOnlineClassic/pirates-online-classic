@@ -75,7 +75,7 @@ class FakeInventory:
         return self.stacks.get(stackType, 0)
 
     def getStackLimit(self, stackType):
-        return InventoryInit.StackLimits.get(stackType, 0)
+        return self.stackLimits.get(stackType, InventoryInit.StackLimits.get(stackType, 0))
 
     def b_setStackLimit(self, stackType, limit):
         self.stackLimits[stackType] = limit
@@ -325,7 +325,7 @@ class SkillPointTests(unittest.TestCase):
                 player = makePlayer(stacks={InventoryType.CutlassEndurance: quantity}, maxHp=200)
                 self.assertEqual(player.getTotalMaxHp(), 200 + rank * 25)
                 player.setMaxHp(300)
-                self.assertEqual(player.getBaseMaxHp(), 300)
+                self.assertEqual(player.getMaxHp(), 300)
                 self.assertEqual(player.getTotalMaxHp(), 300 + rank * 25)
 
     def test_cutlass_endurance_refresh_updates_limit_and_clamps_respec(self):
@@ -339,6 +339,17 @@ class SkillPointTests(unittest.TestCase):
         player.refreshCutlassEnduranceMaxHp()
         self.assertEqual(player.inventory.stackLimits[InventoryType.Hp], 225)
         self.assertEqual(player.hp, 225)
+
+    def test_endurance_max_change_updates_party_health_bar(self):
+        player = makePlayer(stacks={InventoryType.CutlassEndurance: 2}, hp=100, maxHp=200)
+        player.inventory.stackLimits[InventoryType.Hp] = 200
+        player.isGenerated.return_value = True
+        player.air.bandManager = Mock()
+
+        player.refreshCutlassEnduranceMaxHp()
+
+        self.assertEqual(player.inventory.stackLimits[InventoryType.Hp], 225)
+        player.air.bandManager.updateAvatarHp.assert_called_once_with(player)
 
     def test_spending_endurance_refreshes_max_hp(self):
         player = makePlayer(stacks={InventoryType.UnspentCutlass: 1, InventoryType.CutlassEndurance: 2}, maxHp=200)

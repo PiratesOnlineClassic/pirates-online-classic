@@ -318,12 +318,6 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
         if self.isGenerated():
             self.air.bandManager.updateAvatarHp(self)
 
-    def getBaseMaxHp(self):
-        return self.maxHp
-
-    def getMaxHp(self):
-        return self.maxHp
-
     def getTotalMaxHp(self):
         inventory = self.getInventory()
         if not inventory:
@@ -338,9 +332,13 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
         if not inventory:
             return
 
-        inventory.b_setStackLimit(InventoryType.Hp, self.getTotalMaxHp())
+        oldMaxHp = inventory.getStackLimit(InventoryType.Hp)
+        newMaxHp = self.getTotalMaxHp()
+        inventory.b_setStackLimit(InventoryType.Hp, newMaxHp)
         if self.hp > self.getAdjMaxHp():
             self.b_setHp(self.getAdjMaxHp())
+        elif oldMaxHp != newMaxHp and self.isGenerated():
+            self.air.bandManager.updateAvatarHp(self)
 
     def isGroggy(self):
         inventory = self.getInventory()
@@ -1572,8 +1570,7 @@ def maxHp(maxHp):
 
     target = spellbook.getTarget()
     requestedMaxHp = maxHp
-    if hasattr(target, 'getTotalMaxHp'):
-        maxHp = max(0, maxHp - (target.getTotalMaxHp() - target.getBaseMaxHp()))
+    maxHp = max(0, maxHp - (target.getTotalMaxHp() if hasattr(target, 'getTotalMaxHp') else target.getMaxHp() - target.getMaxHp()))
     target.b_setMaxHp(maxHp)
     if hasattr(target, 'refreshCutlassEnduranceMaxHp'):
         target.refreshCutlassEnduranceMaxHp()

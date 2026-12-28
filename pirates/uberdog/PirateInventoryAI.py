@@ -95,8 +95,7 @@ class PirateInventoryAI(DistributedInventoryAI):
         avatar.d_levelUpMsg(repType, level, 0)
 
     def raiseMaxHpMojo(self, avatar, hpGain=0, mojoGain=0):
-        baseMaxHp = avatar.getBaseMaxHp() if hasattr(avatar, 'getBaseMaxHp') else avatar.getMaxHp()
-        maxHp = baseMaxHp + hpGain
+        maxHp = avatar.getMaxHp() + hpGain
         maxMojo = avatar.getMaxMojo() + mojoGain
         if hpGain:
             avatar.b_setMaxHp(maxHp)
