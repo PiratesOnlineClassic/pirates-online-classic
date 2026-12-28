@@ -95,7 +95,7 @@ class PirateInventoryAI(DistributedInventoryAI):
         avatar.d_levelUpMsg(repType, level, 0)
 
     def raiseMaxHpMojo(self, avatar, hpGain=0, mojoGain=0):
-        maxHp = avatar.getMaxHp() + hpGain
+        maxHp = avatar.getBaseMaxHp() + hpGain
         maxMojo = avatar.getMaxMojo() + mojoGain
         if hpGain:
             avatar.b_setMaxHp(maxHp)
@@ -105,9 +105,9 @@ class PirateInventoryAI(DistributedInventoryAI):
 
         # the client derives the local avatar's max hp and mojo from these
         # stack limits, see DistributedInventory.stackLimit...
-        self.b_setStackLimit(InventoryType.Hp, maxHp)
+        self.b_setStackLimit(InventoryType.Hp, avatar.getMaxHp())
         self.b_setStackLimit(InventoryType.Mojo, maxMojo)
-        return maxHp, maxMojo
+        return avatar.getMaxHp(), maxMojo
 
     def getReputation(self, repType):
         return self.getAccumulator(repType)

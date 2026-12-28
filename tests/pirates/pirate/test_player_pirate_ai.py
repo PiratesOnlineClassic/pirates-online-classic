@@ -66,6 +66,7 @@ class FakeInventory:
 
     def __init__(self, stacks=None):
         self.stacks = dict(stacks or {})
+        self.stackLimits = {}
         self.accumulators = {}
 
     def getStackQuantity(self, stackType):
@@ -73,6 +74,9 @@ class FakeInventory:
 
     def getStackLimit(self, stackType):
         return InventoryInit.StackLimits.get(stackType, 0)
+
+    def b_setStackLimit(self, stackType, limit):
+        self.stackLimits[stackType] = limit
 
     def getReputation(self, repType):
         return self.accumulators.get(repType, 0)
@@ -305,6 +309,34 @@ class SkillPointTests(unittest.TestCase):
         player.spendSkillPoint(InventoryType.CutlassSweep)
         self.assertEqual(player.inventory.getStackQuantity(InventoryType.CutlassSweep), 6)
         self.assertEqual(player.inventory.getStackQuantity(InventoryType.UnspentCutlass), 2)
+
+    def test_cutlass_endurance_adds_25_max_hp_per_rank(self):
+        for rank in range(6):
+            with self.subTest(rank=rank):
+                quantity = rank + 1 if rank else 0
+                player = makePlayer(stacks={InventoryType.CutlassEndurance: quantity}, maxHp=200)
+                self.assertEqual(player.getMaxHp(), 200 + rank * 25)
+                player.setMaxHp(300)
+                self.assertEqual(player.getBaseMaxHp(), 300)
+                self.assertEqual(player.getMaxHp(), 300 + rank * 25)
+
+    def test_cutlass_endurance_refresh_updates_limit_and_clamps_respec(self):
+        player = makePlayer(stacks={InventoryType.CutlassEndurance: 3}, hp=260, maxHp=200)
+        player.b_setHp = Mock(side_effect=lambda hp: setattr(player, 'hp', hp))
+        player.refreshCutlassEnduranceMaxHp()
+        self.assertEqual(player.inventory.stackLimits[InventoryType.Hp], 250)
+        self.assertEqual(player.hp, 250)
+        player.inventory.stacks[InventoryType.CutlassEndurance] = 2
+        player.hp = 260
+        player.refreshCutlassEnduranceMaxHp()
+        self.assertEqual(player.inventory.stackLimits[InventoryType.Hp], 225)
+        self.assertEqual(player.hp, 225)
+
+    def test_spending_endurance_refreshes_max_hp(self):
+        player = makePlayer(stacks={InventoryType.UnspentCutlass: 1, InventoryType.CutlassEndurance: 2}, maxHp=200)
+        player.spendSkillPoint(InventoryType.CutlassEndurance)
+        self.assertEqual(player.getMaxHp(), 250)
+        self.assertEqual(player.inventory.stackLimits[InventoryType.Hp], 250)
 
     def test_freebooter_skill_spend_limit(self):
         # a level 10 freebooter has earned 9 skill points, having spent

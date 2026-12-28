@@ -318,6 +318,27 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
         if self.isGenerated():
             self.air.bandManager.updateAvatarHp(self)
 
+    def getBaseMaxHp(self):
+        return self.maxHp
+
+    def getMaxHp(self):
+        inventory = self.getInventory()
+        if not inventory:
+            return self.maxHp
+
+        enduranceQuantity = inventory.getStackQuantity(InventoryType.CutlassEndurance)
+        enduranceRank = max(0, min(5, enduranceQuantity - 1))
+        return self.maxHp + enduranceRank * 25
+
+    def refreshCutlassEnduranceMaxHp(self):
+        inventory = self.getInventory()
+        if not inventory:
+            return
+
+        inventory.b_setStackLimit(InventoryType.Hp, self.getMaxHp())
+        if self.hp > self.getAdjMaxHp():
+            self.b_setHp(self.getAdjMaxHp())
+
     def isGroggy(self):
         inventory = self.getInventory()
         if not inventory:
@@ -329,9 +350,9 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
         # groggy avatars may only regain a portion of their max hp,
         # this matches the client's DistributedBattleAvatar.getAdjMaxHp...
         if self.isGroggy():
-            return int(self.maxHp * 0.75)
+            return int(self.getMaxHp() * 0.75)
 
-        return self.maxHp
+        return self.getMaxHp()
 
     def getAdjMaxMojo(self):
         if self.isGroggy():
@@ -819,6 +840,8 @@ class DistributedPlayerPirateAI(DistributedPlayerAI, DistributedBattleAvatarAI, 
         # points quantity stack...
         inventory.b_setStackQuantity(skillId, skillQuantity + 1)
         inventory.b_setStackQuantity(unspentId, unspentStackQuantity - 1)
+        if skillId == InventoryType.CutlassEndurance:
+            self.refreshCutlassEnduranceMaxHp()
         self.d_spentSkillPoint(skillId)
 
     def resetSkillPoints(self, repId):
@@ -1544,8 +1567,14 @@ def maxHp(maxHp):
     Sets the targets max HP
     """
 
-    spellbook.getTarget().b_setMaxHp(maxHp)
-    return 'Your maxHp has been set to %d.' % maxHp
+    target = spellbook.getTarget()
+    requestedMaxHp = maxHp
+    if hasattr(target, 'getBaseMaxHp'):
+        maxHp -= target.getMaxHp() - target.getBaseMaxHp()
+    target.b_setMaxHp(maxHp)
+    if hasattr(target, 'refreshCutlassEnduranceMaxHp'):
+        target.refreshCutlassEnduranceMaxHp()
+    return 'Your maxHp has been set to %d.' % requestedMaxHp
 
 @magicWord(category=CATEGORY_SYSTEM_ADMIN, types=[int])
 def mojo(mojo=0):

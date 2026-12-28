@@ -1463,6 +1463,9 @@ class DistributedShopKeeperAI(DistributedObjectAI):
         for skillId, resetAmount in resets:
             inventory.b_setStackQuantity(skillId, resetAmount)
 
+        if weaponRep == InventoryType.CutlassRep:
+            avatar.refreshCutlassEnduranceMaxHp()
+
         inventory.b_setStackQuantity(unspentId, inventory.getStackQuantity(unspentId) + refund)
         inventory.b_setStackQuantity(numRespecType, numRespecs + 1)
         avatar.d_spentSkillPoint(weaponRep)
