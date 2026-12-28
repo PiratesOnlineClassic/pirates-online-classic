@@ -586,24 +586,21 @@ class GuiManager(FSM.FSM):
         self.combatTray.updateShipRepairKits()
 
     def updateReputation(self, category, value):
-        totalReputation = 0
         inv = self.av.getInventory()
-        if inv:
-            for repCat in ReputationGlobals.getReputationCategories():
-                totalReputation += self.av.getInventory().getReputation(repCat)
-
-        else:
+        if not inv:
             self.notify.warning('updateReputation: inventory not created')
-        self.gameGui.repMeter.update(totalReputation)
-        if self.skillPage.getRep() == category:
-            self.skillPage.repMeter.update(value)
+        elif category == InventoryType.OverallRep:
+            self.gameGui.repMeter.update(value)
+        else:
+            if self.skillPage.getRep() == category:
+                self.skillPage.repMeter.update(value)
 
-        weaponPanel = self.weaponPage.weaponPanels.get(category)
-        if weaponPanel and weaponPanel.repMeter:
-            weaponPanel.repMeter.update(value)
+            weaponPanel = self.weaponPage.weaponPanels.get(category)
+            if weaponPanel and weaponPanel.repMeter:
+                weaponPanel.repMeter.update(value)
 
-        self.combatTray.updateWeaponRep(category, value)
-        self.barSelection.updateRep(category, value)
+            self.combatTray.updateWeaponRep(category, value)
+            self.barSelection.updateRep(category, value)
         oldValue = self.__repValues.get(category, None)
         self.__repValues[category] = value
         if inv:

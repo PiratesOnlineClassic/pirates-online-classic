@@ -227,6 +227,9 @@ class MagicWordTests(unittest.TestCase):
         # notoriety to the global cap, every other reputation to the level cap
         self.assertEqual(invoker.inventory.overallRep, ReputationGlobals.getTotalGlobalReputation(
             InventoryType.OverallRep, ReputationGlobals.GlobalLevelCap))
+        self.assertEqual(ReputationGlobals.getLevelFromTotalReputation(
+            InventoryType.OverallRep, invoker.inventory.overallRep)[0],
+            ReputationGlobals.GlobalLevelCap)
         self.assertEqual(invoker.inventory.getReputation(InventoryType.CutlassRep),
             ReputationGlobals.getTotalReputation(InventoryType.CutlassRep, ReputationGlobals.LevelCap))
         self.assertNotIn(InventoryType.OverallRep, invoker.inventory.reputation)

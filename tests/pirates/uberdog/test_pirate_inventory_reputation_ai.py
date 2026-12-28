@@ -120,6 +120,19 @@ class PirateInventoryReputationTests(unittest.TestCase):
         self.assertEqual(self.avatar.maxHp, 100 + RepChart.getHpGain(InventoryType.OverallRep) * 4)
         self.inventory.air.questMgr.createQuest.assert_called_once_with(self.avatar, 'wd.1visitTia')
 
+    def test_raising_old_overall_cap_updates_pirate_level_to_global_cap(self):
+        oldCap = ReputationGlobals.GlobalReputationAtLevel[ReputationGlobals.LevelCap]
+        newCap = ReputationGlobals.getTotalGlobalReputation(
+            InventoryType.OverallRep, ReputationGlobals.GlobalLevelCap)
+        self.inventory.setOverallRep(oldCap)
+        self.assertEqual(self.avatar.level, ReputationGlobals.LevelCap)
+
+        self.inventory.setOverallRep(newCap)
+
+        self.assertEqual(self.avatar.level, ReputationGlobals.GlobalLevelCap)
+        self.assertEqual(self.avatar.levelUps[-1],
+            (InventoryType.OverallRep, ReputationGlobals.GlobalLevelCap))
+
     def test_no_level_change_only_updates_accumulator(self):
         self.inventory.setReputation(InventoryType.CutlassRep, 10)
 
