@@ -53,6 +53,8 @@ from pirates.pirate import DistributedPlayerPirateAI as player_pirate_module
 from pirates.pirate.DistributedPlayerPirateAI import DistributedPlayerPirateAI
 from pirates.pirate.PlayerPirateGameFSMAI import PlayerPirateGameFSMAI
 from pirates.uberdog.UberDogGlobals import InventoryType
+from pirates.uberdog.DistributedInventoryManagerAI import LoadInventoryFSM
+from pirates.uberdog.PirateInventoryAI import PirateInventoryAI
 from otp.chat import ChatFilter
 
 from pirates.uberdog import InventoryInit
@@ -77,6 +79,12 @@ class FakeInventory:
 
     def b_setStackLimit(self, stackType, limit):
         self.stackLimits[stackType] = limit
+
+    def updateStackLimits(self):
+        pass
+
+    def updateSkillUnlocks(self):
+        pass
 
     def getReputation(self, repType):
         return self.accumulators.get(repType, 0)
@@ -337,6 +345,24 @@ class SkillPointTests(unittest.TestCase):
         player.spendSkillPoint(InventoryType.CutlassEndurance)
         self.assertEqual(player.getTotalMaxHp(), 250)
         self.assertEqual(player.inventory.stackLimits[InventoryType.Hp], 250)
+
+    def test_relogin_and_level_up_keep_endurance_out_of_persisted_base(self):
+        player = makePlayer(stacks={InventoryType.CutlassEndurance: 3}, maxHp=200)
+        loadInventory = LoadInventoryFSM.__new__(LoadInventoryFSM)
+        loadInventory.avatar = player
+        loadInventory.inventory = player.inventory
+
+        loadInventory.finalizeInventory()
+        self.assertEqual(player.getMaxHp(), 200)
+        self.assertEqual(player.getTotalMaxHp(), 250)
+        self.assertEqual(player.inventory.stackLimits[InventoryType.Hp], 250)
+
+        player.b_setMaxHp = Mock(side_effect=player.setMaxHp)
+        totalMaxHp, _ = PirateInventoryAI.raiseMaxHpMojo(player.inventory, player, hpGain=25)
+        self.assertEqual(player.getMaxHp(), 225)
+        self.assertEqual(player.getTotalMaxHp(), 275)
+        self.assertEqual(player.inventory.stackLimits[InventoryType.Hp], 275)
+        self.assertEqual(totalMaxHp, 275)
 
     def test_freebooter_skill_spend_limit(self):
         # a level 10 freebooter has earned 9 skill points, having spent
