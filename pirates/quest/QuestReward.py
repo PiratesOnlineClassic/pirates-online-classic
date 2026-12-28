@@ -524,25 +524,59 @@ class SpecialQuestReward(QuestReward):
 
 class JewelryQuestReward(QuestReward):
 
-    def applyTo(self, trade, av):
-        gender = av.dna.getGender()
-        questDrop = JewelryGlobals.questDrops.get(self.amount)
-        if questDrop is None:
-            return None
+    def applyTo(self, trade, av, callback=None):
+        doId = av.getDoId()
+        air = getattr(av, 'air', None)
+        if air is None:
+            import builtins
+            baseObj = getattr(builtins, 'base', None)
+            air = getattr(baseObj, 'air', None) if baseObj is not None else None
 
-        if gender == 'm':
-            uid = questDrop[0]
-            if not (uid >= JewelryGlobals.MALE_RBROW) or not (uid <= JewelryGlobals.MALE_RHAND + 9999):
-                return None
+        accessoriesManager = getattr(air, 'accessoriesManager', None) if air is not None else None
+        if accessoriesManager is None:
+            if callback:
+                callback(False)
+            return
 
+        getGender = getattr(av, 'getGender', None)
+        if getGender is not None:
+            gender = getGender()
+        elif getattr(av, 'dna', None) is not None:
+            gender = av.dna.getGender()
         else:
-            uid = questDrop[1]
-            if not (uid >= JewelryGlobals.FEMALE_RBROW) or not (uid <= JewelryGlobals.FEMALE_RHAND + 9999):
-                return None
+            gender = None
 
-        base.air.avatarAccessoriesManager.requestJewelryAdd(av.getDoId(), uid, forceAdd = True)
-        av.giveJewelryMessage(uid)
-        base.air.writeServerEvent('QUEST_JEWELRY_ADDED', av.getDoId(), 'UID=%s|' % uid)
+        questDrop = JewelryGlobals.questDrops.get(self.amount) or ()
+        genderIndex = {'m': 0, 'f': 1}.get(gender)
+        if genderIndex is None or len(questDrop) <= genderIndex:
+            if callback:
+                callback(False)
+            return
+
+        uid = questDrop[genderIndex]
+        item = JewelryGlobals.jewelry_id.get(uid)
+        if item is None or (uid >= JewelryGlobals.FEMALE_RBROW) != (gender == 'f'):
+            if callback:
+                callback(False)
+            return
+
+        callbackCalled = [False]
+
+        def jewelryAdded(success):
+            if callbackCalled[0]:
+                return
+            callbackCalled[0] = True
+            if success:
+                doId2do = getattr(air, 'doId2do', None)
+                if doId2do is None or doId2do.get(doId) is av:
+                    if hasattr(av, 'giveJewelryMessage'):
+                        av.giveJewelryMessage(uid)
+                if hasattr(air, 'writeServerEvent'):
+                    air.writeServerEvent('QUEST_JEWELRY_ADDED', doId, 'UID=%s|' % uid)
+            if callback:
+                callback(bool(success))
+
+        accessoriesManager.addJewelry(doId, uid, callback=jewelryAdded)
 
     def getDescriptionText(self):
         return PLocalizer.JewelryQuestRewardDesc
