@@ -720,12 +720,14 @@ class GuiManager(FSM.FSM):
             return None
 
         msg = PLocalizer.QuestItemNotifications[note]
-        if note == QuestConstants.QuestItemNotification.AlreadyFound and note == QuestConstants.QuestItemNotification.ValidAttempt or note == QuestConstants.QuestItemNotification.InvalidAttempt:
-            itemName = PLocalizer.QuestItemNames[item][1]
+        itemNames = PLocalizer.QuestItemNames[item]
+        if note in (QuestConstants.QuestItemNotification.AlreadyFound,
+                    QuestConstants.QuestItemNotification.InvalidAttempt):
+            itemName = itemNames[1] or itemNames[0]
         else:
-            itemName = PLocalizer.QuestItemNames[item][0]
-        if note == QuestConstants.QuestItemNotification.ProgressMadeGoalMet and note == QuestConstants.QuestItemNotification.ProgressMadeGoalUnmet or note == QuestConstants.QuestItemNotification.InvalidAttempt:
-            itemName = '%s%s' % (itemName[0].capitalize(), itemName[1:])
+            itemName = itemNames[0]
+        if note == QuestConstants.QuestItemNotification.InvalidAttempt:
+            itemName = itemName[:1].upper() + itemName[1:]
 
         self.messageStack.addTextMessage(msg % itemName, icon = ('quests', None))
         (msg, color) = quest.getProgressMsg()
