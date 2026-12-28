@@ -271,7 +271,7 @@ class DistributedTreasureMapInstanceAI(DistributedInstanceWorldAI, FSM):
     def _reviveDefeatedAvatar(self, avatar):
         self.notify.info('Reviving defeated avatar %d leaving instance %d' % (avatar.doId, self.doId))
         self.air.targetMgr.clearAttacker(avatar)
-        avatar.b_setHp(avatar.getMaxHp())
+        avatar.b_setHp(avatar.getTotalMaxHp() if hasattr(avatar, 'getTotalMaxHp') else avatar.getMaxHp())
         avatar.b_setMojo(avatar.getMaxMojo())
 
     def _approveParticipantLeave(self, avatarId):

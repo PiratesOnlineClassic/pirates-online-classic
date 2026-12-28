@@ -815,7 +815,7 @@ class BattleManagerAI(BattleManagerBase):
         # luck is never changed by a skill...
         hp, power, effectId, mojo, swiftness = targetEffects
         if hp:
-            target.b_setHp(max(0, min(target.getHp()[0] + int(hp), target.getMaxHp())))
+            target.b_setHp(max(0, min(target.getHp()[0] + int(hp), target.getTotalMaxHp() if hasattr(target, 'getTotalMaxHp') else target.getMaxHp())))
 
         if power:
             target.b_setPower(max(0, min(target.getPower() + int(power), target.getMaxPower())))

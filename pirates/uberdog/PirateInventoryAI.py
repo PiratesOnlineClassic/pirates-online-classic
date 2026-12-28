@@ -105,9 +105,10 @@ class PirateInventoryAI(DistributedInventoryAI):
 
         # the client derives the local avatar's max hp and mojo from these
         # stack limits, see DistributedInventory.stackLimit...
-        self.b_setStackLimit(InventoryType.Hp, maxHp)
+        effectiveMaxHp = avatar.getTotalMaxHp() if hasattr(avatar, 'getTotalMaxHp') else avatar.getMaxHp()
+        self.b_setStackLimit(InventoryType.Hp, effectiveMaxHp)
         self.b_setStackLimit(InventoryType.Mojo, maxMojo)
-        return maxHp, maxMojo
+        return effectiveMaxHp, maxMojo
 
     def getReputation(self, repType):
         return self.getAccumulator(repType)

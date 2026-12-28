@@ -493,7 +493,7 @@ class DistributedPVPInstanceAI(DistributedInstanceWorldAI, FSM):
 
             return
 
-        avatar.b_setHp(avatar.getMaxHp())
+        avatar.b_setHp(avatar.getTotalMaxHp() if hasattr(avatar, 'getTotalMaxHp') else avatar.getMaxHp())
         avatar.b_setMojo(avatar.getMaxMojo())
         self.addSpawnProtection(avatar)
 

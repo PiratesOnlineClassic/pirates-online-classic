@@ -318,7 +318,7 @@ def god():
     target = spellbook.getTarget()
     target.setImmortal(not target.getImmortal())
     if target.getImmortal():
-        target.b_setHp(target.getMaxHp())
+        target.b_setHp(target.getTotalMaxHp() if hasattr(target, 'getTotalMaxHp') else target.getMaxHp())
         target.b_setMojo(target.getMaxMojo())
 
     return 'God mode set to: %s' % bool(target.getImmortal())
@@ -379,7 +379,7 @@ def maxPirate():
     inventory.setGoldInPocket(65000)
 
     # top the pirate back up to it's new maximum health and voodoo...
-    invoker.b_setHp(invoker.getMaxHp())
+    invoker.b_setHp(invoker.getTotalMaxHp() if hasattr(invoker, 'getTotalMaxHp') else invoker.getMaxHp())
     invoker.b_setMojo(invoker.getMaxMojo())
 
     return 'Maxed out %s!' % invoker.getName()

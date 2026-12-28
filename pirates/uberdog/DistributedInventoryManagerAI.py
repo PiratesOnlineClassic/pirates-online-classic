@@ -156,7 +156,8 @@ class LoadInventoryFSM(InventoryOperationFSM):
         try:
             self.inventory.updateStackLimits()
             self.inventory.updateSkillUnlocks()
-            self.inventory.b_setStackLimit(InventoryType.Hp, self.avatar.getMaxHp())
+            maxHp = self.avatar.getTotalMaxHp() if hasattr(self.avatar, 'getTotalMaxHp') else self.avatar.getMaxHp()
+            self.inventory.b_setStackLimit(InventoryType.Hp, maxHp)
             self.inventory.b_setStackLimit(InventoryType.Mojo, self.avatar.getMaxMojo())
         except Exception:
             self.notify.exception('Failed to finalize inventory')

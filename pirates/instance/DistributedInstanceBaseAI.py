@@ -201,7 +201,7 @@ class DistributedInstanceBaseAI(DistributedObjectAI, WorldNodeAI):
         self.notify.warning('Avatar %d died but could not be sent to jail, '
             'releasing avatar!' % avatar.doId)
 
-        avatar.b_setHp(avatar.getMaxHp())
+        avatar.b_setHp(avatar.getTotalMaxHp() if hasattr(avatar, 'getTotalMaxHp') else avatar.getMaxHp())
         avatar.b_setGameState('LandRoam')
         self.d_sendLocalAvatarToJail(avatar.doId, 0, 0, 0)
 
