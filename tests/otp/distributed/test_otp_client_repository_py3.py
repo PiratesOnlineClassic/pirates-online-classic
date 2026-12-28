@@ -281,10 +281,10 @@ class PendingGenerateTests(unittest.TestCase):
             di.getUint16()
             cr.handleGenerateWithRequired(di)
 
-        def receiveMessage(msgType):
+        def receiveMessage(msgType, objectId=doId):
             dg = Datagram()
             dg.addUint16(msgType)
-            dg.addUint32(doId)
+            dg.addUint32(objectId)
             di = DatagramIterator(dg)
             di.getUint16()
             self.assertTrue(cr._OTPClientRepository__recordObjectMessage(msgType, di))
@@ -294,14 +294,18 @@ class PendingGenerateTests(unittest.TestCase):
         receiveGenerate()
         receiveMessage(CLIENT_OBJECT_SET_FIELD)
         receiveMessage(CLIENT_OBJECT_LEAVING)
+        cr._OTPClientRepository__doId2pendingInterest[501] = 7
+        receiveMessage(CLIENT_OBJECT_SET_FIELD, 501)
 
         cr._interests[7].pendingDelete = True
         cr._interests[8] = Interest(False, [])
         cr.handleMessageType = Mock()
         receiveGenerate()
 
-        self.assertEqual(cr._OTPClientRepository__pendingMessages, {})
-        self.assertEqual(cr._OTPClientRepository__doId2pendingInterest, {})
+        pending = cr._OTPClientRepository__pendingMessages[7]
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(DatagramIterator(pending[0]).getUint16(), CLIENT_OBJECT_SET_FIELD)
+        self.assertEqual(cr._OTPClientRepository__doId2pendingInterest, {501: 7})
         self.assertIn(doId, cr.doId2do)
 
         cr.handleInterestDoneMessage = Mock()

@@ -1927,9 +1927,11 @@ class OTPClientRepository(ClientRepositoryBase):
             interest = None
 
         if interest:
+            pendingHandle = self.__doId2pendingInterest.get(doId)
             if doId in self.__orphanGenerates:
                 self.__dropOrphan(doId)
-            self.__discardPendingMessages(doId)
+            if pendingHandle is not None:
+                self.__discardPendingMessages(pendingHandle, doId)
 
         if not interest or not interest.events:
             # This object can be generated straight away:
@@ -1948,18 +1950,21 @@ class OTPClientRepository(ClientRepositoryBase):
             pending.append(generate)
         self.__doId2pendingInterest[doId] = handle
 
-    def __discardPendingMessages(self, doId):
-        for handle, messages in list(self.__pendingMessages.items()):
-            pending = []
-            for dg in messages:
-                di = DatagramIterator(dg)
-                di.getUint16()
-                if di.getUint32() != doId:
-                    pending.append(dg)
-            if pending:
-                self.__pendingMessages[handle] = pending
-            else:
-                del self.__pendingMessages[handle]
+    def __discardPendingMessages(self, handle, doId):
+        messages = self.__pendingMessages.get(handle)
+        if messages is None:
+            return
+
+        pending = []
+        for dg in messages:
+            di = DatagramIterator(dg)
+            di.getUint16()
+            if di.getUint32() != doId:
+                pending.append(dg)
+        if pending:
+            self.__pendingMessages[handle] = pending
+        else:
+            del self.__pendingMessages[handle]
 
     def __playBackGenerates(self, handle):
         if handle not in self.__pendingGenerates:
