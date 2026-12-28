@@ -2,11 +2,16 @@
 # (build/nuitka_build.py, see build/README.md). Nuitka can't cross-compile,
 # so each OS builds on its own runner.
 #
-# Runs on master pushes, version tags (v1.2.3 or beta-v1.2.3), and by hand.
+# Runs on pull requests to master, master pushes, version tags (v1.2.3 or
+# beta-v1.2.3), and by hand. Pull requests run validation without a native
+# build. Master pushes build and smoke-test without making release archives.
 # Only version tags publish a GitHub Release.
 name: Build client
 
 on:
+  pull_request:
+    branches:
+      - master
   push:
     branches:
       - master
@@ -22,6 +27,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'build-client-master-push' || format('build-client-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
 
 env:
   NUITKA_CACHE_DIR: ${{ github.workspace }}/.nuitka-cache
@@ -64,13 +73,13 @@ jobs:
             runner: ubuntu-22.04
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           # BUILD-INFO.txt records the git revision
           fetch-depth: 0
 
       - name: Check out game resources
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
         with:
           repository: PiratesOnlineClassic/poc-resources
           path: resources
@@ -113,7 +122,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "label=$label" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.12'
           architecture: x64
@@ -130,7 +139,7 @@ jobs:
 
       - name: Set up MSVC
         if: matrix.os == 'windows'
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: ilammy/msvc-dev-cmd@v1.13.0
         with:
           arch: x64
 
@@ -141,7 +150,8 @@ jobs:
 
       # Nuitka keeps compiled C objects (and the downloads it makes) in its
       # cache folder, which makes every build after the first much faster
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5.1.0
+        if: github.event_name != 'pull_request'
         with:
           path: ${{ github.workspace }}/.nuitka-cache
           key: nuitka-${{ matrix.os }}-${{ hashFiles('requirements-build.txt') }}-${{ github.sha }}
@@ -173,7 +183,11 @@ jobs:
           python -m unittest tests.pirates.ship.test_distributed_ship_deck_parenting
           tests.pirates.ship.test_ship_client_crashes -v
 
+      # PRs run the full validation suite and dry-run the build configuration.
+      # Trusted pushes, tags and manual builds also compile and smoke-test so
+      # master keeps the compiler cache available to release tags.
       - name: Build
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           args=(--version "${{ steps.version.outputs.version }}"
@@ -191,6 +205,7 @@ jobs:
           python build/nuitka_build.py "${args[@]}" 2>&1 | tee build-output.log
 
       - name: Check packaged Panda3D startup imports
+        if: github.event_name != 'pull_request'
         shell: bash
         env:
           POC_TOKEN: startup-check
@@ -206,7 +221,7 @@ jobs:
       # build logs are only shown to signed in users, annotations are public,
       # so a failed build posts the end of it's output as one
       - name: Report the build failure
-        if: failure()
+        if: github.event_name != 'pull_request' && failure()
         shell: bash
         run: |
           if [[ -f build-output.log ]]; then
@@ -217,11 +232,18 @@ jobs:
 
       - name: Package the release
         id: package
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
           cd dist/nuitka
           name="PiratesOnlineClassic-${{ matrix.os }}-${{ steps.version.outputs.label }}"
-          release_dir=$(ls -d PiratesOnlineClassic-${{ matrix.os }}* | head -n 1)
+          shopt -s nullglob
+          release_dirs=(PiratesOnlineClassic-${{ matrix.os }}*)
+          if [[ "${#release_dirs[@]}" -ne 1 ]]; then
+            echo "::error::Expected one packaged directory for ${{ matrix.os }}, found ${#release_dirs[@]}"
+            exit 1
+          fi
+          release_dir="${release_dirs[0]}"
           case "${{ matrix.os }}" in
             windows)
               7z a -tzip "$name.zip" "$release_dir" > /dev/null
@@ -261,20 +283,23 @@ jobs:
             --base-url "https://github.com/$REPOSITORY/releases/download/$TAG" \
             --launch "$launch" --server-version "$server_version"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         with:
           name: ${{ steps.package.outputs.name }}
           path: ${{ steps.package.outputs.archive }}
           if-no-files-found: error
           compression-level: 0
+          archive: true
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: github.ref_type == 'tag'
         with:
           name: update-${{ matrix.os }}
           path: update/${{ matrix.os == 'macos' && 'mac' || matrix.os }}/*
           if-no-files-found: error
           compression-level: 0
+          archive: true
 
   release:
     name: Publish release
@@ -284,7 +309,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           path: release
           merge-multiple: true
